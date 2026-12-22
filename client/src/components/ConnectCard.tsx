@@ -133,6 +133,7 @@ export function ConnectCard() {
   const homeFocus = useStore((s) => s.homeFocus);
   const servers = useStore((s) => s.servers);
   const saving = useStore((s) => s.savingServers);
+  const rolesLinked = useStore((s) => s.rolesLinked);
   const relay = useStore(selectedRelay);
   const online = !!relay.server && relay.status.state === "connected";
   const serverProblem = relay.problem;
@@ -242,6 +243,7 @@ export function ConnectCard() {
                 </option>
               ))}
             </GlassSelect>
+            {rolesLinked && <div className="field-hint">{t("server.togetherSwitchHint")}</div>}
           </div>
         )}
         <LiquidChoices className="modes" count={MODES.length} index={MODES.findIndex(([id]) => id === mode)} disabled={busy}>

@@ -960,6 +960,8 @@ async fn set_relays(
     mut relays: Vec<config::relays::Relay>,
 ) -> Result<config::ServerConfig, Problem> {
     config::relays::validate(&mut relays, &config::link().server).map_err(Problem::failed)?;
+    config::relays::validate_keeps_host(&relays, &config::host_choice().server)
+        .map_err(Problem::failed)?;
     #[cfg(windows)]
     if state.service_mode {
         let mut changes = config::relays::watch();
@@ -983,6 +985,45 @@ async fn set_relays(
         .await
         .map_err(Problem::failed)?
         .map_err(Problem::failed)?;
+    server_config().await
+}
+
+/// 控制台里选了另一台被控服务器（服务器列表里任一项），或者开关“控制和被控共用同一台服务器”。
+/// 写进 config.toml，本机的被控端随之用新的设置重新连接（见 [`config::set_host_config`]）。
+/// 返回换好之后的设置
+#[tauri::command]
+#[cfg_attr(not(windows), allow(unused_variables))]
+async fn set_host_config(
+    state: tauri::State<'_, AppState>,
+    server: String,
+    linked: bool,
+) -> Result<config::ServerConfig, Problem> {
+    let choice =
+        config::HostChoice::new(&server, linked).map_err(|e| Problem::failed(format!("{e:#}")))?;
+    // Windows 安装版：配置文件由服务里的被控端维护（托盘没有写权限），经命名管道交给它写、
+    // 换被控服务器。它换好了在状态里告诉托盘，托盘这边再换过去（见 winsvc::ipc 的 AgentStatus::host_choice）
+    #[cfg(windows)]
+    if state.service_mode {
+        let mut changes = config::watch_host();
+        state.send_to_service(winsvc::ipc::ToAgent::SetHostConfig {
+            server: choice.server.clone(),
+            linked: choice.linked,
+        })?;
+        let applied = changes.wait_for(|c| *c == choice);
+        if !matches!(
+            tokio::time::timeout(Duration::from_secs(5), applied).await,
+            Ok(Ok(_))
+        ) {
+            return Err(Problem::failed(
+                "the Airhand service didn't apply the host server settings (see its log)",
+            ));
+        }
+        return server_config().await;
+    }
+    tauri::async_runtime::spawn_blocking(move || config::save_host_choice(&choice))
+        .await
+        .map_err(Problem::failed)?
+        .map_err(|e| Problem::failed(format!("{e:#}")))?;
     server_config().await
 }
 
@@ -1368,6 +1409,7 @@ pub fn run() {
             server_config,
             set_server_config,
             set_relays,
+            set_host_config,
             update_status,
             update_check,
             update_install,

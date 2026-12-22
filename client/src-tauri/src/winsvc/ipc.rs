@@ -73,6 +73,9 @@ pub struct AgentStatus {
     pub server: Option<crate::config::ServerChoice>,
     #[serde(default)]
     pub relays: Vec<crate::config::relays::Relay>,
+    /// 被控服务器选择（单独用哪台被控、控制和被控是否共用同一台）。托盘的控制台跟着它
+    #[serde(default)]
+    pub host_choice: crate::config::HostChoice,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -168,6 +171,13 @@ pub enum ToAgent {
     RememberRelay {
         server: String,
         fingerprint: [u8; 32],
+    },
+    /// 控制台里选的被控服务器和“控制和被控共用同一台”开关：写进 config.toml，
+    /// 被控端随之用新的设置重新连接，然后在 [`AgentStatus::host_choice`] 里告诉托盘。
+    /// `server` 是主服务器（地址或者空字符串）或者服务器列表里的一项。被控端自己再检查一遍
+    SetHostConfig {
+        server: String,
+        linked: bool,
     },
 }
 
@@ -339,6 +349,7 @@ async fn serve_tray(pipe: NamedPipeServer, hub: StatusHub, agent: Agent) -> Resu
     let mut auto_rx = agent.autostart.subscribe();
     let mut link_rx = crate::config::watch_link();
     let mut relay_rx = crate::config::relays::watch();
+    let mut host_rx = crate::config::watch_host();
     let mut last: Option<AgentStatus> = None;
     loop {
         let status = AgentStatus {
@@ -348,6 +359,7 @@ async fn serve_tray(pipe: NamedPipeServer, hub: StatusHub, agent: Agent) -> Resu
                 &link_rx.borrow_and_update(),
             )),
             relays: relay_rx.borrow_and_update().clone(),
+            host_choice: host_rx.borrow_and_update().clone(),
         };
         if last.as_ref() != Some(&status) {
             send_line(&mut w, &status).await?;
@@ -358,6 +370,7 @@ async fn serve_tray(pipe: NamedPipeServer, hub: StatusHub, agent: Agent) -> Resu
             r = auto_rx.changed() => r?,
             r = link_rx.changed() => r?,
             r = relay_rx.changed() => r?,
+            r = host_rx.changed() => r?,
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
                 match serde_json::from_str::<ToAgent>(&line) {
@@ -512,6 +525,18 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
                 .unwrap_or_else(|e| Err(e.into()))
             {
                 warn!("can't save controller relays: {e:#}");
+            }
+        }
+        ToAgent::SetHostConfig { server, linked } => {
+            // 写进配置文件、换好了之后，状态里的被控服务器选择跟着变（serve_tray 看着它），托盘随之换过去
+            let r = tokio::task::spawn_blocking(move || {
+                crate::config::set_host_config(&server, linked)
+            })
+            .await;
+            match r {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => warn!("can't change the host server: {e:#}"),
+                Err(e) => warn!("can't change the host server: {e}"),
             }
         }
         ToAgent::RememberRelay {
@@ -778,6 +803,7 @@ async fn talk(
                     crate::config::apply_server(server);
                 }
                 crate::config::relays::apply(st.relays);
+                crate::config::apply_host(&st.host_choice);
                 hub.send_modify(|s| {
                     s.host = st.host;
                     s.service = Some(ServiceStatus {

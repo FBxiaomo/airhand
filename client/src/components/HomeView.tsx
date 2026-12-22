@@ -194,7 +194,12 @@ function HostAlerts({ host }: { host: HostState }) {
 
 function Codes({ host }: { host: HostState }) {
   const t = useT();
-  const primary = useStore((st) => st.servers.length > 1 ? st.servers[0].server : null);
+  // 控制码只在当前被控服务器上有效：多个服务器时在控制码旁边标出是哪一台
+  const hostServer = useStore((st) => {
+    if (st.servers.length <= 1) return null;
+    const r = st.servers.find((x) => x.server === st.hostServer) ?? st.servers[0];
+    return [r.name, r.server].filter(Boolean).join(" · ");
+  });
   const { code, pairing } = host;
   const [copied, setCopied] = useState<"code" | "pairing" | "failed" | null>(null);
   useEffect(() => {
@@ -217,7 +222,7 @@ function Codes({ host }: { host: HostState }) {
       <div className="code-main">
         <div className="code-label">
           <span>{t("host.code")}</span>
-          {primary && <span className="field-hint ellipsis" title={primary}>{primary}</span>}
+          {hostServer && <span className="field-hint ellipsis" title={hostServer}>{hostServer}</span>}
           <button className="icon-btn" title={t("host.newCode")} aria-label={t("host.newCode")} disabled={!code}
             onClick={() => store.setConfirm({ kind: "newCode" })}><IconRefresh size={20} /></button>
         </div>

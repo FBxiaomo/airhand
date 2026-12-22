@@ -61,6 +61,18 @@ class InputService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() {}
 
+    /**
+     * 系统分发之前的硬件按键（需要 flagRequestFilterKeyEvents）。只在控制端会话前台时交给它处理：
+     * 处理了（返回 true）就消费掉，Win 键不会触发平板本地功能；没有控制端会话或没处理就放行。
+     * 音量键始终留给本机。
+     */
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
+        ) return false
+        return keyFilter?.invoke(event) ?: false
+    }
+
     companion object {
         private const val TAG = "airhand"
 
@@ -70,6 +82,18 @@ class InputService : AccessibilityService() {
 
         /** 无障碍服务已经开着（可以远程操作） */
         val connected: StateFlow<Boolean> = _connected.asStateFlow()
+
+        @Volatile
+        private var keyFilter: ((KeyEvent) -> Boolean)? = null
+
+        /** 控制端会话在前台时登记按键处理器（见 SessionActivity）；退出时用同一个引用清除 */
+        fun setKeyFilter(filter: (KeyEvent) -> Boolean) {
+            keyFilter = filter
+        }
+
+        fun clearKeyFilter(filter: (KeyEvent) -> Boolean) {
+            if (keyFilter === filter) keyFilter = null
+        }
 
         fun inject(events: JSONArray) {
             instance?.injector?.handle(events)

@@ -969,9 +969,9 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
      * 外接键盘的按键（[SessionActivity.dispatchKeyEvent] 把窗口收到的都先交给这里）：焦点不在画面上也发给对方。
      * 返回、音量键等留给本机；电视上、编辑游戏按键时不发。返回是否发了
      */
-    fun hardwareKey(e: KeyEvent): Boolean {
+    fun hardwareKey(e: KeyEvent, fromAccessibility: Boolean = false): Boolean {
         if (!interactive || editor != null || !hasWindowFocus() || e.keyCode in LOCAL_KEYS) return false
-        if (e.device?.isVirtual != false) return false
+        if (!fromAccessibility && e.device?.isVirtual != false) return false
         return host.keyboard.key(e)
     }
 

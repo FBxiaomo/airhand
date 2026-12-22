@@ -544,7 +544,7 @@ private fun PermissionRow(
 
 /** 开启无障碍服务的引导（包括 Android 13 起侧载应用要先"允许受限制的设置"） */
 @Composable
-private fun AccessibilityGuide(onDismiss: () -> Unit) {
+internal fun AccessibilityGuide(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,

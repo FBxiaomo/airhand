@@ -114,11 +114,13 @@ import app.airhand.android.data.ShortcutDefaults
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.VirtualMouse
 import app.airhand.android.data.WheelMode
+import app.airhand.android.host.InputService
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.OsAvatar
 import app.airhand.android.ui.QualityControls
 import app.airhand.android.ui.ToggleRow
+import app.airhand.android.ui.phone.AccessibilityGuide
 import app.airhand.android.ui.phone.ExtensionPositionPicker
 import app.airhand.android.ui.phone.wheelModeDesc
 import app.airhand.android.ui.phone.wheelModeName
@@ -1191,6 +1193,9 @@ private fun KeyboardCategoryPage(
         checked = settings.doubleTapKeyboard,
     ) { v -> onUpdate { it.copy(doubleTapKeyboard = v) } }
 
+    MenuSection(stringResource(R.string.hardware_keys_section))
+    ExternalKeyboardCapture()
+
     MenuSection(stringResource(R.string.menu_shortcuts))
     if (actions.isNotEmpty()) {
         SystemActions(actions, onSendAction)
@@ -1199,6 +1204,31 @@ private fun KeyboardCategoryPage(
         Shortcuts(os, onSendCombo)
     }
 
+}
+
+/**
+ * 外接键盘的 Win 键和组合键：Android 会在应用之前把 Win 键拿走，只有无障碍服务的按键过滤能先拿到。
+ * 服务开着时自动生效；没开就引导去系统设置打开（同一个服务也被“共享本机”的远程操作用着）。
+ */
+@Composable
+private fun ExternalKeyboardCapture() {
+    val ctx = LocalContext.current
+    val connected by InputService.connected.collectAsState()
+    val enabled = connected || InputService.isEnabled(ctx)
+    var guide by remember { mutableStateOf(false) }
+    if (enabled) {
+        Text(
+            stringResource(R.string.hardware_keys_ready),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+        )
+    } else {
+        MenuRow(stringResource(R.string.hardware_keys_enable), stringResource(R.string.hardware_keys_enable_desc)) {
+            guide = true
+        }
+    }
+    if (guide) AccessibilityGuide(onDismiss = { guide = false })
 }
 
 /**

@@ -1,11 +1,12 @@
 //! 控制端额外使用的中转服务器。主服务器仍由本机被控端和默认控制台共用。
 //! 地址也是保存设备时的命名空间；名称只用于显示，不参与连接或信任判断。
+//! 列表里的附加服务器也可以被选作被控服务器（见 `config::HostChoice`）。
 
 use std::sync::{Arc, LazyLock, Mutex};
 
 use airhand_link::LinkConfig;
 use airhand_link::net::{MemoryTrust, TrustStore, format_fingerprint, parse_fingerprint};
-use anyhow::{Result, ensure};
+use anyhow::{Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 use toml_edit::{ArrayOfTables, DocumentMut, Item, Table, value};
@@ -91,6 +92,14 @@ fn read(doc: &DocumentMut) -> Vec<Relay> {
     list
 }
 
+/// 被控服务器（单独设置时）必须是保存后的列表里的一项：不能把正在被控的那台移除或改地址
+pub fn validate_keeps_host(list: &[Relay], host: &str) -> Result<()> {
+    if !host.is_empty() && !contains(list, host) {
+        bail!("the host server can't be removed from the server list");
+    }
+    Ok(())
+}
+
 pub fn contains(list: &[Relay], server: &str) -> bool {
     list.iter().any(|r| r.server.eq_ignore_ascii_case(server))
 }
@@ -171,6 +180,7 @@ fn update(change: impl FnOnce(&mut Vec<Relay>) -> Result<()>) -> Result<()> {
 
 pub fn save(mut list: Vec<Relay>) -> Result<()> {
     validate(&mut list, &super::link().server)?;
+    validate_keeps_host(&list, &super::host_choice().server)?;
     update(|old| {
         for r in &mut list {
             if let Some(previous) = old.iter().find(|s| s.server == r.server) {
@@ -215,12 +225,14 @@ pub fn link(
     server: &str,
     save: impl Fn(&str, [u8; 32]) + Send + Sync + 'static,
 ) -> Option<Arc<LinkConfig>> {
-    let r = list.iter().find(|r| r.server == server)?;
+    let r = list
+        .iter()
+        .find(|r| r.server.eq_ignore_ascii_case(server))?;
     let (name, os) = crate::sysinfo::host_identity();
-    let link = LinkConfig::new(server, &r.fingerprint, name, os).ok()?;
+    let link = LinkConfig::new(&r.server, &r.fingerprint, name, os).ok()?;
     let remembered = parse_fingerprint(r.remembered.as_deref().unwrap_or("")).ok()?;
     Some(Arc::new(link.with_store(Arc::new(RelayTrust {
-        memory: MemoryTrust::with(server, remembered),
+        memory: MemoryTrust::with(&r.server, remembered),
         save,
     }))))
 }
@@ -272,6 +284,11 @@ server = "extra:4433"
         assert_eq!(list[0].fingerprint, "ab".repeat(32));
         assert!(list[1].remembered.is_none());
         assert!(validate(&mut list.clone(), "A:4433").is_err());
+        // 被控服务器必须在保存后的列表里：可以指主服务器（空），不能是被删掉的那台
+        assert!(validate_keeps_host(&list, "").is_ok());
+        assert!(validate_keeps_host(&list, "a:4433").is_ok());
+        assert!(validate_keeps_host(&list, "gone:4433").is_err());
+        assert!(validate_keeps_host(&[], "a:4433").is_err());
         let mut dup = list.clone();
         dup.push(list[0].clone());
         assert!(validate(&mut dup, "main:4433").is_err());

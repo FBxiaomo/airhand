@@ -303,10 +303,18 @@ async fn run(
         code: code.clone(),
     });
     let mut links = config::watch_link();
+    let mut relays = config::relays::watch();
+    let mut host_cfg = config::watch_host();
     let host_terms = terminal::host();
     let mut terminals = host_terms.subscribe();
     loop {
-        let link = links.borrow_and_update().clone();
+        let link = config::resolve_host_link(
+            &links.borrow_and_update(),
+            &relays.borrow_and_update(),
+            &host_cfg.borrow_and_update(),
+        );
+        // 这一轮被控端实际用的连接设置：只有它变了才重新连接
+        let current = config::ServerChoice::of(&link);
         {
             // 现在的控制码（第一次启动时是 config.toml 里保存的）：第一次连接就取回它
             let reclaim = code.current();
@@ -327,6 +335,19 @@ async fn run(
                 rx,
             );
             tokio::pin!(host);
+            // 主服务器设置、服务器列表或者被控服务器选择变了（见 config::set_server、
+            // relays::save、config::set_host_config）：只有算出来的被控连接设置变了才重连，
+            // 改名、编辑别的服务器不影响
+            let mut link_w = links.clone();
+            let mut relay_w = relays.clone();
+            let mut host_w = host_cfg.clone();
+            let r_for_link = relays.clone();
+            let h_for_link = host_cfg.clone();
+            let l_for_relay = links.clone();
+            let h_for_relay = host_cfg.clone();
+            let l_for_host = links.clone();
+            let r_for_host = relays.clone();
+            let (c_link, c_relay, c_host) = (current.clone(), current.clone(), current);
             loop {
                 tokio::select! {
                     // 不会结束（一直重连）
@@ -344,9 +365,34 @@ async fn run(
                     Some(cmd) = cmds.recv() => {
                         let _ = tx.send(cmd);
                     }
-                    // 控制台里换了服务器设置（见 config::set_server）
-                    Ok(()) = links.changed() => {
+                    _ = link_w.wait_for(|l| {
+                        config::ServerChoice::of(&config::resolve_host_link(
+                            l,
+                            &r_for_link.borrow(),
+                            &h_for_link.borrow(),
+                        )) != c_link
+                    }) => {
                         info!("the relay server settings changed, reconnecting the host");
+                        break;
+                    }
+                    _ = relay_w.wait_for(|list| {
+                        config::ServerChoice::of(&config::resolve_host_link(
+                            &l_for_relay.borrow(),
+                            list,
+                            &h_for_relay.borrow(),
+                        )) != c_relay
+                    }) => {
+                        info!("the host server settings changed, reconnecting the host");
+                        break;
+                    }
+                    _ = host_w.wait_for(|h| {
+                        config::ServerChoice::of(&config::resolve_host_link(
+                            &l_for_host.borrow(),
+                            &r_for_host.borrow(),
+                            h,
+                        )) != c_host
+                    }) => {
+                        info!("the host server settings changed, reconnecting the host");
                         break;
                     }
                 }

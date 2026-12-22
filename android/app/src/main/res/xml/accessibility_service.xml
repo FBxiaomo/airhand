@@ -1,12 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 只用来执行远程操作：点击 / 滑动（手势）、返回 / 主页等全局操作、往输入框里输入文字。
+<!-- 被控端用来执行远程操作：点击 / 滑动（手势）、返回 / 主页等全局操作、往输入框里输入文字。
+     控制端在前台时也用它过滤外接键盘按键（flagRequestFilterKeyEvents），把 Win 键和组合键交给远端，
+     避免 Android 系统先把 Win 键拿走；没有控制端会话时全部放行。
      不监听任何界面事件（accessibilityEventTypes 只是必填项，onAccessibilityEvent 什么也不做）。 -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/accessibility_description"
     android:summary="@string/accessibility_summary"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagInputMethodEditor"
+    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagInputMethodEditor|flagRequestFilterKeyEvents"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
+    android:canRequestFilterKeyEvents="true"
     android:notificationTimeout="1000" />

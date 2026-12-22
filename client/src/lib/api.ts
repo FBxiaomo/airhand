@@ -172,7 +172,7 @@ export interface AppInfo {
   configPath?: string | null;
 }
 
-/** 只用于出站连接的附加服务器。名字可改，设备和信任记录按地址区分。 */
+/** 服务器列表里的一项：控制端和被控端都可能用到。名字可改，设备和信任记录按地址区分。 */
 export interface Relay {
   name: string;
   server: string;
@@ -183,12 +183,16 @@ export interface Relay {
 /** 中转服务器的设置（桌面版，与 Rust 的 config::ServerConfig 对应） */
 export interface ServerConfig {
   relays: Relay[];
-  /** 现在用的服务器地址 host:port */
+  /** 主服务器的地址 host:port（编译进程序的默认服务器） */
   server: string;
   /** 固定的证书指纹（64 位小写十六进制）；"" = 不固定，第一次连接时记住服务器的证书 */
   fingerprint: string;
   /** 没有固定指纹时，第一次连上这个服务器时记住的证书指纹（还没连上过时为 null） */
   remembered: string | null;
+  /** 被控服务器地址（总是服务器列表里的一项；没单独设置时是主服务器） */
+  hostServer: string;
+  /** 控制和被控共用同一台服务器：在主页切换服务器时，本机被控也换到同一台 */
+  rolesLinked: boolean;
   /** 编译进程序的地址和指纹（恢复默认用） */
   defaultServer: string;
   defaultFingerprint: string;
@@ -322,6 +326,11 @@ export interface ServerSettings {
    */
   set(server: string, fingerprint: string): Promise<ServerConfig>;
   setRelays(relays: Relay[]): Promise<ServerConfig>;
+  /**
+   * 选一台服务器做被控服务器（服务器列表里任一项；主服务器地址或空字符串表示主服务器），
+   * 以及开关“控制和被控共用同一台服务器”。写进 config.toml，本机的被控端随之重新连接
+   */
+  setHost(server: string, linked: boolean): Promise<ServerConfig>;
   open(server: string): SessionLink & { dispose(): void };
 }
 

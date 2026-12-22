@@ -64,6 +64,7 @@ import app.airhand.android.core.DisplayInfo
 import app.airhand.android.core.ExtensionState
 import app.airhand.android.core.OsKind
 import app.airhand.android.data.VirtualMouse
+import app.airhand.android.host.InputService
 import app.airhand.android.ui.AirhandActivity
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.theme.AirhandTheme
@@ -109,6 +110,16 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
      * 这时也不把手柄交给对方（交出去之前让对方放回原位，见 [Gamepads.active]）
      */
     private val focused = MutableStateFlow(false)
+
+    /** 无障碍服务在系统分发前送来的硬件按键：和 Activity.dispatchKeyEvent 一样先给手柄，再发给对方 */
+    private val filteredKeys: (KeyEvent) -> Boolean = { event -> handleFilteredKey(event) }
+
+    private fun handleFilteredKey(event: KeyEvent): Boolean {
+        if (!started.value || !focused.value) return false
+        if (gamepads?.key(event) == true) return true
+        if (session?.phase?.value == RemoteSession.Phase.Live && ::view.isInitialized && view.hardwareKey(event, fromAccessibility = true)) return true
+        return false
+    }
 
     override val keyboard = KeyboardController(
         swapCtrlCommand = { session?.let { it.os == OsKind.MAC && it.swapCtrlCommand.value } == true },
@@ -288,9 +299,11 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         super.onStart()
         session?.setBackground(false)
         started.value = true
+        InputService.setKeyFilter(filteredKeys)
     }
 
     override fun onStop() {
+        InputService.clearKeyFilter(filteredKeys)
         super.onStop()
         session?.setBackground(true)
         started.value = false

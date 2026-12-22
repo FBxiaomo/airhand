@@ -1468,6 +1468,60 @@ test("两个服务器分配相同控制码、sid：切换主页不迁移标签�
   assert.equal(store.get().recent.length, 1, "移除服务器后不能把它的最近连接转给主服务器");
 });
 
+test("控制和被控共用同一台：主页切换同步改被控；关闭后可单独指定被控服务器", async () => {
+  const h = sessionHarness();
+  const makeLink = () => ({
+    status: () => {}, online: () => {},
+    serverStatus: async () => ({ state: "connected" }),
+    onServerStatus: () => () => {}, onHostOnline: () => () => {},
+    view: () => h.session.view,
+    async connect() { return granted; },
+    async command() {},
+    dispose() {},
+  });
+  const a = makeLink(), b = makeLink();
+  let cfg: any = {
+    server: "a:4433", fingerprint: "", hostServer: "a:4433", rolesLinked: true,
+    relays: [{ name: "B", server: "b:4433", fingerprint: "" }],
+  };
+  const hostCalls: [string, boolean][] = [];
+  const api = Object.assign(a, {
+    serverSettings: {
+      open(server: string) { assert.equal(server, "b:4433"); return b; },
+      async setHost(server: string, linked: boolean) {
+        hostCalls.push([server, linked]);
+        cfg = { ...cfg, hostServer: server, rolesLinked: linked };
+        return cfg;
+      },
+    },
+  });
+  const { store, observeServer } = storeHarness(api);
+  observeServer(a);
+  const app = { server: "a:4433" };
+  store.configureServers(app, cfg);
+  assert.equal(store.get().selectedServer, "a:4433");
+  assert.equal(store.get().hostServer, "a:4433");
+  store.selectServer("b:4433");
+  assert.equal(store.get().selectedServer, "b:4433");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(plain(hostCalls), [["b:4433", true]]);
+  assert.equal(store.get().hostServer, "b:4433");
+  assert.equal(store.get().rolesLinked, true);
+
+  store.setRolesLinked(false);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(plain(hostCalls.at(-1)), ["b:4433", false]);
+  assert.equal(store.get().selectedServer, "b:4433");
+  assert.equal(store.get().hostServer, "b:4433");
+  assert.equal(store.get().rolesLinked, false);
+
+  store.selectServer("a:4433");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(hostCalls.length, 2, "关闭共用后被控不跟着主页切换");
+  assert.equal(store.get().selectedServer, "a:4433");
+  assert.equal(store.get().hostServer, "b:4433");
+});
+
 test("控制台最小化时暂停视频，不切换前台会话；恢复到总览时恢复各自画质并要关键帧", () => {
   const { store } = storeHarness();
   const a = sessionHarness(), b = sessionHarness();

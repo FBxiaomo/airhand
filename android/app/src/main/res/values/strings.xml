@@ -159,7 +159,7 @@
     <string name="pairing_hint">The 6-digit pairing code shown on the other device (on Airhand\'s home page on a computer, under Share screen in Airhand on a phone). It remembers this phone once paired</string>
     <string name="perm_battery">Run in background</string>
     <string name="perm_battery_desc">Keeps the system from stopping sharing when the screen is locked or you switch apps</string>
-    <string name="a11y_guide_title">Turn on remote control</string>
+    <string name="a11y_guide_title">Turn on Accessibility</string>
     <string name="a11y_guide_steps">1. Tap “Open settings” and find “Airhand remote control” under Accessibility (maybe under “Downloaded apps” or “Installed services”)\n2. Turn it on and confirm\n3. Come back to Airhand</string>
     <string name="a11y_guide_restricted">If the switch is greyed out with “Restricted setting”: tap “App info”, then ⋮ at the top right → “Allow restricted settings”, and try again.</string>
     <string name="accessibility_label">Airhand remote control</string>
@@ -175,8 +175,12 @@
     <string name="clip_files_failed">Couldn\'t save %1$s</string>
     <string name="clip_files_offered">Put on the other device\'s clipboard: paste over there</string>
     <string name="clip_files_no_target">Not connected to any device</string>
-    <string name="accessibility_summary">Lets devices watching this phone operate it</string>
-    <string name="accessibility_description">When this is on, devices connected to this phone through Airhand can tap, swipe, go back and type text on it. Airhand doesn\'t read what\'s on the screen; it only performs actions while someone is controlling the phone remotely. It only works while you share the screen, and you can turn it off at any time.</string>
+    <string name="accessibility_summary">Lets devices operate this phone remotely and sends the external keyboard\'s Win key while you control a computer</string>
+    <string name="accessibility_description">When this is on, devices connected to this phone through Airhand can tap, swipe, go back and type text on it. While you control a computer from this device, the external keyboard\'s Win key and shortcuts go straight to the remote computer instead of triggering tablet features. Airhand doesn\'t read what\'s on the screen; it only handles input while you share this device or control a computer, and you can turn it off at any time.</string>
+    <string name="hardware_keys_section">External keyboard</string>
+    <string name="hardware_keys_ready">The external keyboard\'s Win key and shortcuts go straight to the remote computer instead of triggering tablet features.</string>
+    <string name="hardware_keys_enable">Send Win key and shortcuts</string>
+    <string name="hardware_keys_enable_desc">Turn on Airhand\'s accessibility service to send the external keyboard\'s Win key, Win+D, Win+L and similar shortcuts to the remote computer instead of triggering tablet features.</string>
 
     <!-- Notification -->
     <string name="notification_channel">Screen sharing</string>

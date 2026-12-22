@@ -2,7 +2,7 @@
 // 桌面版的"我的设备"、软件光标和播放声音偏好保存在 config.toml 里；画面增强、本地光标、滚屏方式、悬浮条位置是这台电脑自己显示的偏好，
 // 和对方无关，存在 WebView / 浏览器的 localStorage 里；其余只在控制台打开期间有效。
 import { useCallback, useSyncExternalStore } from "react";
-import { api } from "./api";
+import { api, toProblem } from "./api";
 import { decoderSupport } from "./codec";
 import type { AppInfo, Codec, HostState, Problem, QualitySettings, Relay, RoutePolicy, SavedDevice, ServerConfig, ServerState, SessionLink, UpdateStatus } from "./api";
 import type { ExtensionChoice, ResolutionDraft } from "./connection-form";
@@ -97,9 +97,13 @@ interface State {
   devicesSaved: boolean;
   devicesSaveFailed: boolean;
   confirm: Confirm;
-  /** 第一项是主服务器。选择只影响主页，不改变任何已打开的会话。 */
+  /** 第一项是主服务器。选择只影响主页，不改变任何已打开的会话；共用一台时也是被控服务器。 */
   servers: RelayState[];
   selectedServer: string;
+  /** 当前被控服务器地址（服务器列表里的一项）；rolesLinked 时和 selectedServer 相同 */
+  hostServer: string;
+  /** 控制和被控共用同一台服务器：在主页切换服务器时，本机被控也换到同一台 */
+  rolesLinked: boolean;
   savingServers: boolean;
   app: AppInfo | null;
   /** 本机的被控端（桌面版）；网页版、还没读到时为 null */
@@ -239,6 +243,8 @@ let state: State = {
   confirm: null,
   servers: [{ ...idleRelay({ server: "", name: "", fingerprint: "" }), link: api }],
   selectedServer: "",
+  hostServer: "",
+  rolesLinked: false,
   savingServers: false,
   app: null,
   host: null,
@@ -340,13 +346,50 @@ function selection(servers: RelayState[], selectedServer: string) {
 
 function selectServer(server: string) {
   if (state.draft.busy || state.savingServers || server === state.selectedServer) return;
-  if (state.servers.some((r) => r.server === server)) set(selection(state.servers, server));
+  if (!state.servers.some((r) => r.server === server)) return;
+  const previous = state.selectedServer;
+  set(selection(state.servers, server));
+  // 控制和被控共用同一台服务器：主页换了服务器，本机被控也跟着换过去
+  if (state.rolesLinked) void saveHostServer(server, true, previous);
+}
+
+/** 保存被控服务器选择（写进 config.toml，被控端随之重新连接）。
+ * 失败时回到 revertTo（换被控服务器失败不能让人以为已经换好了），并在连接卡片上提示 */
+async function saveHostServer(server: string, linked: boolean, revertTo?: string) {
+  const settings = api.serverSettings;
+  const app = state.app;
+  if (!settings || !app || state.savingServers) return;
+  set({ savingServers: true });
+  try {
+    const cfg = await settings.setHost(server, linked);
+    set({ savingServers: false });
+    configureServers(state.app ?? app, cfg);
+  } catch (e) {
+    set({ savingServers: false });
+    if (revertTo !== undefined) set(selection(state.servers, revertTo));
+    set({ draft: { ...state.draft, error: toProblem(e) } });
+  }
+}
+
+/** 开关“控制和被控共用同一台服务器”：开启时被控换到主页选的服务器，关闭时被控留在原地 */
+function setRolesLinked(linked: boolean) {
+  if (state.savingServers || !api.serverSettings || !state.app || state.rolesLinked === linked) return;
+  void saveHostServer(state.selectedServer, linked);
+}
+
+/** 分开设置时：把列表里的某一台设为被控服务器（any 一项，包括主服务器） */
+function setHostServer(server: string) {
+  if (state.savingServers || !api.serverSettings || !state.app) return;
+  if (server === state.hostServer) return;
+  void saveHostServer(server, state.rolesLinked);
 }
 
 /** 仅地址或固定指纹变了才需要换连接；保存列表、修改名字不影响现有的 Worker。 */
 function configureServers(app: AppInfo, cfg?: ServerConfig, select?: string) {
   const [primary, ...previous] = state.servers;
   const server = cfg?.server ?? app.server;
+  const hostServer = cfg?.hostServer ?? server;
+  const rolesLinked = cfg?.rolesLinked ?? false;
   // 主服务器的状态由原 WebSocket 上的订阅负责。保存命令返回时它可能已经重连。
   const main = { ...primary, server, fingerprint: cfg?.fingerprint ?? "" };
   const extras = (cfg?.relays ?? []).map((r) => {
@@ -357,10 +400,14 @@ function configureServers(app: AppInfo, cfg?: ServerConfig, select?: string) {
     if (old.link && !extras.some((x) => x.link === old.link)) old.dispose?.();
   }
   const servers = [main, ...extras];
+  // 启动（或者原来的选择已经不在列表里）时：共用一台就选被控服务器，否则选主服务器
+  const fallback = rolesLinked && servers.some((r) => r.server === hostServer) ? hostServer : server;
   const wanted = select ?? state.selectedServer;
-  const next = servers.some((r) => r.server === wanted) ? wanted : server;
+  const next = servers.some((r) => r.server === wanted) ? wanted : fallback;
   set({
     app: cfg ? { ...app, server, pinned: !!cfg.fingerprint } : app,
+    hostServer,
+    rolesLinked,
     ...selection(servers, next),
     recent: state.recent.filter((entry) => servers.some((r) => r.server === entry.server)),
   });
@@ -383,6 +430,8 @@ export const store = {
   },
   configureServers,
   selectServer,
+  setRolesLinked,
+  setHostServer,
   setSavingServers: (savingServers: boolean) => set({ savingServers }),
   setHost: (host: HostState) => set({ host }),
   setUpdate: (update: UpdateStatus) => set({ update }),

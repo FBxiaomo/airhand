@@ -791,11 +791,14 @@ function ServerPage() {
   const t = useT();
   const servers = useStore((s) => s.servers);
   const selected = useStore((s) => s.selectedServer);
+  const hostServer = useStore((s) => s.hostServer);
+  const rolesLinked = useStore((s) => s.rolesLinked);
   const sessions = useStore((s) => s.sessions);
   const busy = useStore((s) => s.draft.busy || s.savingServers);
   const app = useStore((s) => s.app);
   // null：列表；""：添加；其他：编辑该地址。
   const [editing, setEditing] = useState<string | null>(null);
+  const editable = !!api.serverSettings;
   return (
     <>
       <h1 className="page-title">{t("settings.server")}</h1>
@@ -808,33 +811,47 @@ function ServerPage() {
           </>
         }
       >
+        {app && editable && (
+          <ToggleRow
+            title={t("server.together")}
+            desc={t("server.togetherHint")}
+            checked={rolesLinked}
+            disabled={busy || editing !== null}
+            onChange={(on) => store.setRolesLinked(on)}
+          />
+        )}
         {app && servers.map((r, index) => {
           const status = serverStatus(r);
           const tone = status === "connected" ? "good" : status === "connecting" ? "warn" : "bad";
           const inUse = sessions.some((s) => s.server === r.server);
           const pinned = index === 0 ? app.pinned : !!r.fingerprint;
+          const isHost = editable && r.server === hostServer;
           return (
             <Row key={r.server}
-              title={index === 0 && api.serverSettings ? t("server.primary") : r.name || t("server.address")}
+              title={index === 0 && editable ? t("server.primary") : r.name || t("server.address")}
               desc={<>
                 <span className="mono">{r.server}</span>
                 {!pinned && <span className="badge warn" title={t("server.unpinnedHint")}>{t("server.unpinned")}</span>}
                 {r.problem && <span className="block field-error">{problemText(r.problem)} · {t(r.status.state === "connecting" ? "server.retrying" : "server.retryLater")}</span>}
-                {api.serverSettings && inUse && <span className="block">{t("server.inUse")}</span>}
+                {editable && inUse && <span className="block">{t("server.inUse")}</span>}
               </>}>
               {r.link && <span className={`status-pill ${tone} ${r.status.state === "connecting" ? "trying" : ""}`}>
                 <span className="dot" />{t(`server.short.${status}`)}
               </span>}
               {servers.length > 1 && (r.server === selected
-                ? <span className="badge">{t("server.selected")}</span>
+                ? <span className="badge">{t(editable && rolesLinked ? "server.selectedBoth" : "server.selected")}</span>
                 : <button className="ghost-btn small" disabled={busy || editing !== null}
-                    onClick={() => store.selectServer(r.server)}>{t("server.select")}</button>)}
-              {api.serverSettings && <button className="ghost-btn small" disabled={inUse || busy || editing !== null}
+                    onClick={() => store.selectServer(r.server)}>{t(editable && rolesLinked ? "server.selectBoth" : "server.select")}</button>)}
+              {editable && !rolesLinked && servers.length > 1 && (isHost
+                ? <span className="badge">{t("server.hostBadge")}</span>
+                : <button className="ghost-btn small" disabled={busy || editing !== null}
+                    onClick={() => store.setHostServer(r.server)}>{t("server.setHost")}</button>)}
+              {editable && <button className="ghost-btn small" disabled={inUse || busy || editing !== null}
                 onClick={() => setEditing(r.server)}>{t("server.edit")}</button>}
             </Row>
           );
         })}
-        {app && api.serverSettings && (editing !== null ? (
+        {app && editable && (editing !== null ? (
           <div className="row stack">
             <ServerForm original={editing} onCancel={() => setEditing(null)} onSaved={(cfg, select) => {
               store.configureServers(app, cfg, select);
@@ -909,6 +926,8 @@ function ServerForm({ original, onCancel, onSaved }: {
   }
 
   const primary = original === cfg.server;
+  // 正在被控的附加服务器：不能改地址或移除（先去把被控服务器换成别的）
+  const hostLocked = !primary && original !== "" && cfg.hostServer === original;
   const previous = primary ? { ...cfg, name: "" } : cfg.relays.find((r) => r.server === original);
   const server = address.trim();
   const duplicate = [cfg, ...cfg.relays].some((r) => r.server !== original && r.server.toLowerCase() === server.toLowerCase());
@@ -976,10 +995,11 @@ function ServerForm({ original, onCancel, onSaved }: {
           autoComplete="off"
           autoCapitalize="off"
           autoFocus={primary}
-          disabled={busy}
+          disabled={busy || hostLocked}
           onChange={(e) => setAddress(e.target.value)}
         />
         {address.trim() && !addressOk && <div id={`${addressId}-error`} className="field-error">{t(duplicate ? "server.duplicate" : "server.invalidAddress")}</div>}
+        {hostLocked && <div className="field-hint">{t("server.hostLocked")}</div>}
       </div>
 
       <div className="field">
@@ -1028,7 +1048,7 @@ function ServerForm({ original, onCancel, onSaved }: {
         )}
       </div>
 
-      {primary && <div className="field-hint">{t("server.applyHint")}</div>}
+      {primary && <div className="field-hint">{t(cfg.hostServer === cfg.server ? "server.applyHint" : "server.applyHintController")}</div>}
       {removing && <div className="alert warn" role="alert">{t("server.removeHint", { server: original })}</div>}
 
       {error && (
@@ -1053,7 +1073,7 @@ function ServerForm({ original, onCancel, onSaved }: {
             {t("server.useDefault")}
           </button>
         )}
-        {!primary && original && !removing && <button type="button" className="danger-ghost" disabled={busy}
+        {!primary && original && !removing && !hostLocked && <button type="button" className="danger-ghost" disabled={busy}
           onClick={() => setRemoving(true)}>{t("server.remove")}</button>}
         <span className="spacer" />
         <button type="button" className="ghost-btn" disabled={busy} onClick={() => removing ? setRemoving(false) : onCancel()}>

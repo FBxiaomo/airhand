@@ -170,6 +170,10 @@ pub struct Settings {
     pub server: String,
     /// 中转服务器证书指纹（`server_fp`），空字符串表示第一次连接时记下（见 [`FileTrust`]）。同上
     pub server_fp: String,
+    /// 被控服务器地址（`host_server`）：服务器列表里的一项；空字符串表示主服务器。运行时以 [`HOST`] 为准
+    pub host_server: String,
+    /// 控制和被控共用同一台服务器（`roles_linked`）。运行时以 [`HOST`] 为准
+    pub roles_linked: bool,
     /// 开机自动启动（`autostart`，Windows 安装版）。macOS 上以系统设置为准，这一项只是记录（见 [`autostart_default_pending`]）
     pub autostart: bool,
     /// 界面语言（`language`）：主窗口的设置里选过的。`None`：没选过，跟随系统语言
@@ -236,6 +240,8 @@ impl Default for Settings {
         Self {
             server: DEFAULT_SERVER.to_string(),
             server_fp: DEFAULT_SERVER_FP.to_string(),
+            host_server: String::new(),
+            roles_linked: true,
             autostart: true,
             language: None,
             theme: crate::theme::Theme::default(),
@@ -375,6 +381,12 @@ fn parse(text: &str) -> Result<Settings> {
     if let Some(v) = doc.get("server_fp").and_then(|v| v.as_str()) {
         s.server_fp = v.to_string();
     }
+    if let Some(v) = doc.get("host_server").and_then(Item::as_str) {
+        s.host_server = v.trim().to_string();
+    }
+    if let Some(v) = doc.get("roles_linked").and_then(Item::as_bool) {
+        s.roles_linked = v;
+    }
     if let Some(v) = doc.get("autostart").and_then(|v| v.as_bool()) {
         s.autostart = v;
     }
@@ -513,6 +525,113 @@ pub fn watch_link() -> watch::Receiver<Arc<LinkConfig>> {
     LINK.subscribe()
 }
 
+/// 被控服务器和“控制和被控共用同一台”的设置：启动时按配置文件，之后在控制台里改了马上生效
+/// （[`set_host_config`]）；Windows 安装版的托盘从服务里的被控端同步（见 `winsvc::ipc`）
+static HOST: LazyLock<watch::Sender<HostChoice>> = LazyLock::new(|| {
+    let s = settings();
+    watch::Sender::new(HostChoice {
+        server: s.host_server.clone(),
+        linked: s.roles_linked,
+    })
+});
+
+/// 被控端挂在哪台服务器：`server` 是服务器列表里的一项，空字符串表示主服务器（[`link`] 的那台）。
+/// `linked`：控制和被控共用同一台服务器（默认开启；在主页切换服务器时，本机被控也换到同一台）。
+/// 也经命名管道在托盘和 Windows 服务里的被控端之间传（见 `winsvc::ipc`）
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HostChoice {
+    pub server: String,
+    pub linked: bool,
+}
+
+impl Default for HostChoice {
+    fn default() -> Self {
+        Self {
+            server: String::new(),
+            linked: true,
+        }
+    }
+}
+
+impl HostChoice {
+    /// 检查、整理控制台提交的选择：主服务器（地址或者空字符串）记成空字符串，
+    /// 附加服务器换成列表里的那个地址。找不到时报错，绝不回退到主服务器
+    pub fn new(server: &str, linked: bool) -> Result<Self> {
+        let server = server.trim();
+        let primary = link();
+        let server = if server.is_empty() || server.eq_ignore_ascii_case(&primary.server) {
+            String::new()
+        } else {
+            relays::current()
+                .into_iter()
+                .find(|r| r.server.eq_ignore_ascii_case(server))
+                .map(|r| r.server)
+                .ok_or_else(|| anyhow::anyhow!("the host server isn't in the server list"))?
+        };
+        Ok(Self { server, linked })
+    }
+
+    /// 被控服务器的地址（没有单独设置时是主服务器）
+    pub fn address<'a>(&'a self, primary: &'a str) -> &'a str {
+        if self.server.is_empty() {
+            primary
+        } else {
+            &self.server
+        }
+    }
+}
+
+/// 现在的被控服务器选择
+pub fn host_choice() -> HostChoice {
+    HOST.borrow().clone()
+}
+
+/// 被控服务器选择换了的时候收到通知
+pub fn watch_host() -> watch::Receiver<HostChoice> {
+    HOST.subscribe()
+}
+
+/// 只换本进程用的选择，不写配置文件（配置由服务里的被控端写，托盘跟着它换）。返回有没有换
+pub fn apply_host(c: &HostChoice) -> bool {
+    HOST.send_if_modified(|host| {
+        if *host == *c {
+            return false;
+        }
+        info!(
+            server = c.address(""),
+            linked = c.linked,
+            "host server settings changed"
+        );
+        *host = c.clone();
+        true
+    })
+}
+
+/// 按给定的主服务器设置、服务器列表和被控服务器选择算被控端的连接设置。
+/// 列表里找不到被控服务器（例如配置文件是从别处拷来的）时用主服务器
+pub fn resolve_host_link(
+    link: &Arc<LinkConfig>,
+    list: &[relays::Relay],
+    host: &HostChoice,
+) -> Arc<LinkConfig> {
+    if host.server.is_empty() || host.server.eq_ignore_ascii_case(&link.server) {
+        return link.clone();
+    }
+    relays::link(list, &host.server, |server, fp| {
+        if let Err(e) = relays::remember(server, &fp) {
+            warn!("can't save the relay server certificate: {e:#}");
+        }
+    })
+    .unwrap_or_else(|| {
+        warn!(
+            server = %host.server,
+            "the host server isn't in the server list, using the primary server"
+        );
+        link.clone()
+    })
+}
+
 /// 中转服务器的设置：地址和固定的证书指纹（控制台里改的，见 [`set_server`]）。
 /// 也经命名管道在托盘和 Windows 服务里的被控端之间传（见 `winsvc::ipc`）
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -576,14 +695,18 @@ fn check_server(s: &str) -> Result<()> {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerConfig {
-    /// 仅用于控制其他设备；切换它们不会重新注册本机。
+    /// 服务器列表里的附加服务器（主服务器以外的）。被控或者控制都可能用到
     pub relays: Vec<relays::Relay>,
-    /// 现在用的地址
+    /// 主服务器的地址（默认服务器）
     pub server: String,
     /// 固定的证书指纹（64 位小写十六进制），空字符串：没有固定
     pub fingerprint: String,
     /// 没有固定指纹时，第一次连上这个服务器时记住的证书指纹（还没连上过时没有）
     pub remembered: Option<String>,
+    /// 被控服务器地址（总是服务器列表里的一项；没单独设置时是主服务器）
+    pub host_server: String,
+    /// 控制和被控共用同一台服务器
+    pub roles_linked: bool,
     /// 编译进程序的地址和指纹（"恢复默认"用）
     pub default_server: String,
     pub default_fingerprint: String,
@@ -597,11 +720,14 @@ pub fn server_config() -> ServerConfig {
         Trust::FirstUse(store) => store.load(&link.server).map(|fp| format_fingerprint(&fp)),
         Trust::Pinned(_) => None,
     };
+    let host = host_choice();
     ServerConfig {
         relays: relays::current(),
         server: now.server,
         fingerprint: now.fingerprint,
         remembered,
+        host_server: host.address(&link.server).to_string(),
+        roles_linked: host.linked,
         default_server: DEFAULT_SERVER.trim().to_string(),
         default_fingerprint: default_fingerprint(),
     }
@@ -691,6 +817,64 @@ fn server_fp_note() -> String {
     tr!(
         "# 中转服务器证书的 SHA-256 指纹，在主窗口的设置 → 服务器里修改时记下。\"\" 表示不固定：第一次连接时记住服务器的证书。删掉这一项就用编译进程序的指纹\n",
         "# SHA-256 fingerprint of the relay server certificate, saved when you change it in the main window's Settings → Server. \"\" means no fixed fingerprint: the server's certificate is remembered on the first connection. Delete this line to use the built-in fingerprint\n"
+    )
+}
+
+/// 换被控服务器或者“控制和被控共用同一台服务器”的开关：先写进配置文件，写进去了再换
+/// （写不进去就不换）。本进程里的被控端随之用新的设置重新连接（见 [`watch_host`]）。
+/// 要写文件：不在主线程、异步任务里调用
+pub fn set_host_config(server: &str, linked: bool) -> Result<()> {
+    save_host_choice(&HostChoice::new(server, linked)?)
+}
+
+/// 保存已经检查过的选择（见 [`HostChoice::new`]）。Windows 安装版的托盘没有写权限：
+/// 经命名管道交给服务里的被控端（见 `winsvc::ipc`）
+pub fn save_host_choice(c: &HostChoice) -> Result<()> {
+    edit(|doc| {
+        put_host(doc, c);
+        Ok(())
+    })?;
+    apply_host(c);
+    Ok(())
+}
+
+/// 写入 `host_server` 和 `roles_linked`。默认值（主服务器、共用同一台）不写：跟着程序里的默认走
+fn put_host(doc: &mut DocumentMut, c: &HostChoice) {
+    if c.server.is_empty() {
+        remove_setting(doc, "host_server");
+    } else {
+        put_setting(
+            doc,
+            "host_server",
+            toml_edit::value(&c.server),
+            host_server_note,
+        );
+    }
+    if c.linked {
+        remove_setting(doc, "roles_linked");
+    } else {
+        put_setting(
+            doc,
+            "roles_linked",
+            toml_edit::value(false),
+            roles_linked_note,
+        );
+    }
+}
+
+/// `host_server` 前面的说明
+fn host_server_note() -> String {
+    tr!(
+        "# 本机被控用的中转服务器地址（在服务器列表里选）。删掉这一项就用主服务器\n",
+        "# Relay server this computer registers with to be controlled (one of the listed servers). Delete this line to use the primary server\n"
+    )
+}
+
+/// `roles_linked` 前面的说明
+fn roles_linked_note() -> String {
+    tr!(
+        "# 控制和被控分开设置（删掉这一项就用默认的共用同一台服务器）\n",
+        "# Pick the host server separately from the controller (delete this line to share one server for both roles by default)\n"
     )
 }
 
@@ -927,6 +1111,21 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     if let Some(v) = old.get("server_fp").and_then(Item::as_str) {
         put_setting(&mut doc, "server_fp", toml_edit::value(v), server_fp_note);
     }
+    put_host(
+        &mut doc,
+        &HostChoice {
+            server: old
+                .get("host_server")
+                .and_then(Item::as_str)
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string(),
+            linked: old
+                .get("roles_linked")
+                .and_then(Item::as_bool)
+                .unwrap_or(true),
+        },
+    );
     // Windows 的模板里有；macOS 的模板里没有，之前有的话（已经按默认打开过登录时自动启动）照样加上
     if let Some(on) = old.get("autostart").and_then(Item::as_bool)
         && (doc.contains_key("autostart") || cfg!(target_os = "macos"))
@@ -3043,6 +3242,90 @@ mod tests {
         put_server(&mut doc, &mine);
         let text = doc.to_string();
         assert!(text.contains("# 我的服务器\nserver = \"relay.example.net:4433\""));
+    }
+
+    /// 被控服务器和“控制和被控共用同一台”开关：写上、读回来、改回默认去掉；重新生成配置文件时接着用
+    #[test]
+    fn host_server_settings_are_saved() {
+        let tpl = template();
+        // 默认：主服务器、控制和被控共用同一台
+        let defaults = parse(&tpl).unwrap();
+        assert_eq!(defaults.host_server, "");
+        assert!(defaults.roles_linked);
+        let mut doc: DocumentMut = tpl.parse().unwrap();
+        let c = HostChoice {
+            server: "relay.example.net:4433".into(),
+            linked: false,
+        };
+        put_host(&mut doc, &c);
+        let text = doc.to_string();
+        assert!(text.contains("\nhost_server = \"relay.example.net:4433\""));
+        assert!(text.contains("\nroles_linked = false"));
+        let s = parse(&text).unwrap();
+        assert_eq!(
+            (s.host_server.as_str(), s.roles_linked),
+            (c.server.as_str(), false)
+        );
+        // 文件被删掉重新生成：两项还在
+        let again = parse(&regenerate(Some(&text)).unwrap().to_string()).unwrap();
+        assert_eq!(
+            (again.host_server, again.roles_linked),
+            (c.server.clone(), false)
+        );
+        // 改回主服务器、恢复共用：两项都去掉，文件回到模板
+        let mut doc: DocumentMut = text.parse().unwrap();
+        put_host(&mut doc, &HostChoice::default());
+        assert_eq!(doc.to_string(), tpl);
+        // 只关闭共用开关
+        let mut doc: DocumentMut = tpl.parse().unwrap();
+        put_host(
+            &mut doc,
+            &HostChoice {
+                server: String::new(),
+                linked: false,
+            },
+        );
+        let text = doc.to_string();
+        assert!(!text.contains("host_server"));
+        assert!(text.contains("\nroles_linked = false"));
+        assert!(!parse(&text).unwrap().roles_linked);
+        assert_eq!(parse(&text).unwrap().host_server, "");
+    }
+
+    /// 被控连接按被控服务器选择解析成列表里的那一台；默认、主服务器或找不到时用主服务器的设置
+    #[test]
+    fn host_choice_resolves_listed_relay_and_falls_back() {
+        let primary = Arc::new(LinkConfig::new("main:4433", "", "pc", "os").unwrap());
+        let list = vec![relays::Relay {
+            name: "Extra".into(),
+            server: "extra:4433".into(),
+            fingerprint: "AB".repeat(32),
+            remembered: None,
+        }];
+        let extra = resolve_host_link(
+            &primary,
+            &list,
+            &HostChoice {
+                server: "extra:4433".into(),
+                linked: false,
+            },
+        );
+        assert_eq!(extra.server, "extra:4433");
+        assert!(extra.pinned());
+        for choice in [
+            HostChoice::default(),
+            HostChoice {
+                server: "Main:4433".into(),
+                linked: false,
+            },
+            HostChoice {
+                server: "gone:4433".into(),
+                linked: true,
+            },
+        ] {
+            let resolved = resolve_host_link(&primary, &list, &choice);
+            assert!(Arc::ptr_eq(&resolved, &primary), "{choice:?}");
+        }
     }
 
     /// macOS 的配置目录以 bundle ID 命名，要和 tauri.conf.json 一致
