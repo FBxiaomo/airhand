@@ -56,7 +56,7 @@ jobs:
           signer="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -type f -name apksigner | sort -V | tail -1)"
           test -x "$signer"
           "$signer" verify --print-certs dist/Airhand_0.5.8-rc.3_android.apk | tee apk-verify.txt
-          grep -iFx 'Signer #1 certificate SHA-256 digest: 142392a7ca13eca2fafa3bd0efa968ce04fd45ce20ef26e3316957c50426d3fa' apk-verify.txt
+          grep -iFx 'V2 Signer: certificate SHA-256 digest: 142392a7ca13eca2fafa3bd0efa968ce04fd45ce20ef26e3316957c50426d3fa' apk-verify.txt
       - name: Publish verified packages
         shell: bash
         run: |
