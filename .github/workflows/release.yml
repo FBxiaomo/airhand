@@ -390,6 +390,25 @@ jobs:
           done
           exit 1
 
+      # JVM tests target the debug variant (see docs/development.md); the release APK is built separately.
+      - name: Run Android JVM unit tests
+        working-directory: android
+        run: |
+          ./gradlew --console=plain :app:testDebugUnitTest -Pairhand.abis=x86_64 -Pkotlin.compiler.execution.strategy=in-process
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          suites = {}
+          for f in Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"):
+              suite = ElementTree.parse(f).getroot()
+              passed = int(suite.get("tests", 0)) - sum(int(suite.get(k, 0)) for k in ("failures", "errors", "skipped"))
+              suites[suite.attrib["name"]] = passed
+          for case in ("controller.SessionFrameInputTest", "data.StatsHudSettingsTest"):
+              if suites.get("app.airhand.android." + case, 0) <= 0:
+                  raise SystemExit(f"No passing test report for {case}")
+          print(f"Android debug JVM suite: {sum(suites.values())} passed")
+          PY
+
       - name: Signing key
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -409,7 +428,7 @@ jobs:
         # “e: The daemon has terminated unexpectedly ... Kotlin compile daemon is ready”
         run: |
           : "${AIRHAND_KEY_ALIAS:?Permanent key alias is required}" "${AIRHAND_KEYSTORE_PASSWORD:?Keystore password is required}"
-          ./gradlew testReleaseUnitTest assembleRelease -Pkotlin.compiler.execution.strategy=in-process
+          ./gradlew :app:assembleRelease -Pkotlin.compiler.execution.strategy=in-process
 
       - name: Collect
         run: |
