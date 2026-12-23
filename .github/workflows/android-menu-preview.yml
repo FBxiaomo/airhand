@@ -1,0 +1,99 @@
+name: Offline Android menu preview
+on:
+  push:
+    branches: [qa/android-menu-preview]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-menu-preview-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/qa/android-menu-preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      AIRHAND_MENU_PREVIEW: "1"
+      AIRHAND_SERVER: 127.0.0.1:1
+      ANDROID_SERIAL: emulator-5554
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Prepare private disposable workspace
+        shell: bash
+        run: |
+          umask 077
+          d="$RUNNER_TEMP/airhand-menu-layout"
+          mkdir -p "$d"/{images,avd}
+          echo "QA_DIR=$d" >> "$GITHUB_ENV"
+          echo "QA_APK=$d/layout-debug.apk" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$d/avd" >> "$GITHUB_ENV"
+      - name: Prepare Android API 35
+        shell: bash
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install "platform-tools" "platforms;android-35" "build-tools;36.0.0" "ndk;27.2.12479018" "emulator" "system-images;android-35;google_apis;x86_64" >/dev/null
+          if ! command -v cargo-ndk >/dev/null; then cargo install cargo-ndk --locked; fi
+          for h in "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" "$sdk"; do echo "$h" >> "$GITHUB_PATH"; done
+      - name: Add debug-only offline Compose preview fixture
+        run: python3 .github/scripts/android-menu-preview-bootstrap.py
+      - name: Build and verify no INTERNET permission in the preview APK
+        working-directory: android
+        shell: bash
+        run: |
+          ./gradlew :app:assembleDebug -Pairhand.abis=x86_64 -Pkotlin.compiler.execution.strategy=in-process --console=plain
+          a=(app/build/outputs/apk/debug/*.apk)
+          [[ "${#a[@]}" == 1 && -s "${a[0]}" ]]
+          cp "${a[0]}" "$QA_APK"
+          perm="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump permissions "$QA_APK")"
+          grep -Fq 'app.airhand.android.debug' <<<"$perm"
+          if grep -Fq 'android.permission.INTERNET' <<<"$perm"; then
+            echo "::error::Network-capable APK; refusing to start it"; exit 1
+          fi
+      - name: Boot disposable emulator and disable networking before first launch
+        timeout-minutes: 9
+        shell: bash
+        run: |
+          test -c /dev/kvm
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          echo no | avdmanager create avd --name menu-preview --device pixel_6 --package 'system-images;android-35;google_apis;x86_64'
+          adb start-server
+          emulator -avd menu-preview -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 2048 -camera-back none -camera-front none >"$QA_DIR/emulator.log" 2>&1 </dev/null &
+          p=$!
+          for _ in $(seq 1 135); do
+            kill -0 "$p" || exit 1
+            [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != 1 ]] || break
+            sleep 3
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put system screen_off_timeout 1800000
+          adb shell settings put system accelerometer_rotation 0
+          adb shell settings put system user_rotation 1
+      - name: Capture actual native layout on Android (no session)
+        timeout-minutes: 9
+        run: python3 .github/scripts/android-menu-preview.py
+      - name: Upload only verified PNGs and evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-native-menu-layout-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/airhand-menu-layout/images/*.png
+            ${{ runner.temp }}/airhand-menu-layout/images/verification.json
+          retention-days: 7
+          if-no-files-found: warn
