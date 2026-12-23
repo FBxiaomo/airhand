@@ -46,8 +46,8 @@ def build(src):
     edit("SessionMenu", "    os: OsKind,", "    os: OsKind,\n    start: SessionPage,")
     edit("SessionMenu", "mutableStateOf(SessionTab.QUICK)", "mutableStateOf(start.tab)")
     edit("SessionMenu", "mutableStateMapOf<SessionTab, SessionPage>()", "mutableStateMapOf(start.tab to start)")
-    edit("SessionMenu", "content(p)", '''Text("测试数据 · 仅布局", Modifier.padding(horizontal = 14.dp).semantics {
-                                contentDescription = "测试数据 · 仅布局 · " + p.name
+    edit("SessionMenu", "content(p)", '''Text("测试数据 · 仅布局 · " + p.name, Modifier.padding(horizontal = 14.dp).semantics {
+                                contentDescription = "airhand-layout:" + p.name
                             }, style = MaterialTheme.typography.labelSmall)
                             content(p)''')
     edit("SessionMenu", "session: RemoteSession", "session: LayoutFixture")
@@ -191,7 +191,8 @@ class MenuPreviewActivity : ComponentActivity() {
 MANIFEST='''<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <application android:name="android.app.Application" tools:replace="android:name">
-        <activity android:name="app.airhand.android.ui.session.MenuPreviewActivity" android:exported="true" />
+        <activity android:name="app.airhand.android.ui.session.MenuPreviewActivity" android:exported="true"
+                  android:theme="@style/Theme.Airhand.Session" android:screenOrientation="landscape" />
     </application>
 </manifest>
 '''

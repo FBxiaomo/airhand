@@ -40,17 +40,56 @@ def labels(root):
     return [val.strip() for node in root.iter("node") if node.get("package")==PKG
             for key in ("content-desc","text") if (val:=node.get(key,"")).strip()]
 
-def confirm_page(page,timeout=14):
+DETAILS={
+    "QUICK":("画面适配","画面适应","Fit to screen","To portrait","切到竖屏"),
+    "VIDEO":("画质预设","Presets"),
+    "MOUSE_TOUCH":("外接鼠标滚轮","External mouse wheel"),
+    "KEYBOARD":("快捷键","Shortcuts"),
+    "FILES":("等待传输","还没有传输任务","No transfers yet","Send files"),
+    "GAME":("游戏按键","Game keys"),
+}
+def confirm_page(page,timeout=26):
     end=time.monotonic()+timeout
     while time.monotonic()<end:
         try: root=dump()
         except (ET.ParseError,RuntimeError,subprocess.TimeoutExpired): continue
         xs=labels(root)
         stamp="测试数据 · 仅布局 · "+page
-        if any(stamp in v or "airhand-layout:"+page in v for v in xs):
+        combined=" ".join(xs)
+        rail=sum(any(t in v for v in xs for t in group)
+                 for group in (("常用","Quick"),("影音","Media"),("操作","Input"),("文件","Files"),("游戏","Game")))
+        if rail>=2 and (any(stamp in v or "airhand-layout:"+page in v for v in xs) or (
+                "测试数据" in combined and "仅布局" in combined
+                and any(d.casefold() in combined.casefold() for d in DETAILS.get(page,())))):
             return root
         time.sleep(.3)
     raise RuntimeError("Production menu page marker not observed: "+page)
+
+def diagnose(page):
+    info={"page":page,"verified":False}
+    # Capture before any additional activity queries. This is a fresh offline
+    # emulator with no accounts or user documents. The frame is diagnostic ONLY.
+    try:
+        b=adb("exec-out","screencap","-p")
+        if len(b)>1024 and b.startswith(b"\x89PNG\r\n\x1a\n") and b[-8:-4]==b"IEND":
+            name="failure-only-"+page.lower()+".png"
+            (OUT/name).write_bytes(b)
+            w,h=struct.unpack(">II",b[16:24])
+            info.update(file=name,width=w,height=h)
+    except (RuntimeError,OSError,subprocess.TimeoutExpired): pass
+    try:
+        act=shell("dumpsys","activity","activities")
+        tops=[line for line in act.splitlines() if "mResumedActivity" in line or "topResumedActivity" in line]
+        top=" ".join(tops)
+        info["foreground"]="preview" if ACT in top or "MenuPreviewActivity" in top else (
+            "launcher" if "launcher" in top.lower() else "system or unknown")
+        crash=adb("logcat","-d","-b","crash",check=False).decode(errors="replace")
+        if PKG in crash:
+            info["exceptionTypes"]=sorted(set(re.findall(r"\b(?:[a-zA-Z_][\w$]*\.)+[A-Z][\w$]*(?:Exception|Error)\b",crash)))[-12:]
+            info["appFrames"]=list(dict.fromkeys(re.findall(r"\bat (app\.airhand\.android\.[A-Za-z0-9_.$]+)\(",crash)))[:8]
+        info["appAlive"]=bool(shell("pidof",PKG,check=False).strip())
+    except (RuntimeError,OSError,subprocess.TimeoutExpired): pass
+    return info
 
 def verify_png(b):
     if len(b)<25000 or b[:8]!=b"\x89PNG\r\n\x1a\n" or b[12:16]!=b"IHDR" or b[-8:-4]!=b"IEND":
@@ -78,6 +117,10 @@ def run():
         if not shell("pm","path",PKG).startswith("package:"): raise RuntimeError("Preview APK missing")
         shell("cmd","locale","set-app-locales",PKG,"--user","0","--locales","zh-CN")
         shell("cmd","uimode","night","yes")
+        # Do not let the initial Android immersive-mode tutorial overlay the fixture.
+        shell("settings","put","secure","immersive_mode_confirmations","confirmed")
+        shell("input","keyevent","KEYCODE_WAKEUP")
+        shell("wm","dismiss-keyguard")
         for i,page in enumerate(KINDS,1):
             try:
                 cmd=shell("am","start","-S","-W","-n",COMP,"--es","page",page)
@@ -95,7 +138,9 @@ def run():
             except (RuntimeError,subprocess.TimeoutExpired) as e:
                 # Partial coverage is explicit; successful pages remain downloadable.
                 error=str(e) if isinstance(e,RuntimeError) else "ADB timed out"
-                result["failedPages"].append({"page":page,"error":error})
+                diagnostic=diagnose(page); diagnostic["error"]=error
+                result["failedPages"].append(diagnostic)
+                print("Offline diagnostic:",json.dumps(diagnostic,ensure_ascii=False),flush=True)
                 print(f"::warning::{page}: {error}",flush=True)
             finally: persist(result)
         if any(x["page"]=="QUICK" for x in result["screenshots"]):
