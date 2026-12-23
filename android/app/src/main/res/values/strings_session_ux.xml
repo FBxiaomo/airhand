@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_quick_quality_current">Quality · %1$s</string>
+    <string name="session_hud_off">Off</string>
+    <string name="session_quality_save_default">Use this quality for future sessions</string>
+    <string name="session_external_hide">Hide physical mouse settings</string>
+    <string name="session_external_show">Show physical mouse settings</string>
+    <string name="session_restore_percent">Reset to %1$d%%</string>
+    <string name="session_keyboard_service_off">Shortcut service not connected · Set up</string>
+    <string name="session_gamepad_devices">Detected local gamepads: %1$d</string>
+    <string name="session_confirm_lock">The remote device will be locked. You may need to unlock it before you can control it again.</string>
+</resources>

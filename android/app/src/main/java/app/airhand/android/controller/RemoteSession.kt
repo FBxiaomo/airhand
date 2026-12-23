@@ -237,10 +237,19 @@ class RemoteSession(
     private val _incomingFiles = MutableStateFlow<IncomingFileOffer?>(null)
     internal val incomingFiles = _incomingFiles.asStateFlow()
 
+    internal val receiveQueue = SessionReceiveQueue(
+        CoroutineScope(scope.coroutineContext + Dispatchers.IO), ::isIncomingFileOffer,
+        MobileFileTransfers::plan, MobileFileTransfers::batchName,
+        save = { offer, entry, batch, valid, progress, complete ->
+            MobileFileTransfers.save(app, offer, entry, batch, valid, progress, complete)
+        },
+    )
+
     /** Old offers never survive disconnection, access revocation, or monitoring mode. */
     private fun invalidateIncomingFiles() = synchronized(incomingRevision) {
-        incomingRevision.incrementAndGet()
         _incomingFiles.value = null
+        receiveQueue.invalidate()
+        incomingRevision.incrementAndGet()
     }
 
     internal fun isIncomingFileOffer(offer: IncomingFileOffer): Boolean =
@@ -261,6 +270,7 @@ class RemoteSession(
     @Volatile private var monitoring = false
     private val monitorInputLock = Any()
     @Volatile private var inputEpoch = 0L
+    internal val gestureEpoch: Long get() = inputEpoch
     private var connectedOnce = false
 
     /** 被控端按槽位缓存的光标形状（动画光标反复用到的那几帧只传一次，见 [Media]）。只在一个会话里有效，只在会话线程上用 */
@@ -305,7 +315,8 @@ class RemoteSession(
     private var audioToken = 0L
     private val sender = InputSender({ inputEpoch }) { events, epoch ->
         synchronized(monitorInputLock) {
-            if (!viewOnly && !monitoring && epoch == inputEpoch) command { Commands.input(it, events) }
+            if (!viewOnly && !access.value.pending && !monitoring && !closed &&
+                sid >= 0 && _phase.value == Phase.Live && epoch == inputEpoch) command { Commands.input(it, events) }
         }
     }
 
@@ -373,7 +384,11 @@ class RemoteSession(
                     val end = pump(h, ok.getInt("sid")) ?: break
                     fileOffers.disconnected()
                     invalidateIncomingFiles()
-                    sid = -1
+                    synchronized(monitorInputLock) {
+                        sid = -1
+                        _frameReady.value = false
+                        rotateInputEpochLocked()
+                    }
                     hostMute.value = null
                     extensionDisplay.update { it?.let { display -> ExtensionDisplay(display.size) } }
                     resetPrivacy()
@@ -428,6 +443,10 @@ class RemoteSession(
             Log.e(TAG, "session thread failed", e)
             _phase.value = Phase.Failed(Problem("failed", e.toString()))
         } finally {
+            synchronized(monitorInputLock) {
+                _frameReady.value = false
+                rotateInputEpochLocked()
+            }
             fileOffers.disconnected()
             invalidateIncomingFiles()
             stopAudio()
@@ -460,8 +479,13 @@ class RemoteSession(
 
     /** 连上了被控端（还没开始：对方可能要先问它的用户，见 [onHello]） */
     private fun onConnected(h: Long, ok: JSONObject) {
-        handle = h
-        sid = ok.getInt("sid")
+        synchronized(monitorInputLock) {
+            // A new binding is a new generation, even if the native SID is reused or frames were already absent.
+            rotateInputEpochLocked()
+            _frameReady.value = false
+            handle = h
+            sid = ok.getInt("sid")
+        }
         invalidateIncomingFiles()
         fileOffers.connected(h, sid)
         _access.value = Access(viewOnly)
@@ -659,10 +683,7 @@ class RemoteSession(
                 if (viewOnly || monitoring) return
                 val target = captureFileOfferTarget() ?: return
                 val items = e.optJSONArray("items") ?: return
-                val revision = synchronized(incomingRevision) {
-                    _incomingFiles.value = null
-                    incomingRevision.incrementAndGet()
-                }
+                val revision = invalidateIncomingFiles()
                 val clip = e.optInt("clip")
                 scope.launch(Dispatchers.IO) {
                     val cmd = JSONObject().put("cmd", "remoteFiles").put("sid", target.sid).put("clip", clip)
@@ -710,6 +731,7 @@ class RemoteSession(
                         )
                     }
                 }
+                if (mode == Mode.EXTENSION && state != ExtensionState.ON) invalidateIncomingFiles()
             }
             "hostMute" -> {
                 if (viewOnly) return
@@ -862,13 +884,18 @@ class RemoteSession(
         if (r.contains("\"err\"")) Log.w(TAG, "${cmd.optString("cmd")} failed: $r")
     }
 
+    /** Caller holds monitorInputLock, also used when an asynchronous sender drains a queued batch. */
+    private fun rotateInputEpochLocked() {
+        inputEpoch++
+        sender.clear()
+    }
+
     private fun setFrameReady(ready: Boolean) {
         synchronized(monitorInputLock) {
             if (_frameReady.value == ready) return
             _frameReady.value = ready
             if (!ready) {
-                inputEpoch++
-                sender.clear()
+                rotateInputEpochLocked()
                 if (controlGranted() && sid >= 0 && !closed) sender.send(Input.releaseAll())
             }
         }
@@ -881,7 +908,7 @@ class RemoteSession(
     /** 是否可发送输入；与 Android 控制端的无障碍捕获使用同一个条件。 */
     fun canSendInput(): Boolean = controlGranted() && frameReady.value
 
-    private fun controlGranted(): Boolean = !viewOnly && !monitoring && _phase.value == Phase.Live &&
+    private fun controlGranted(): Boolean = !closed && sid >= 0 && !viewOnly && !access.value.pending && !monitoring && _phase.value == Phase.Live &&
         (mode == Mode.CONTROL || (mode == Mode.EXTENSION && extensionDisplay.value?.state == ExtensionState.ON))
 
     /** 输入事件（触控、键盘）。`now=false` 的会和后面的鼠标移动合并 */
@@ -901,8 +928,13 @@ class RemoteSession(
     fun setQuality(q: Quality) {
         // 编辑其它参数时即使后台刚回退，也不能切回之前的坏格式。
         quality.value = q.copy(codec = quality.value.codec)
-        app.updateSettings { it.withQuality(q) }
         refreshSettings()
+    }
+
+    /** Explicit opt-in only. Per-host codec fallback is never saved as a default. */
+    fun saveCurrentQualityAsDefault() {
+        val chosen = quality.value
+        app.updateSettings { it.withQuality(chosen) }
     }
 
     /**
@@ -1002,10 +1034,13 @@ class RemoteSession(
 
     @Synchronized
     private fun applyAccess(next: Access) {
-        _access.value = next
+        synchronized(monitorInputLock) {
+            val before = _access.value
+            _access.value = next
+            if (before.viewOnly != next.viewOnly || before.pending != next.pending) rotateInputEpochLocked()
+        }
         if (next.viewOnly || next.pending) invalidateIncomingFiles()
         if (next.viewOnly) {
-            sender.clear()
             mouseLock.value = false
             privacyWanted = false
             hostMuteWanted = false
@@ -1105,8 +1140,7 @@ class RemoteSession(
     fun setMonitoring(on: Boolean): Boolean {
         val released = synchronized(monitorInputLock) {
             if (monitoring == on) return true
-            inputEpoch++
-            sender.clear()
+            rotateInputEpochLocked()
             monitoring = on
             fileOffers.disconnected()
             val h = handle

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_waiting_pointer_paused">会话已连接，但画面尚未就绪。此时不会向对方发送新的操作。</string>
+    <string name="session_rotation_unconfirmed">对方未确认旋转，仍显示实际画面方向。</string>
+</resources>

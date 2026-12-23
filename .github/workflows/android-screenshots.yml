@@ -67,6 +67,7 @@ jobs:
           for h in "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" "$sdk"; do echo "$h" >> "$GITHUB_PATH"; done
 
       - name: Build this checkout's debug APK for the test relay only
+        id: debug_apk
         working-directory: android
         env:
           AIRHAND_SERVER: 10.0.2.2:4433
@@ -102,6 +103,33 @@ jobs:
         timeout-minutes: 8
         run: python3 .github/scripts/android-screenshot-qa.py
 
+      - name: Run Android JVM regression tests
+        if: always() && steps.debug_apk.outcome == 'success'
+        working-directory: android
+        env:
+          AIRHAND_SERVER: 10.0.2.2:4433
+        run: |
+          set +e
+          ./gradlew :app:testDebugUnitTest -Pairhand.abis=x86_64 -Pkotlin.compiler.execution.strategy=in-process --console=plain
+          result=$?
+          set -e
+          RESULT="$result" python3 - <<'PY'
+          import glob, json, os, pathlib, xml.etree.ElementTree as ET
+          totals = {k: 0 for k in ("tests", "failures", "errors", "skipped")}
+          paths = glob.glob("app/build/test-results/testDebugUnitTest/TEST-*.xml")
+          for path in paths:
+              root = ET.parse(path).getroot()
+              for key in totals:
+                  totals[key] += int(root.get(key, "0"))
+          totals["suites"] = len(paths)
+          totals["gradle_exit"] = int(os.environ["RESULT"])
+          out = pathlib.Path(os.environ["QA_DIR"]) / "screenshots" / "unit-tests.json"
+          out.write_text(json.dumps(totals, indent=2) + "\n")
+          print("Android test results:", totals)
+          if totals["tests"] == 0 or totals["failures"] or totals["errors"] or totals["gradle_exit"]:
+              raise SystemExit(1)
+          PY
+
       - name: Upload actual frames only
         if: always()
         uses: actions/upload-artifact@v7
@@ -110,6 +138,7 @@ jobs:
           path: |
             ${{ runner.temp }}/airhand-qa/screenshots/*.png
             ${{ runner.temp }}/airhand-qa/screenshots/verification.json
+            ${{ runner.temp }}/airhand-qa/screenshots/unit-tests.json
           if-no-files-found: error
           retention-days: 7
 

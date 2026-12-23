@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_quick_quality_current">画质 · %1$s</string>
+    <string name="session_hud_off">关闭</string>
+    <string name="session_quality_save_default">将当前画质设为默认</string>
+    <string name="session_external_hide">收起外接鼠标设置</string>
+    <string name="session_external_show">展开外接鼠标设置</string>
+    <string name="session_restore_percent">恢复默认值 %1$d%%</string>
+    <string name="session_keyboard_service_off">快捷键服务未连接 · 去设置</string>
+    <string name="session_gamepad_devices">已识别的本地手柄：%1$d</string>
+    <string name="session_confirm_lock">将锁定远端设备，可能需要先解锁才能继续操作。</string>
+</resources>

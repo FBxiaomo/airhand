@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_waiting_pointer_paused">The session is connected, but no picture is ready. Remote input is paused.</string>
+    <string name="session_rotation_unconfirmed">The host did not confirm the rotation.</string>
+</resources>

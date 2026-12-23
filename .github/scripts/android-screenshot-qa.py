@@ -27,6 +27,17 @@ PKG = "app.airhand.android.debug"
 ACTIVITY = PKG + "/app.airhand.android.ui.MainActivity"
 DUMP = "/sdcard/airhand-qa-window.xml"
 SHOTS: list[dict] = []
+HOME = ("6 位控制码","6-digit control code","连接到设备","Connect to a device")
+RELAY = ("中转服务器：已连接","Relay: Online","已连接","Online")
+PIN = ("输入配对码","Enter the pairing code")
+BASE_PID = b""
+TEST_CODES = set()
+PHASES = []
+def phase(name):
+    if not PHASES or name != PHASES[-1]:
+        PHASES.append(name)
+        print("QA phase:",name,flush=True)
+
 
 def adb(*args, data=None, timeout=35, check=True):
     proc = subprocess.run(["adb", *map(str, args)], input=data, stdout=subprocess.PIPE,
@@ -41,6 +52,9 @@ def shell(*args, check=True):
 def dump():
     for _ in range(3):
         try:
+            # uiautomator can exit 0 with "could not get idle state" without
+            # replacing yesterday's file. A stale dump must never drive taps.
+            shell("rm","-f",DUMP)
             shell("uiautomator", "dump", "--compressed", DUMP)
             return ET.fromstring(adb("exec-out", "cat", DUMP))
         except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired):
@@ -131,12 +145,76 @@ def get_credentials():
             candidates=ct.get("relay",[])
             c=next((r["code"] for r in candidates if r.get("server")=="127.0.0.1:4433"),ct.get("code"))
             p=base64.b64decode(d["host"]["pairing"],validate=True).decode()
-            if isinstance(c,int) and 0<=c<=999999 and re.fullmatch(r"[0-9]{6}",p):
+            if isinstance(c,int) and 100000<=c<=999999 and re.fullmatch(r"[0-9]{6}",p):
                 return f"{c:06d}",p
         except (OSError,ValueError,KeyError,TypeError,UnicodeError):
             pass
         time.sleep(1)
     raise RuntimeError("isolated host did not register; no credentials were printed")
+
+def problem_in_ui(root):
+    # Match only known app resource strings; report stable keys, never raw UI text.
+    texts=[t.casefold() for n in root.iter("node") for t in labels(n) if t]
+    res=Path(__file__).resolve().parents[2]/"android/app/src/main/res"
+    for loc in ("values","values-zh"):
+        for item in ET.parse(res/loc/"strings.xml").getroot().findall("string"):
+            key=item.get("name","")
+            if not (key.startswith("problem_") or key=="device_waiting"): continue
+            text=("".join(item.itertext()).replace("\\'", "'").split("%",1)[0]).strip().casefold()
+            if len(text)>=4 and any(text in t for t in texts):
+                return key
+    return None
+
+def await_pair_prompt():
+    end=time.monotonic()+75
+    while time.monotonic()<end:
+        root=dump()
+        if find(root,PIN) is not None:
+            phase("pairing-prompt"); return
+        if BASE_PID and shell("pidof",PKG,check=False).strip()!=BASE_PID:
+            raise RuntimeError("App process exited or restarted after connect")
+        issue=problem_in_ui(root)
+        if issue and not issue.startswith("problem_pairing"):
+            phase(issue)
+            raise RuntimeError("Connection stopped at native state: "+issue)
+        if find(root,("菜单","Menu")) is not None:
+            raise RuntimeError("Unexpected session without observing normal pairing; not counted as verified")
+        time.sleep(.35)
+    raise RuntimeError("No real pairing dialog before timeout")
+
+def capture_failure():
+    root=dump()
+    # Never screenshot uncertain foreground, a typed credential, or any field of the pairing screen.
+    if not any(n.get("package")==PKG for n in root.iter("node")): return
+    if find(root,PIN) is not None: return
+    if any(n.get("password")=="true" or
+           (n.get("class","").endswith("EditText") and n.get("text","").strip()) or
+           any(re.search(r"\d",v) for v in labels(n)) and
+           any(k in re.sub(r"\D","",v) for v in labels(n) for k in TEST_CODES)
+           for n in root.iter("node")): return
+    if any(find(root,x) is not None for x in (RELAY, ("视频与画面","Video & display"))):
+        capture("failure-state")
+
+def summarize_failure():
+    try:
+        exits=shell("dumpsys","activity","exit-info",PKG,check=False).decode(errors="replace")
+        for reason in sorted(set(re.findall(r"\breason=\d+\s*\(([A-Z_ ]{2,40})\)",exits))):
+            print("Process exit history category:",reason,flush=True)
+        logs=adb("logcat","-d","-b","crash",check=False).decode(errors="replace")
+        if PKG in logs:
+            for signal in sorted(set(re.findall(r"\bSIG(?:ABRT|SEGV|ILL|BUS|FPE|KILL)\b",logs))):
+                print("Crash log signal:",signal,flush=True)
+        print("Same Android app process:",bool(BASE_PID) and shell("pidof",PKG,check=False).strip()==BASE_PID,flush=True)
+        for kind in ("relay","host"):
+            f=QA/(kind+".log")
+            if not f.is_file(): continue
+            data=f.read_text(errors="replace").lower()
+            for marker in ("client connected","client disconnected","host registered","registration refused",
+                           "no host with this code","session established","signal version mismatch",
+                           "server timed out","pairing required","pairing failed","encoder failed","permission denied"):
+                count=data.count(marker)
+                if count: print(kind,marker,count,flush=True)
+    except (OSError, RuntimeError, subprocess.SubprocessError): pass
 
 def open_menu():
     click("菜单","Menu",seconds=90)
@@ -145,36 +223,61 @@ def open_menu():
 def main():
     if not APK.is_file():
         raise RuntimeError("debug APK missing")
-    code,pairing=get_credentials()
+    global BASE_PID
     adb("install","-r",APK,timeout=150)
     shell("am","force-stop",PKG)
     # This is a fresh ephemeral emulator; seed only ordinary UI preferences.
     # Keep the pinned test relay compiled into the APK and do not change authentication.
     prefs={"language":"zh-CN","deviceName":"Airhand UI QA","checkUpdates":False,
-           "showStats":True,"compactStats":True,"autoRotate":False,
+           "showStats":True,"compactStats":True,"autoRotate":False,"route":"relayOnly",
            "tipsSeen":["trackpad","touch","multitouch","passthrough","game"]}
     adb("shell","run-as",PKG,"mkdir","-p","files")
     adb("exec-in",f"run-as {PKG} sh -c 'cat > files/settings.json'",
         data=json.dumps(prefs).encode())
     shell("cmd","uimode","night","no",check=False)
+    shell("cmd","locale","set-app-locales",PKG,"--user","0","--locales","zh-CN",check=False)
     shell("am","start","-W","-n",ACTIVITY)
-    wait_node(("连接到设备","Connect to a device"),seconds=60)
-    wait_node(("已连接","Online"),seconds=90)
+    BASE_PID=shell("pidof",PKG,check=False).strip()
+    phase("app-started")
+    wait_node(HOME,seconds=60)
     capture("01-home-light")
+    click("设置","Settings")
+    # Only include a page if a settings-specific category/heading is actually present.
+    wait_node(("影音","Media","视频与画面","Video & display"),seconds=25)
+    capture("01b-settings")
+    target=find(dump(),("操作","Input"))
+    if target is not None:
+        tap_node(target)
+        wait_node(("鼠标与触控","Mouse & touch"),seconds=18)
+        capture("01c-settings-input")
+    click("远程","Remote")
+    wait_node(HOME,seconds=30)
+    wait_node(RELAY,seconds=90)
+    phase("relay-online")
+    code,pairing=get_credentials()
+    TEST_CODES.update((code,pairing))
     shell("logcat","-c",check=False)
     print("Relay is connected; entering control code",flush=True)
     # Enter through the production connection form, not an internal session override.
-    tap_node(wait_node(("连接到设备","Connect to a device"),seconds=20))
+    tap_node(wait_node(HOME,edit=True,seconds=20))
     shell("input","text",code)
+    field=wait_node(HOME,edit=True,seconds=15)
+    value=field.get("text","")
+    if value and value.isascii() and value.isdigit() and value != code:
+        raise RuntimeError("control field contains different digits (value withheld)")
+    # Resolve the active button only after IME/layout has stabilized.
     click("连接","Connect",seconds=20)
+    phase("control-submitted")
     print("Connection submitted through native UI",flush=True)
-    wait_node(("输入配对码","Enter the pairing code"),seconds=75)
+    await_pair_prompt()
     tap_node(wait_node(edit=True,seconds=15))
     shell("input","text",pairing)
     click("连接","Connect",seconds=20)
+    phase("pairing-submitted")
     print("Pairing submitted through native UI",flush=True)
     # The production menu is not exposed until a decoded frame is available.
     wait_node(("菜单","Menu"),seconds=120)
+    phase("native-menu-accessible")
     capture("02-live-session")
     open_menu()
     capture("03-quick")
@@ -220,11 +323,11 @@ def main():
     click_scrolled("断开","Disconnect",max_scroll=8)
     wait_node(("断开连接？","Disconnect?"),seconds=15)
     click("断开","Disconnect",seconds=15)
-    wait_node(("连接到设备","Connect to a device"),seconds=45)
+    wait_node(HOME,seconds=45)
     capture("14-home-recent-light")
     shell("cmd","uimode","night","yes",check=False)
     time.sleep(2)
-    wait_node(("连接到设备","Connect to a device"),seconds=30)
+    wait_node(HOME,seconds=30)
     capture("15-home-recent-dark")
 
 if __name__=="__main__":
@@ -234,7 +337,8 @@ if __name__=="__main__":
         result["ok"]=True
     except Exception as e:
         # Errors report stage/label only; no XML, no test pairing values.
-        result["error"]=str(e)
+        result["error"]=type(e).__name__ if isinstance(e,subprocess.SubprocessError) else str(e)
+        summarize_failure()
         try:
             # Only the isolated emulator has run this app. Print diagnostic categories, never UI text or secrets.
             logs=adb("logcat","-d","-s","AndroidRuntime:E","airhand:I",check=False).decode(errors="replace")
@@ -253,9 +357,10 @@ if __name__=="__main__":
                             break
             print("App process alive:",bool(shell("pidof",PKG,check=False).strip()),flush=True)
         except Exception: pass
-        try: capture("failure-state")
+        try: capture_failure()
         except Exception: pass
-        raise
+        raise SystemExit(1) from None
     finally:
+        result["phases"]=PHASES
         (OUT/"verification.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
         shell("am","force-stop",PKG,check=False)
