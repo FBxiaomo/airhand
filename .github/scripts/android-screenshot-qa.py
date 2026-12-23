@@ -49,13 +49,13 @@ def adb(*args, data=None, timeout=35, check=True):
 def shell(*args, check=True):
     return adb("shell", *args, check=check)
 
-def dump():
+def dump(compressed=True):
     for _ in range(3):
         try:
             # uiautomator can exit 0 with "could not get idle state" without
             # replacing yesterday's file. A stale dump must never drive taps.
             shell("rm","-f",DUMP)
-            shell("uiautomator", "dump", "--compressed", DUMP)
+            shell("uiautomator", "dump", *(("--compressed",) if compressed else ()), DUMP)
             return ET.fromstring(adb("exec-out", "cat", DUMP))
         except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired):
             time.sleep(0.6)
@@ -165,11 +165,22 @@ def problem_in_ui(root):
                 return key
     return None
 
+def has_pair_dialog(root):
+    if find(root,PIN) is not None: return True
+    # Compose may merge a label or omit the title from compressed accessibility
+    # data. Never type a PIN unless an app-owned password editor and a pairing
+    # label and a dismiss action are visible together.
+    nodes=[n for n in root.iter("node") if n.get("package")==PKG]
+    return (any(n.get("class","").endswith("EditText") and n.get("password")=="true" for n in nodes)
+            and any(t in ("配对码","Pairing code") for n in nodes for t in labels(n))
+            and any(t in ("取消","Cancel") for n in nodes for t in labels(n)))
+
 def await_pair_prompt():
     end=time.monotonic()+75
     while time.monotonic()<end:
-        root=dump()
-        if find(root,PIN) is not None:
+        # Dialog title, decorated TextField label, and IME are separate nodes.
+        root=dump(compressed=False)
+        if has_pair_dialog(root):
             phase("pairing-prompt"); return
         if BASE_PID and shell("pidof",PKG,check=False).strip()!=BASE_PID:
             raise RuntimeError("App process exited or restarted after connect")
@@ -186,7 +197,7 @@ def capture_failure():
     root=dump()
     # Never screenshot uncertain foreground, a typed credential, or any field of the pairing screen.
     if not any(n.get("package")==PKG for n in root.iter("node")): return
-    if find(root,PIN) is not None: return
+    if has_pair_dialog(root): return
     if any(n.get("password")=="true" or
            (n.get("class","").endswith("EditText") and n.get("text","").strip()) or
            any(re.search(r"\d",v) for v in labels(n)) and
@@ -198,14 +209,35 @@ def capture_failure():
 def qa_stages():
     b=adb("exec-out","run-as",PKG,"cat","cache/qa-stages.txt",check=False)
     return [t for t in b.decode(errors="replace").splitlines() if
-            re.fullmatch(r"(?:ready|none|new-session|session-(?:Live|Failed|Closed|Ended|Connecting|Reconnecting|WaitingHost)(?::[A-Za-z]+)?|isolated-auth-request|fixture-rejected|start-exception|video-packet|decoded-frame|surface-frame)",t)]
+            re.fullmatch(r"(?:ready|none|new-session|session-(?:Live|Failed|Closed|Ended|Connecting|Reconnecting|WaitingHost)(?::[A-Za-z]+)?|driver-observed-request|isolated-auth-request|fixture-rejected|start-exception|video-packet|decoded-frame|surface-frame)",t)]
 
 def request_real_auth(code,pin):
     # Same production API as the PIN dialog. App-private file, atomically handed
     # to a CI-only observer which deletes it before calling startSession.
     if "ready" not in qa_stages(): raise RuntimeError("CI debug observer unavailable")
-    data=json.dumps({"code":code,"pin":pin}).encode()
-    adb("exec-in",f"run-as {PKG} sh -c 'umask 077; cat > cache/qa-request.tmp && mv cache/qa-request.tmp cache/qa-request.json'",data=data)
+    data=json.dumps({"code":code,"pin":pin},separators=(",",":")).encode()
+    temp="cache/qa-request.tmp"
+    dest="cache/qa-request.json"
+    # shell -T sends non-PTY stdin via shell-v2 and propagates the remote exit
+    # status; an exec-in transport returning 0 does not verify that cat wrote.
+    adb("shell","-T",f"run-as {PKG} sh -c 'umask 077; cat > {temp}'",data=data)
+    raw=shell("run-as",PKG,"stat","-c","%s",temp).strip()
+    if not raw.isdigit() or int(raw)!=len(data):
+        raise RuntimeError("Private QA request write was incomplete; not delivered")
+    phase("qa-private-write-verified")
+    before=qa_stages().count("driver-observed-request")
+    shell("run-as",PKG,"mv",temp,dest)
+    phase("qa-private-request-renamed")
+    deadline=time.monotonic()+10
+    while time.monotonic()<deadline:
+        stages=qa_stages()
+        if stages.count("driver-observed-request")>before:
+            phase("qa-driver-receipt"); return
+        time.sleep(.25)
+    # Check metadata only; never output request data, full UI XML or logcat.
+    pending=shell("run-as",PKG,"stat","-c","%s",dest,check=False).strip()
+    state="still awaiting pickup" if pending.isdigit() else "no pending file"
+    raise RuntimeError("CI driver receipt missing after verified write and rename: "+state)
 
 def wait_media(via_fixture):
     end=time.monotonic()+100
@@ -314,7 +346,7 @@ def main():
     if fallback:
         result["authenticationEntry"]="isolated-test-driver -> production startSession"
         request_real_auth(code,pairing)
-        phase("qa-driver-submitted-real-pin")
+        phase("qa-test-request-delivered")
     else:
         result["pairDialogVerified"]=True
         result["authenticationEntry"]="native pairing dialog"

@@ -80,6 +80,7 @@ class NativeQaObserver : ContentProvider() {
                 while (true) {
                     delay(200)
                     if (!req.isFile) continue
+                    record("driver-observed-request")
                     val data = try { JSONObject(req.readText()) } catch (_: Exception) { null }
                     req.delete()
                     if (app.controller.address != BuildConfig.DEFAULT_SERVER ||
