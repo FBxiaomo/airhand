@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_stats_format">信息样式</string>
+    <string name="session_stats_compact">简洁</string>
+    <string name="session_stats_full">完整</string>
+    <string name="session_mod_once">单次启用</string>
+    <string name="session_mod_locked">已锁定</string>
+    <string name="session_mod_off">未启用</string>
+    <string name="session_nav_hint">在菜单内使用返回、主页和最近任务</string>
+    <string name="session_nav_guide">菜单中的导航键</string>
+    <string name="session_keys_basic">常用</string>
+    <string name="session_keys_navigation">导航</string>
+    <string name="session_keys_function">功能键</string>
+    <string name="session_stats_hint">在远程画面上叠加连接信息</string>
+</resources>

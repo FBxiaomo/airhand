@@ -1081,7 +1081,12 @@ impl ControllerService {
     pub fn offer_files(&self, sid: u32, provider: Arc<dyn Provider>) -> Result<(), Problem> {
         let sessions = self.inner.sessions.lock().unwrap();
         let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
-        s.files.offer(provider);
+        if s.tx.view_only() || s.terminal || s.files.paused()
+            || s.clipboard.as_ref().is_some_and(|c| !c.load(Ordering::Relaxed))
+        {
+            return Err(Problem::failed("file transfer is not authorized"));
+        }
+        s.files.offer(provider).ok_or_else(|| Problem::failed("file offer is unavailable"))?;
         Ok(())
     }
 
@@ -1090,9 +1095,14 @@ impl ControllerService {
     pub fn remote_files(&self, sid: u32, clip: u32) -> Result<RemoteOffer, Problem> {
         let sessions = self.inner.sessions.lock().unwrap();
         let s = sessions.get(&sid).ok_or(Problem::NoSession)?;
+        if s.tx.view_only() || s.terminal || s.files.paused()
+            || s.clipboard.as_ref().is_some_and(|c| !c.load(Ordering::Relaxed))
+        {
+            return Err(Problem::failed("file transfer is not authorized"));
+        }
         let offer = s.remote.lock().unwrap().clone();
         offer
-            .filter(|o| o.clip() == clip)
+            .filter(|o| o.clip() == clip && o.is_current())
             .ok_or_else(|| Problem::failed("these clipboard files are no longer available"))
     }
 

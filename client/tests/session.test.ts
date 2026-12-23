@@ -15,6 +15,7 @@ import { hitTest, layoutTiles, placeDisplays } from "../src/lib/screens.ts";
 import { RemoteInput } from "../src/lib/input.ts";
 import { LocalCursor } from "../src/lib/cursor.ts";
 import { sameDevice } from "../src/lib/devices.ts";
+import { FileOfferScope } from "../src/lib/file-center.ts";
 
 /** 沙箱里建的对象原型不同，按 JSON 比较 */
 const plain = (v: unknown) => JSON.parse(JSON.stringify(v));
@@ -60,7 +61,7 @@ function sessionHarness(connect?: (code: string, resume: any, opts: any, clipboa
   const calls: any[] = [];
   const timers: (() => void)[] = [];
   const storeState: any = { enhance: "off", ...decoderSupport(["h264", "h265"], []), softwareCursor: false, playRemoteSound: true };
-  const sandbox: any = { console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
+  const sandbox: any = { FileOfferScope, AbortController, console, performance, clearTimeout, setTimeout, queueMicrotask, ConnectionAttempt, ApplicationWindow, oriented, extensionResolution,
     t: (key: string) => key,
     watchLocalScreen(cb: typeof screenChanged) {
       screenChanged = cb;
@@ -1468,6 +1469,60 @@ test("两个服务器分配相同控制码、sid：切换主页不迁移标签�
   assert.equal(store.get().recent.length, 1, "移除服务器后不能把它的最近连接转给主服务器");
 });
 
+test("服务器备注与连接隔离：默认和附加服务器重命名不改变选择、凭证归属或 Worker", async () => {
+  const h = sessionHarness();
+  let opens = 0, disposed = 0;
+  const link = () => ({
+    serverStatus: async () => ({ state: "connected" }),
+    onServerStatus: () => () => {}, onHostOnline: () => () => {},
+    view: () => h.session.view,
+    async connect() { return granted; }, async command() {},
+    dispose() { disposed++; },
+  });
+  const a = link(), b = link();
+  const { store, selectedRelay } = storeHarness(Object.assign(a, { serverSettings: {
+    open(server: string) { opens++; assert.equal(server, "b:4433"); return b; },
+  } }));
+  const app = { server: "a:4433" };
+  const cfg = { server: "a:4433", fingerprint: "pin-a", rolesLinked: false, hostServer: "a:4433", relays: [
+    { name: "B", server: "b:4433", fingerprint: "pin-b" },
+  ] };
+  store.configureServers(app, cfg); // legacy config has no name
+  assert.equal(store.get().servers[0].name, "");
+  store.selectServer("b:4433");
+  const session = h.create("desktop", selectedRelay(store.get()));
+  await session.start(); store.add(session);
+  store.patchDraft({ code: "123456", pairing: "654321" });
+  const recentBefore = plain(store.get().recent);
+  store.configureServers(app, { ...cfg, name: "家里", relays: [{ ...cfg.relays[0], name: "办公室" }] });
+  const st = store.get();
+  assert.deepEqual(plain(st.servers.map((r: any) => [r.name, r.server, r.fingerprint])), [["家里", "a:4433", "pin-a"], ["办公室", "b:4433", "pin-b"]]);
+  assert.equal(st.servers[0].link, a); assert.equal(st.servers[1].link, b);
+  assert.equal(st.selectedServer, "b:4433"); assert.equal(st.hostServer, "a:4433");
+  assert.equal(st.draft.code, "123456"); assert.equal(st.draft.pairing, "654321");
+  assert.equal(st.sessions[0], session); assert.deepEqual(plain(st.recent), recentBefore);
+  assert.equal(opens, 1); assert.equal(disposed, 0);
+  store.configureServers(app, { ...cfg, name: "", relays: [{ ...cfg.relays[0], name: "" }] });
+  assert.deepEqual(plain(store.get().servers.map((r: any) => r.name)), ["", ""]);
+  assert.equal(store.get().sessions[0], session); assert.equal(disposed, 0);
+});
+
+test("共用模式下首次信任服务器的备注不改变地址、待配对信息或被控选择", () => {
+  const api = { serverSettings: { setHost() { assert.fail("rename must not change host role"); } } };
+  const { store } = storeHarness(api);
+  const app = { server: "a:4433" };
+  const cfg = { server: "a:4433", fingerprint: "", remembered: "ab".repeat(32), hostServer: "a:4433", rolesLinked: true, relays: [] };
+  store.configureServers(app, cfg);
+  store.patchDraft({ code: "123456", pairing: "654321" });
+  store.configureServers(app, { ...cfg, name: "Local" });
+  const st = store.get();
+  assert.equal(st.selectedServer, "a:4433"); assert.equal(st.hostServer, "a:4433");
+  assert.equal(st.rolesLinked, true); assert.equal(st.app.pinned, false);
+  assert.equal(st.servers[0].fingerprint, ""); assert.equal(st.servers[0].name, "Local");
+  assert.equal(st.servers[0].link, api);
+  assert.equal(st.draft.code, "123456"); assert.equal(st.draft.pairing, "654321");
+});
+
 test("控制和被控共用同一台：主页切换同步改被控；关闭后可单独指定被控服务器", async () => {
   const h = sessionHarness();
   const makeLink = () => ({
@@ -1673,9 +1728,9 @@ test("端到端：记下对方的公钥、之后只认它；要配对码时不�
   assert.equal("trustNewIdentity" in h.session, false);
   const changed = { ...granted, hostKey: "cd".repeat(32) };
   answer = async () => changed;
-  h.session.pairWith("135 790");
+  h.session.pairWith("ABCD1234");
   await new Promise((r) => setTimeout(r, 0));
-  assert.deepEqual(tried.at(-1), { hostKey: granted.hostKey, pairing: "135790" });
+  assert.deepEqual(tried.at(-1), { hostKey: granted.hostKey, pairing: "ABCD1234" });
   assert.equal(h.session.hostKey, changed.hostKey);
 });
 
@@ -1935,6 +1990,14 @@ test("麦克风：对方说了能接、开关打开、正在查看时才告诉�
   s.setMicEnabled(true);
   assert.equal(s.micError, null);
   assert.equal(s.micLive, true);
+  // 对方关掉了麦克风转发：停止采集，开关保持打开，对方重新允许后自动恢复
+  s.onEvent({ type: "mic", state: "disabled", detail: null });
+  assert.equal(s.micEnabled, true);
+  assert.equal(s.micLive, false);
+  assert.equal(capture.at(-1), "stop");
+  s.onEvent({ type: "mic", state: "ready", detail: null });
+  assert.equal(s.micLive, true);
+  assert.equal(capture.at(-1), "start");
   // 会话断了：停止采集，不用告诉（对方已经不在了）；对方不支持时什么也不发
   const sent = mics().length;
   s.sid = null;
@@ -2536,4 +2599,50 @@ test("file transfer eligibility and stale offer acknowledgement follow the autho
   s.mode = "desktop";
   s.state = "reconnecting";
   assert.equal(s.canTransferFiles, false);
+});
+
+test("file center scopes list, download subset, stale responses and revoke to the live offer", async () => {
+  const {session:s,sandbox}=sessionHarness();
+  Object.assign(s,{sid:7,state:"live",mode:"desktop",clipboardSync:true,fileTransferEpoch:0,fileListRequest:0});
+  const root={path:["share"],kind:"dir",size:0,mtime:null};
+  s.onEvent({type:"clipboardFiles",clip:40,items:[root]});
+  const offer=s.remoteFiles;
+  let resolve!:(value:any)=>void;
+  sandbox.api.remoteList=()=>new Promise(r=>{resolve=r});
+  await assert.rejects(s.listOfferedFolder(offer,["not-shared"]),e=>e==="denied");
+  const pending=s.listOfferedFolder(offer,["share"]);
+  s.onEvent({type:"clipboardFiles",clip:41,items:[root]});
+  resolve([{path:["old.txt"],kind:"file",size:3,mtime:null}]);
+  await assert.rejects(pending,e=>e==="expired");
+  const next=s.remoteFiles;
+  sandbox.api.remoteList=async()=>[{path:["new.txt"],kind:"file",size:3,mtime:null},{path:["other"],kind:"dir",size:0,mtime:null}];
+  assert.deepEqual(plain((await s.listOfferedFolder(next,["share"])).map((x:any)=>x.path)),[["share","new.txt"],["share","other"]]);
+  let picked:any,release!:(v:boolean)=>void,signal:AbortSignal;
+  sandbox.downloadFiles=(_link:any,id:any,clip:any,items:any,_progress:any,abort:AbortSignal)=>{
+    picked=plain({id,clip,items});signal=abort;return new Promise<boolean>(r=>{release=r});
+  };
+  assert.equal(await s.downloadRemoteFiles([["share","old.txt"]],next),false);
+  assert.equal(await s.downloadRemoteFiles([["share","new.txt"]],offer),false);
+  const downloading=s.downloadRemoteFiles([["share","new.txt"]],next);
+  assert.deepEqual(picked,{id:7,clip:41,items:[{path:["share","new.txt"],kind:"file",size:3,mtime:null}]});
+  s.setClipboardSync(false);
+  assert.equal(signal!.aborted,true);assert.equal(s.download,null);assert.equal(s.remoteFiles,null);
+  release(true);assert.equal(await downloading,false);
+});
+
+test("closing file center invalidates pending offer acknowledgements and cancels reads", async () => {
+  const {session:s,sandbox,calls}=sessionHarness();
+  Object.assign(s,{sid:7,state:"live",mode:"desktop",clipboardSync:true,fileTransferEpoch:0,fileListRequest:0,localOfferEpoch:0,localOffersPending:0});
+  let ack!:()=>void;
+  sandbox.api.offerFiles=()=>new Promise<void>(r=>{ack=r});
+  const sending=s.offerSelectedFiles({items:()=>[{path:["file.txt"]}]});
+  const controller=new AbortController();
+  s.download={done:1,total:5};
+  s.downloadAbort=controller;
+  s.closeFileTransferCenter();
+  assert.equal(controller.signal.aborted,true);
+  assert.equal(s.localFileOffer,null);
+  assert.ok(calls.some((c:any)=>c[0]==="clipboardCleared" && c[1]===7));
+  ack();assert.equal(await sending,false);
+  assert.equal(s.localFileOffer,null);
 });

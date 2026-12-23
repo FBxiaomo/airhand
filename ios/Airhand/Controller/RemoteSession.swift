@@ -67,6 +67,17 @@ final class RemoteSession {
     private(set) var extensionPositionSupported = false
     private(set) var extensionShared = false
     private(set) var encoder: EncoderInfo?
+    struct PendingOffer {
+        let key: Int64
+        let items: [JSON]
+    }
+    private(set) var pendingOffer: PendingOffer?
+    func acceptOffer(_ key: Int64) {
+        guard !closed, phase == .live, !viewOnly, app?.session === self,
+              let offer = pendingOffer, offer.key == key else { return }
+        pendingOffer = nil
+        ClipFiles.save(key: key, items: offer.items)
+    }
     private(set) var stats: Stats?
     /// 被控端的提示，按类别（capture / audio / permissions / other）各保留一条
     private(set) var notices: [String: Notice] = [:]
@@ -226,6 +237,7 @@ final class RemoteSession {
     private func setPhase(_ p: Phase) {
         main {
             guard self.phase != .closed || p == .closed else { return }
+            if p != .live { self.pendingOffer = nil }
             self.phase = p
             self.onPhase?(p)
         }
@@ -528,10 +540,18 @@ final class RemoteSession {
         case "clipboardFiles":
             let items = (e.arr("items") ?? []).compactMap { $0 as? JSON }
             let clip = e.int("clip") ?? 0
+            main { self.pendingOffer = nil }
             guard handle != 0, sid >= 0, !items.isEmpty else { return }
             let r = Json.parse(Native.ctlCall(handle, Json.string(["cmd": "remoteFiles", "sid": sid, "clip": clip])))
             if let key = (r?["ok"] as? NSNumber)?.int64Value {
-                main { if !self.viewOnly { ClipFiles.received(key: key, items: items) } }
+                main {
+                    guard !self.closed, self.phase == .live, !self.viewOnly, self.app?.session === self else { return }
+                    Native.filesReady(key)
+                    self.pendingOffer = PendingOffer(key: key, items: items)
+                    self.app?.show(L.t("files_received", items.count), action: L.t("files_save")) { [weak self] in
+                        self?.acceptOffer(key)
+                    }
+                }
             }
         case "fileError":
             Log.warn("a clipboard file couldn't be transferred: \(e.str("name") ?? "") (\(e.str("error") ?? ""))")
@@ -762,6 +782,7 @@ final class RemoteSession {
     private func applyViewOnly(_ on: Bool) {
         requestedViewOnly = on
         guard on else { return }
+        pendingOffer = nil
         sender.clear()
         mouseLock = false
         stopMic()
@@ -844,7 +865,7 @@ final class RemoteSession {
         if on == micOn { return }
         if on {
             guard micState == "ready" else {
-                app?.show(L.t(micState == "busy" ? "mic_busy" : "mic_unavailable"))
+                app?.show(L.t(micState == "busy" ? "mic_busy" : micState == "disabled" ? "mic_disabled" : "mic_unavailable"))
                 return
             }
             let request = UUID()
@@ -969,6 +990,7 @@ final class RemoteSession {
     func close() {
         if closed { return }
         closed = true
+        pendingOffer = nil
         signal()
         handlerIds.forEach { client.removeHandler($0) }
         let h = handle

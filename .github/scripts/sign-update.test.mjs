@@ -57,3 +57,15 @@ test("release CLI: unsigned builds, mismatched keys and signing with a new key",
   const key = createPublicKey({ key: Buffer.from(env.AIRHAND_UPDATE_PUBLIC_KEY, "base64"), format: "der", type: "spki" });
   assert.ok(verify("sha256", Buffer.from(payload), key, Buffer.from(signature, "base64")));
 });
+
+test("core signs exactly the four supported client installers; neither profile tolerates missing inputs", () => {
+  const prefix = "Airhand_1.2.3_";
+  const names = ["windows-x64-setup.exe", "linux-x64.deb", "linux-arm64.deb", "android.apk"].map(n => prefix + n);
+  const read = (n) => { assert.ok(names.includes(n), n); return asset(); };
+  const {payload, signature} = manifest(repo, "1.2.3", privateKey, read, "core");
+  assert.deepEqual(Object.keys(JSON.parse(payload).assets).sort(), [...names].sort());
+  assert.ok(verify("sha256", Buffer.from(payload), publicKey, Buffer.from(signature, "base64")));
+  assert.throws(() => manifest(repo, "1.2.3", privateKey, read, "full"));
+  assert.throws(() => manifest(repo, "1.2.3", privateKey, n => n.endsWith("android.apk") ? Buffer.alloc(0) : read(n), "core"));
+  assert.throws(() => manifest(repo, "1.2.3", privateKey, read, "unknown"));
+});

@@ -237,9 +237,9 @@ export function ConnectCard() {
                 setPairingError(false);
                 setEditingPairing(false);
               }}>
-              {servers.map((r, i) => (
+              {servers.map((r) => (
                 <option key={r.server} value={r.server}>
-                  {[i === 0 ? t("server.primary") : r.name, r.server].filter(Boolean).join(" · ")}
+                  {[r.name, r.server].filter(Boolean).join(" · ")}
                 </option>
               ))}
             </GlassSelect>
@@ -299,13 +299,13 @@ export function ConnectCard() {
           <div className="field pairing-field">
             <label className="field-label" htmlFor="connect-pairing">{t("connect.pairing")}</label>
             <input id="connect-pairing" name="pairing" className="pairing-input" ref={pairingInput} value={pairing}
-              required={pairingProblem} inputMode="numeric" autoComplete="off" placeholder="000 000" disabled={busy} enterKeyHint="go"
+              required={pairingProblem} inputMode="text" autoComplete="off" autoCapitalize="characters" type="password" maxLength={24} placeholder="••••••" disabled={busy} enterKeyHint="go"
               aria-invalid={pairingError || (error?.kind === "pairingFailed" && !pairing)}
               aria-describedby={!pairingError && showError && pairingProblem ? "connect-error" : "connect-pairing-hint"}
               onChange={(e) => {
                 setEditingPairing(true);
                 setPairingError(false);
-                store.patchDraft({ pairing: codeDigits(e.currentTarget.value).slice(0, 6) });
+                store.patchDraft({ pairing: e.currentTarget.value.toUpperCase() });
               }} />
             {pairingError ? (
               <p className="field-error" id="connect-pairing-hint" role="alert">{t("connect.pairingLength")}</p>

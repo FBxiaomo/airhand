@@ -95,8 +95,23 @@ pub fn parse_code(input: &str) -> Option<u32> {
 
 /// 解析用户输入的配对码：[`PAIRING_DIGITS`] 位数字（允许空格/短横线分隔），返回去掉分隔之后的数字。
 pub fn parse_pairing(input: &str) -> Option<String> {
+    parse_temporary_pairing(input).or_else(|| parse_custom_pairing(input))
+}
+
+/// Legacy temporary pairing code: exactly six digits; spaces/hyphens are allowed.
+pub fn parse_temporary_pairing(input: &str) -> Option<String> {
     let digits = digits_of(input)?;
     (digits.len() == PAIRING_DIGITS).then_some(digits)
+}
+
+/// Custom code: strict ASCII, 8–16 characters, at least one uppercase letter and one digit.
+pub fn parse_custom_pairing(input: &str) -> Option<String> {
+    let code = input.trim();
+    ((8..=16).contains(&code.len())
+        && code.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
+        && code.bytes().any(|c| c.is_ascii_uppercase())
+        && code.bytes().any(|c| c.is_ascii_digit()))
+        .then(|| code.to_owned())
 }
 
 fn digits_of(input: &str) -> Option<String> {
@@ -122,5 +137,10 @@ mod tests {
         assert_eq!(parse_pairing("012 345").as_deref(), Some("012345"));
         assert_eq!(parse_pairing("01234"), None);
         assert_eq!(parse_pairing("01234x"), None);
+        assert_eq!(parse_pairing("ABCD1234").as_deref(), Some("ABCD1234"));
+        assert_eq!(parse_temporary_pairing("ABCD1234"), None);
+        for bad in ["ABCDEFGH", "12345678", "aBCD1234", "ABCD-1234", "ABCD 1234", "1234567A123456789"] {
+            assert_eq!(parse_custom_pairing(bad), None);
+        }
     }
 }

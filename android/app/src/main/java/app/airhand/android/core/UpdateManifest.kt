@@ -8,9 +8,10 @@ import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import kotlin.io.encoding.Base64
 
-/** 只在编入更新公钥时提供加速。前缀后直接拼完整 GitHub URL，不接受凭据、查询参数、片段或转义。 */
+/** 下载源前缀：只在取得可信摘要后拼接公开 GitHub 安装包地址。不接受凭据、查询参数、片段或转义。 */
 object UpdateProxy {
     const val GH_PROXY = "https://gh-proxy.org/"
+    const val GH_PROXY_COM = "https://gh-proxy.com/"
     private val pattern = Regex("""https://[A-Za-z0-9.:\[\]-]+(?:/[A-Za-z0-9._~/-]*)?""")
 
     fun normalize(value: String): String? {
@@ -30,7 +31,7 @@ internal class InvalidManifest : IOException("missing or invalid signed update m
 /** 和桌面版 update/manifest.rs 共用 .github/scripts/sign-update.mjs 签出的清单。 */
 internal object UpdateManifest {
     /** 先验证 payload 原始 UTF-8，再读仓库、版本和本平台的文件。绝不沿用镜像返回的 URL、摘要、大小。 */
-    fun verify(text: String, key: String, repo: String, candidate: UpdateRelease, proxy: String): UpdateRelease {
+    fun verify(text: String, key: String, repo: String, candidate: UpdateRelease): UpdateRelease {
         try {
             val envelope = JSONObject(text)
             val payload = envelope.getString("payload")
@@ -52,7 +53,7 @@ internal object UpdateManifest {
             val releases = "https://github.com/$repo/releases"
             return UpdateRelease(
                 version, candidate.prerelease, "$releases/tag/v$version", name,
-                "$proxy$releases/download/v$version/$name", size, digest, null,
+                "$releases/download/v$version/$name", size, digest, null,
             )
         } catch (_: Exception) {
             throw InvalidManifest()

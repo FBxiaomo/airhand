@@ -7,6 +7,7 @@
 //   Chromium 写进用户选的文件夹 / 文件（showDirectoryPicker / showSaveFilePicker，边取边写），
 //   别的浏览器在内存里拼成文件（几个文件、文件夹时打成 ZIP，不压缩）再交给浏览器下载。
 import type { FileEntry, FileError, SessionLink } from "./api";
+import { safeFileSegment } from "./file-center.ts";
 
 /** FileError 在线上的编号（二进制的文件内容里的错误，见 console.rs） */
 export const FILE_ERRORS: FileError[] = [
@@ -194,13 +195,17 @@ async function plan(api: SessionLink, sid: number, clip: number, items: FileEntr
     }
   }
   // FileSystem Access and ZIP paths must stay inside the explicit selected destination.
-  const paths = new Set<string>();
+  if (out.length > 65535) throw "tooLarge";
+  const paths = new Map<string, Wanted["kind"]>();
   for (const item of out) {
-    if (!item.path.length || item.path.some((part) => !validName(part))
+    if (!item.path.length || item.path.some((part) => !safeFileSegment(part))
       || !Number.isSafeInteger(item.size) || item.size < 0) throw "invalid";
-    const path = item.path.join("/");
+    const path = item.path.join("/").normalize("NFC").toUpperCase();
     if (paths.has(path)) throw "invalid";
-    paths.add(path);
+    paths.set(path, item.kind);
+  }
+  for (const item of out) for (let depth = 1; depth < item.path.length; depth++) {
+    if (paths.get(item.path.slice(0, depth).join("/").normalize("NFC").toUpperCase()) === "file") throw "invalid";
   }
   return out;
 }
@@ -215,13 +220,25 @@ async function fetchFile(
   progress: (n: number) => void,
   signal?: AbortSignal,
 ) {
-  const file = nextFile++;
+  let file = nextFile++;
   try {
     let offset = 0;
     while (offset < w.size) {
       signal?.throwIfAborted();
-      const chunk = await abortable(api.remoteRead(sid, clip, file, w.path, w.size, w.mtime, offset, Math.min(CHUNK, w.size - offset)), signal);
-      if (chunk.length === 0) throw "io";
+      const len = Math.min(CHUNK, w.size - offset);
+      let chunk: Uint8Array;
+      try {
+        chunk = await abortable(api.remoteRead(sid, clip, file, w.path, w.size, w.mtime, offset, len), signal);
+      } catch (error) {
+        // Reopen only a transiently failed read, at the last committed offset.
+        // An expired/revoked/changed offer or lost connection must never be resumed.
+        if (signal?.aborted || (error !== "io" && error !== "busy")) throw error;
+        api.remoteClose(sid, file);
+        file = nextFile++;
+        signal?.throwIfAborted();
+        chunk = await abortable(api.remoteRead(sid, clip, file, w.path, w.size, w.mtime, offset, len), signal);
+      }
+      if (chunk.length === 0 || chunk.length > len) throw "io";
       signal?.throwIfAborted();
       await sink(chunk);
       signal?.throwIfAborted();
@@ -280,14 +297,16 @@ export async function download(
   const singleItem = items.length === 1 && items[0].kind === "file" ? items[0] : null;
   try {
     signal?.throwIfAborted();
+    if (items.some((item) => !item.path.length || !item.path.every(safeFileSegment))) throw "invalid";
     // Open the picker before a network round-trip consumes transient user activation.
     const handle = singleItem && picker.showSaveFilePicker
-      ? await picker.showSaveFilePicker({ suggestedName: singleItem.path[0] }) : null;
+      ? await picker.showSaveFilePicker({ suggestedName: singleItem.path[singleItem.path.length - 1] }) : null;
     const directory = !singleItem && picker.showDirectoryPicker
       ? await picker.showDirectoryPicker({ mode: "readwrite" }) : null;
     signal?.throwIfAborted();
     const wanted = await plan(api, sid, clip, items, signal);
     const total = wanted.reduce((n, w) => n + w.size, 0);
+    if (!Number.isSafeInteger(total) || wanted.length > 65535) throw "tooLarge";
     const step = (n: number) => progress((done += n), total);
     progress(0, total);
     const single = wanted.length === 1 && wanted[0].kind === "file" ? wanted[0] : null;

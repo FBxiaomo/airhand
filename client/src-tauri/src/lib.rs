@@ -183,6 +183,19 @@ impl Hosting {
         }
     }
 
+    /// 设置里切换"允许控制端麦克风"（见 `host::mic`）。`hub`：本进程里的被控端用的状态（就是托盘的）
+    fn set_remote_mic(&self, hub: &StatusHub, on: bool) {
+        match self {
+            Hosting::InProcess(_) => {
+                let hub = hub.clone();
+                // 要写配置文件，不在主线程上做
+                std::thread::spawn(move || host::mic::save_allowed(&hub, on));
+            }
+            #[cfg(windows)]
+            Hosting::Service(link) => link.send(winsvc::ipc::ToAgent::SetRemoteMic { on }),
+        }
+    }
+
     /// 菜单里切换"不自动睡眠"（macOS，见 `host::power`）。`hub`：本进程里的被控端用的状态（就是托盘的）
     fn set_prevent_sleep(&self, hub: &StatusHub, on: bool) {
         match self {
@@ -539,6 +552,10 @@ enum Action {
     SetRemoteTerminal {
         on: bool,
     },
+    /// 设置 → 本机里的"允许控制端麦克风"
+    SetRemoteMic {
+        on: bool,
+    },
     #[cfg(target_os = "linux")]
     SetWaylandMode {
         mode: config::wayland::Mode,
@@ -640,6 +657,11 @@ fn do_action(app: &AppHandle, action: Action) {
         Action::SetRemoteTerminal { on } => {
             if let Some(h) = &state.services.lock().unwrap().host {
                 h.set_remote_terminal(&state.hub, on);
+            }
+        }
+        Action::SetRemoteMic { on } => {
+            if let Some(h) = &state.services.lock().unwrap().host {
+                h.set_remote_mic(&state.hub, on);
             }
         }
         #[cfg(target_os = "linux")]
@@ -919,9 +941,12 @@ async fn set_server_config(
     state: tauri::State<'_, AppState>,
     server: String,
     fingerprint: String,
+    name: Option<String>,
 ) -> Result<config::ServerConfig, Problem> {
     let choice = config::ServerChoice::new(&server, &fingerprint)
         .map_err(|e| Problem::failed(format!("{e:#}")))?;
+    let label =
+        config::server_label_for_choice(&choice, name.as_deref()).map_err(Problem::failed)?;
     if config::relays::contains(&config::relays::current(), &choice.server) {
         return Err(Problem::failed("duplicate relay server"));
     }
@@ -930,11 +955,19 @@ async fn set_server_config(
     #[cfg(windows)]
     if state.service_mode {
         let mut links = config::watch_link();
+        let mut labels = config::watch_server_label();
         state.send_to_service(winsvc::ipc::ToAgent::SetServer {
             server: choice.server.clone(),
             fingerprint: choice.fingerprint.clone(),
+            name: Some(label.name.clone()),
         })?;
-        let applied = links.wait_for(|l| config::ServerChoice::of(l) == choice);
+        let applied = async {
+            links
+                .wait_for(|l| config::ServerChoice::of(l) == choice)
+                .await?;
+            labels.wait_for(|l| *l == label).await?;
+            Ok::<(), tokio::sync::watch::error::RecvError>(())
+        };
         if !matches!(
             tokio::time::timeout(Duration::from_secs(5), applied).await,
             Ok(Ok(_))
@@ -945,7 +978,7 @@ async fn set_server_config(
         }
         return server_config().await;
     }
-    tauri::async_runtime::spawn_blocking(move || config::set_server(&choice))
+    tauri::async_runtime::spawn_blocking(move || config::set_server(&choice, &label))
         .await
         .map_err(Problem::failed)?
         .map_err(|e| Problem::failed(format!("{e:#}")))?;
@@ -1126,6 +1159,57 @@ async fn read_terminal(
 }
 
 /// 主窗口里对本机和 Airhand 本身的操作（见 [`Action`]）
+/// Local-only authenticated fixed-code settings; never sent via the remote console.
+#[tauri::command]
+async fn set_pairing_policy(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    mode: config::PairingMode,
+    custom: Option<String>,
+) -> Result<(), Problem> {
+    if window.label() != CONSOLE { return Err(Problem::NoSession); }
+    if !cfg!(windows) && mode.fixed() { return Err(Problem::failed("secure custom pairing storage is unavailable")); }
+    #[cfg(windows)]
+    if state.service_mode {
+        let reply = match &state.services.lock().unwrap().host {
+            Some(Hosting::Service(link)) => link.pairing_request(winsvc::ipc::PairingOperation::Set { mode, custom }),
+            _ => return Err(Problem::NoSession),
+        };
+        let result = tokio::time::timeout(Duration::from_secs(3), reply).await.map_err(Problem::failed)?.map_err(Problem::failed)?;
+        return if result.ok { Ok(()) } else { Err(Problem::failed("could not save pairing policy")) };
+    }
+    let gate = match &state.services.lock().unwrap().host {
+        Some(Hosting::InProcess(host)) => host.gate().clone(),
+        _ => return Err(Problem::NoSession),
+    };
+    if tauri::async_runtime::spawn_blocking(move || gate.set_pairing_mode(mode, custom.as_deref())).await.map_err(Problem::failed)? {
+        Ok(())
+    } else {
+        Err(Problem::failed("could not save pairing policy"))
+    }
+}
+
+#[tauri::command]
+async fn reveal_custom_pairing(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+) -> Result<Option<String>, Problem> {
+    if window.label() != CONSOLE { return Err(Problem::NoSession); }
+    #[cfg(windows)]
+    if state.service_mode {
+        let reply = match &state.services.lock().unwrap().host {
+            Some(Hosting::Service(link)) => link.pairing_request(winsvc::ipc::PairingOperation::Reveal),
+            _ => return Err(Problem::NoSession),
+        };
+        let result = tokio::time::timeout(Duration::from_secs(3), reply).await.map_err(Problem::failed)?.map_err(Problem::failed)?;
+        return Ok(result.secret);
+    }
+    match &state.services.lock().unwrap().host {
+        Some(Hosting::InProcess(host)) => Ok(host.gate().reveal_custom_pairing()),
+        _ => Err(Problem::NoSession),
+    }
+}
+
 #[tauri::command]
 fn app_action(app: AppHandle, window: tauri::WebviewWindow, action: Action) {
     // 可能允许免本机确认的共享方式只在本机主窗口里设置。
@@ -1392,6 +1476,8 @@ pub fn run() {
             set_software_cursor,
             set_play_remote_sound,
             host_state,
+            set_pairing_policy,
+            reveal_custom_pairing,
             read_terminal,
             virtual_display_gpus,
             app_action,

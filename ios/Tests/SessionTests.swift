@@ -115,6 +115,19 @@ final class SessionTests: XCTestCase {
         XCTAssertEqual(SessionPresenter.homeOrientation(for: .landscapeRight), .landscapeLeft)
     }
 
+    func testSessionHUDVisibilityAndDensityPersistIndependently() throws {
+        var settings = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
+        XCTAssertFalse(settings.sessionHUD)
+        XCTAssertFalse(settings.compactHUD)
+        for visible in [false, true] {
+            for compact in [false, true] {
+                settings.sessionHUD = visible; settings.compactHUD = compact
+                let saved = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+                XCTAssertEqual(saved.sessionHUD, visible); XCTAssertEqual(saved.compactHUD, compact)
+            }
+        }
+    }
+
     func testPhoneOrientationPreference() throws {
         var settings = try JSONDecoder().decode(AppSettings.self, from: Data("{}".utf8))
         XCTAssertFalse(settings.followPhoneOrientation)

@@ -105,6 +105,49 @@ final class RelayTests: XCTestCase {
         XCTAssertEqual(settings, original)
     }
 
+    func testSharingServerLabelPersistsAndDoesNotChangeConnectionIdentity() throws {
+        let legacy = Data(#"{"server":"home:4433","fingerprint":"","trustServer":"home:4433","trustFp":"\#(a)","relays":[{"server":"work:4433","fingerprint":"\#(b)","name":"Work"}],"selectedServer":"work:4433"}"#.utf8)
+        let original = try JSONDecoder().decode(AppSettings.self, from: legacy)
+        XCTAssertEqual(original.primaryRelay.name, "")
+        XCTAssertEqual(original.primaryRelay.label, home)
+        var settings = original
+        settings.setRelay(original: home, address: home, fingerprint: "", name: " Home rack ")
+        XCTAssertEqual(settings.primaryRelay.name, "Home rack")
+        XCTAssertEqual(settings.primaryRelay.label, "Home rack")
+        XCTAssertEqual(settings.primaryRelay.trustJson as? [String: String], original.primaryRelay.trustJson as? [String: String])
+        XCTAssertFalse(original.primaryRelay.needsRestart(settings.primaryRelay))
+        XCTAssertEqual(settings.server, original.server)
+        XCTAssertEqual(settings.fingerprint, original.fingerprint)
+        XCTAssertEqual(settings.selectedRelay, original.selectedRelay)
+        XCTAssertEqual(settings.relays, original.relays)
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)), settings)
+        settings.selectedServer = ""
+        XCTAssertEqual(settings.selectedRelay.label, "Home rack")
+        settings.setRelay(original: home, address: home, fingerprint: "", name: "   ")
+        XCTAssertEqual(settings.primaryRelay.label, home)
+        XCTAssertFalse(original.primaryRelay.needsRestart(settings.primaryRelay))
+        settings.selectedServer = work
+        XCTAssertEqual(settings, original)
+    }
+
+    func testPinnedSharingServerLabelIsBoundToConnectionEntry() throws {
+        var settings = AppSettings()
+        settings.server = home
+        // Legacy configs may store an uppercase pin; a name-only edit must not normalize it.
+        settings.fingerprint = a.uppercased()
+        let before = settings.primaryRelay
+        settings.setRelay(original: home, address: home, fingerprint: before.fingerprint, name: String(repeating: "X", count: 70))
+        XCTAssertEqual(settings.primaryRelay.name.count, Relay.maxName)
+        XCTAssertEqual(settings.primaryRelay.fingerprint, before.fingerprint)
+        XCTAssertTrue(settings.primaryRelay.trustJson is NSNull)
+        XCTAssertFalse(before.needsRestart(settings.primaryRelay))
+        XCTAssertEqual(settings.primaryRelay.id, home)
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)), settings)
+        let named = settings.primaryRelay
+        settings.setRelay(original: home, address: home, fingerprint: b, name: named.name)
+        XCTAssertTrue(named.needsRestart(settings.primaryRelay))
+    }
+
     func testRejectDuplicatesInvalidAndDamagedServers() throws {
         var settings = AppSettings()
         settings.server = home

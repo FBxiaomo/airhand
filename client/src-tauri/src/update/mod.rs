@@ -11,7 +11,7 @@
 //!   也可以马上检查。用 GitHub 的 REST API（不登录，每个 IP 每小时 60 次，够用）；
 //! * **安装**：发现新版本只提示（托盘菜单、托盘图标的提示文字、控制台的设置），用户点了才下载、安装：装新版本要停下
 //!   被控端，正在进行的远程控制会断开（控制端随后自动重连），不能挑用户不知道的时候装。编入更新公钥时按签名清单
-//!   校验，检查和下载都可选 HTTPS 加速源。否则只直连，用 GitHub 的 SHA-256 或 SHA256SUMS.txt。各平台怎么装见 [`install`]；
+//!   校验；仅安装包可走 HTTPS 加速源。未内置公钥时，直连 GitHub API 的摘要和大小可用于加速；否则直连并校验 SHA256SUMS.txt。各平台怎么装见 [`install`]；
 //!   不能自己装的（调试构建、不是用安装包装的）打开发布页面，手动下载；
 //! * 通道、加速源、自动检查记在 config.toml 的 `update_channel`、`update_proxy`、`check_updates` 里（见 [`crate::config`]）。
 //!   下载的文件放在临时目录里，之后启动时删掉。没有授权安装时，本次运行里重试会重新校验、复用安装包。
@@ -79,7 +79,7 @@ const fn repo_is_valid(s: &str) -> bool {
     while i < b.len() {
         let c = b[i];
         if c == b'/' {
-            if part == 0 {
+            if part == 0 || (part <= 2 && b[i - 1] == b'.' && (part == 1 || b[i - 2] == b'.')) {
                 return false;
             }
             slashes += 1;
@@ -91,7 +91,7 @@ const fn repo_is_valid(s: &str) -> bool {
         }
         i += 1;
     }
-    slashes == 1 && part > 0
+    slashes == 1 && part > 0 && !(part <= 2 && b[i - 1] == b'.' && (part == 1 || b[i - 2] == b'.'))
 }
 
 /// 本平台的安装包在发布里叫 `Airhand_<版本>_<这个>`（见 release.yml 的"发布的文件"）
@@ -163,7 +163,7 @@ pub struct Asset {
     pub name: String,
     pub url: String,
     pub size: u64,
-    /// 签名清单里的 SHA-256。未配置公钥、直连时用 GitHub 的 `digest` 或 [`Asset::sums`]
+    /// 签名清单或直连 GitHub API 的 SHA-256；未配置公钥且没有摘要时用直连 [`Asset::sums`]。
     pub sha256: Option<[u8; 32]>,
     /// 同一个发布里的 SHA256SUMS.txt
     pub sums: Option<String>,
@@ -248,7 +248,7 @@ pub struct UpdateStatus {
     /// 现在的版本
     pub current: String,
     pub channel: Channel,
-    /// None：没有更新公钥，不提供加速选项；空串：GitHub 直连；否则为规范化的 HTTPS 前缀。
+    /// None：没有配置更新仓库；空串：GitHub 直连；否则为本文档规定的可选安装包 HTTPS 加速前缀。
     pub proxy: Option<String>,
     /// 自动检查更新
     pub auto_check: bool,
@@ -268,8 +268,6 @@ pub struct GhRelease {
     pub draft: bool,
     #[serde(default)]
     pub prerelease: bool,
-    #[serde(default)]
-    pub html_url: String,
     #[serde(default)]
     pub assets: Vec<GhAsset>,
 }
@@ -305,6 +303,9 @@ pub fn pick(
     repo: &str,
     suffix: &str,
 ) -> Option<Release> {
+    if !repo_is_valid(repo) {
+        return None;
+    }
     let download = format!("https://github.com/{repo}/releases/download/");
     let page = format!("https://github.com/{repo}/releases/");
     releases
@@ -318,27 +319,26 @@ pub fn pick(
             }
             let name = format!("Airhand_{v}_{suffix}");
             let a = r.assets.iter().find(|a| a.name == name)?;
-            if !a.browser_download_url.starts_with(&download) {
+            // 只接受这个公开仓库、这个版本、这个文件名的规范地址；不能把任意 URL、查询参数或凭据交给镜像。
+            let canonical = format!("{download}v{v}/{name}");
+            if r.tag_name != format!("v{v}") || a.browser_download_url != canonical {
                 return None;
             }
             let sums = r
                 .assets
                 .iter()
                 .find(|a| {
-                    a.name == "SHA256SUMS.txt" && a.browser_download_url.starts_with(&download)
+                    a.name == "SHA256SUMS.txt"
+                        && a.browser_download_url == format!("{download}v{v}/SHA256SUMS.txt")
                 })
                 .map(|a| a.browser_download_url.clone());
             let release = Release {
                 version: v.to_string(),
                 prerelease: pre,
-                page: if r.html_url.starts_with(&page) {
-                    r.html_url.clone()
-                } else {
-                    format!("https://github.com/{repo}/releases/tag/{}", r.tag_name)
-                },
+                page: format!("{page}tag/v{v}"),
                 asset: Asset {
                     name,
-                    url: a.browser_download_url.clone(),
+                    url: canonical,
                     size: a.size,
                     sha256: a.digest.as_deref().and_then(parse_digest),
                     sums,
@@ -465,7 +465,7 @@ pub fn initial(target: &Target) -> UpdateStatus {
         enabled: REPO.is_some(),
         current: crate::config::VERSION.to_string(),
         channel: s.update_channel,
-        proxy: manifest::PUBLIC_KEY.map(|_| s.update_proxy.clone()),
+        proxy: REPO.map(|_| s.update_proxy.clone()),
         auto_check: s.check_updates,
         can_install: target.can_install(),
         state: UpdateState::Idle,
@@ -732,7 +732,6 @@ mod tests {
             tag_name: tag.into(),
             draft: false,
             prerelease,
-            html_url: format!("https://github.com/{REPO}/releases/tag/{tag}"),
             assets,
         }
     }
@@ -804,9 +803,33 @@ mod tests {
 
     #[test]
     fn asset_must_come_from_the_repo() {
-        let mut r = release("v0.4.1", false, true);
-        r.assets[1].browser_download_url = "https://example.com/Airhand.exe".into();
-        assert_eq!(picked(vec![r], Channel::Stable, "0.4.0"), None);
+        let r = release("v0.4.1", false, true);
+        let url = r.assets[1].browser_download_url.clone();
+        for invalid in [
+            "https://example.com/Airhand.exe".into(),
+            format!("{url}?token=secret"),
+            format!("{url}#fragment"),
+            url.replace("v0.4.1/", "v0.4.2/"),
+            url.replace("github.com/", "github.com/someone/"),
+            format!("https://github.com/{REPO}/releases/download/../private.exe"),
+        ] {
+            let mut bad = release("v0.4.1", false, true);
+            bad.assets[1].browser_download_url = invalid;
+            assert_eq!(picked(vec![bad], Channel::Stable, "0.4.0"), None);
+        }
+        let mut bad_sums = release("v0.4.1", false, true);
+        bad_sums.assets[0]
+            .browser_download_url
+            .push_str("?token=secret");
+        let r = pick(
+            vec![bad_sums],
+            Channel::Stable,
+            &Version::parse("0.4.0").unwrap(),
+            REPO,
+            SUFFIX,
+        )
+        .unwrap();
+        assert!(r.asset.sums.is_none());
     }
 
     #[test]
@@ -899,6 +922,10 @@ mod tests {
             Some("https://gh-proxy.org/")
         );
         assert_eq!(
+            normalize_proxy(" https://gh-proxy.com/// ").as_deref(),
+            Some("https://gh-proxy.com/")
+        );
+        assert_eq!(
             normalize_proxy("https://mirror.example:8443/gh").as_deref(),
             Some("https://mirror.example:8443/gh/")
         );
@@ -981,17 +1008,17 @@ mod tests {
 
         let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
         let key = fixture["key"].as_str().unwrap();
-        let proxy = "https://mirror.example/gh/";
+        let proxy = "https://gh-proxy.com/";
         let current = Version::parse("1.2.2").unwrap();
         let name = format!("Airhand_1.2.3_{ASSET_SUFFIX}");
         let base = format!("https://github.com/{REPO}/releases");
-        let api = format!("{proxy}https://api.github.com/repos/{REPO}/releases");
-        let manifest = format!("{proxy}{base}/download/v1.2.3/Airhand-update.json");
+        let api = format!("https://api.github.com/repos/{REPO}/releases");
+        let manifest = format!("{base}/download/v1.2.3/Airhand-update.json");
         let download = format!("{proxy}{base}/download/v1.2.3/{name}");
         let hint = serde_json::json!({
             "tag_name":"v1.2.3", "html_url": format!("{base}/tag/other"),
             "assets": [{
-                "name": name, "browser_download_url": format!("{base}/download/v1.2.3/wrong"),
+                "name": name, "browser_download_url": format!("{base}/download/v1.2.3/{name}"),
                 "size": 999, "digest": format!("sha256:{}", "aa".repeat(32)),
             }]
         });
@@ -1029,12 +1056,15 @@ mod tests {
                 [format!("{api}{query}"), manifest.clone(), download.clone()]
             );
         }
-        // 没有公钥不能请求加速源；错误公钥无论直连还是加速都不回退到 API 里的摘要。
-        assert_eq!(
-            install::check(&agent, REPO, Channel::Stable, &current, proxy, None),
-            Err(UpdateProblem::Manifest)
-        );
-        assert!(rx.try_recv().is_err());
+        // 无公钥时，只有 direct API 中的摘要和大小可用于镜像。
+        let r = install::check(&agent, REPO, Channel::Stable, &current, proxy, None)
+            .unwrap()
+            .unwrap();
+        assert_eq!(r.asset.sha256, Some([0xaa; 32]));
+        assert_eq!(r.asset.size, 999);
+        assert_eq!(r.asset.url, download);
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [format!("{api}/latest")]);
+        // 配置了公钥则绝不回退到 API 摘要。
         for prefix in [proxy, ""] {
             assert_eq!(
                 install::check(
@@ -1051,6 +1081,120 @@ mod tests {
     }
 
     #[test]
+    fn mirror_unsigned_requires_direct_digest_and_size_and_rejects_tampering() {
+        use ureq::http::{Request, Response};
+        use ureq::middleware::MiddlewareNext;
+
+        let proxy = "https://gh-proxy.com/";
+        let current = Version::parse("1.2.2").unwrap();
+        let name = format!("Airhand_1.2.3_{ASSET_SUFFIX}");
+        let base = format!("https://github.com/{REPO}/releases/download/v1.2.3");
+        let url = format!("{base}/{name}");
+        let sums_url = format!("{base}/SHA256SUMS.txt");
+        let api = format!("https://api.github.com/repos/{REPO}/releases/latest");
+        let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        for (digest, size, body) in [
+            (Some(hash), 3, "abc"),
+            (Some(hash), 3, "xyz"),
+            (None, 3, "abc"),
+            (Some(hash), 0, "abc"),
+        ] {
+            let hint = serde_json::json!({
+                "tag_name":"v1.2.3",
+                "assets": [
+                    {"name":name,"browser_download_url":url,"size":size,"digest":digest.map(|d| format!("sha256:{d}"))},
+                    {"name":"SHA256SUMS.txt","browser_download_url":sums_url}
+                ]
+            });
+            let (tx, rx) = mpsc::channel();
+            let checksum = format!("{hash}  {name}");
+            let agent = ureq::Agent::config_builder()
+                .middleware(move |req: Request<ureq::SendBody>, _: MiddlewareNext| {
+                    assert!(req.headers().get("authorization").is_none());
+                    assert!(req.headers().get("proxy-authorization").is_none());
+                    tx.send(req.uri().to_string()).unwrap();
+                    let value = match req.uri().path() {
+                        p if p.ends_with("/latest") => hint.to_string(),
+                        p if p.ends_with("SHA256SUMS.txt") => checksum.clone(),
+                        p if p.ends_with(ASSET_SUFFIX) => body.to_owned(),
+                        p => panic!("unexpected request: {p}"),
+                    };
+                    Ok(Response::new(ureq::Body::builder().data(value)))
+                })
+                .build()
+                .new_agent();
+            let r = install::check(&agent, REPO, Channel::Stable, &current, proxy, None)
+                .unwrap()
+                .unwrap();
+            let accelerated = digest.is_some() && size > 0;
+            let expected_url = if accelerated {
+                format!("{proxy}{url}")
+            } else {
+                url.clone()
+            };
+            assert_eq!(r.asset.url, expected_url);
+            let result = install::download(&agent, &r.asset, |_, _| {});
+            if body == "xyz" {
+                assert_eq!(result, Err(UpdateProblem::Corrupted));
+            } else {
+                let file = result.unwrap();
+                std::fs::remove_dir_all(file.path.parent().unwrap()).unwrap();
+            }
+            let mut expected = vec![api.clone()];
+            if digest.is_none() {
+                expected.push(sums_url.clone());
+            }
+            expected.push(expected_url);
+            assert_eq!(rx.try_iter().collect::<Vec<_>>(), expected);
+        }
+    }
+
+    #[test]
+    fn direct_metadata_and_mirror_redirects_do_not_leak_or_accept_credentials() {
+        use ureq::http::{Request, Response};
+        use ureq::middleware::MiddlewareNext;
+        let current = Version::parse("1.2.2").unwrap();
+        let (tx, rx) = mpsc::channel();
+        let agent = ureq::Agent::config_builder().middleware(move |req: Request<ureq::SendBody>, _: MiddlewareNext| {
+            assert!(req.headers().get("authorization").is_none());
+            assert!(req.headers().get("cookie").is_none());
+            assert!(req.headers().get("proxy-authorization").is_none());
+            tx.send(req.uri().to_string()).unwrap();
+            let location = if req.uri().host() == Some("api.github.com") {
+                "https://gh-proxy.com/https://api.github.com/repos/sqlpxc/airhand/releases/latest"
+            } else { "https://token@unknown.example/asset" };
+            Ok(Response::builder().status(302).header("Location", location).body(ureq::Body::builder().data("")).unwrap())
+        }).build().new_agent();
+        assert!(matches!(
+            install::check(
+                &agent,
+                REPO,
+                Channel::Stable,
+                &current,
+                "https://gh-proxy.com/",
+                None
+            ),
+            Err(UpdateProblem::Network { .. })
+        ));
+        assert_eq!(
+            rx.try_iter().collect::<Vec<_>>(),
+            ["https://api.github.com/repos/sqlpxc/airhand/releases/latest"]
+        );
+        let asset = Asset {
+            name: "setup".into(),
+            url: "https://gh-proxy.com/https://github.com/sqlpxc/airhand/releases/download/v1.2.3/setup".into(),
+            sha256: Some([0; 32]),
+            size: 3,
+            sums: None,
+        };
+        assert!(matches!(
+            install::download(&agent, &asset, |_, _| {}),
+            Err(UpdateProblem::Network { .. })
+        ));
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [asset.url]);
+    }
+
+    #[test]
     fn signed_manifest_rejects_tampering_and_substitution() {
         let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
         let key = fixture["key"].as_str().unwrap();
@@ -1063,7 +1207,7 @@ mod tests {
         )
         .unwrap();
         let verify = |text: &str, repo: &str, r: &Release, suffix: &str| {
-            manifest::verify(text, key, repo, r, suffix, "")
+            manifest::verify(text, key, repo, r, suffix)
         };
         assert!(verify(FIXTURE, REPO, &candidate, SUFFIX).is_some());
         assert!(verify("{}", REPO, &candidate, SUFFIX).is_none());
@@ -1101,7 +1245,10 @@ mod tests {
                 url: "https://example.invalid/setup".into(),
                 size: 3,
                 sha256: None,
-                sums: Some("https://example.invalid/SHA256SUMS.txt".into()),
+                sums: Some(
+                    "https://github.com/sqlpxc/airhand/releases/download/v0.4.1/SHA256SUMS.txt"
+                        .into(),
+                ),
             },
         };
         let (tx, requests) = mpsc::channel();
@@ -1109,7 +1256,9 @@ mod tests {
             .middleware(move |req: Request<ureq::SendBody>, _: MiddlewareNext| {
                 tx.send(()).unwrap();
                 let data = match req.uri().path() {
-                    "/SHA256SUMS.txt" => format!("{:x}  setup", Sha256::digest(b"abc")),
+                    p if p.ends_with("/SHA256SUMS.txt") => {
+                        format!("{:x}  setup", Sha256::digest(b"abc"))
+                    }
                     "/setup" | "/new" => "abc".to_owned(),
                     path => panic!("unexpected request: {path}"),
                 };
@@ -1173,7 +1322,7 @@ mod tests {
         let agent = install::agent();
         let old = Version::parse("0.3.0").unwrap();
         for channel in [Channel::Stable, Channel::Prerelease] {
-            let list = install::releases(&agent, REPO, channel, "").unwrap();
+            let list = install::releases(&agent, REPO, channel).unwrap();
             assert!(!list.is_empty(), "{channel:?}");
             let r = pick(list, channel, &old, REPO, ASSET_SUFFIX).unwrap();
             println!(
@@ -1187,7 +1336,7 @@ mod tests {
                 !Version::parse(&r.version).unwrap().pre.is_empty()
             );
         }
-        let list = install::releases(&agent, REPO, Channel::Prerelease, "").unwrap();
+        let list = install::releases(&agent, REPO, Channel::Prerelease).unwrap();
         let r = pick(list, Channel::Prerelease, &old, REPO, ASSET_SUFFIX).unwrap();
         let mut last = 0;
         let file = install::download(&agent, &r.asset, |got, total| {

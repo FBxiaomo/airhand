@@ -2505,6 +2505,53 @@ html.os-mac .stage .remote-canvas.metal-ready { opacity: 0; }
   white-space: nowrap;
 }
 /* File transfer controls reuse the bounded clipboard transport. */
+/* Scoped file transfer workspace: stays independent from the remote pixels. */
+.transfer-center-backdrop {
+  position: fixed; inset: 0; z-index: 1100; display: grid; place-items: center;
+  background: rgb(0 0 0 / .38); padding: 20px; box-sizing: border-box;
+}
+.transfer-center {
+  width: min(980px, 100%); max-height: min(800px, 92dvh); display: flex; flex-direction: column;
+  gap: 16px; padding: 22px; border-radius: 16px; border: 1px solid var(--border, #7775);
+  background: var(--surface, Canvas); color: var(--text, CanvasText); box-shadow: 0 16px 60px #0004;
+  overflow: auto; outline: none;
+}
+.transfer-center-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.transfer-center h2 { margin: 0; font-size: 20px; font-weight: 650; }
+.transfer-center h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.transfer-center-head p,.transfer-center-hint { font-size: 12px; color: var(--muted, GrayText); margin: 6px 0 0; line-height: 1.5; }
+.transfer-center-panes { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.transfer-center-pane {
+  display: flex; flex-direction: column; min-width: 0; gap: 8px; padding: 12px;
+  border: 1px solid var(--border, #7775); border-radius: 8px;
+}
+.transfer-center-pane > header, .transfer-center-pane > footer, .transfer-path { display: flex; align-items: center; gap: 8px; }
+.transfer-center-pane > header { justify-content: space-between; }
+.transfer-center-pane > footer { flex-wrap: wrap; }
+.transfer-path > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.transfer-list {
+  min-height: 220px; max-height: 38vh; overflow: auto; border-radius: 6px;
+  background: var(--surface, #8881); border: 1px solid var(--border, #7773);
+}
+.transfer-drop.active { outline: 2px dashed var(--accent, #777); outline-offset: -3px; }
+.transfer-empty { margin: 0; padding: 24px 12px; text-align: center; color: var(--muted, GrayText); font-size: 12px; }
+.transfer-row { min-height: 36px; display: flex; padding: 6px 9px; align-items: center; gap: 8px; border-bottom: 1px solid var(--border, #7772); }
+.transfer-row:last-child { border: 0; }
+.transfer-file-icon { flex: none; color: var(--muted, GrayText); font-size: 16px; }
+.transfer-file-name { flex: 1; min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; text-align: left; }
+.transfer-folder-link { background: transparent; color: inherit; border: 0; padding: 0; cursor: pointer; }
+.transfer-folder-link:hover { text-decoration: underline; }
+.transfer-file-size { font-size: 11px; color: var(--muted, GrayText); flex: none; }
+.transfer-center-tasks { padding: 10px 12px; border: 1px solid var(--border, #7775); border-radius: 8px; }
+.transfer-task { display: flex; align-items: center; gap: 10px; font-size: 12px; margin-top: 8px; min-width: 0; flex-wrap: wrap; }
+.transfer-task progress { flex: 1; min-width: 90px; }
+.transfer-center-message { font-size: 12px; color: var(--muted, GrayText); }
+@media (max-width: 640px) {
+  .transfer-center-backdrop { padding: 8px; }
+  .transfer-center { padding: 14px; }
+  .transfer-center-panes { grid-template-columns: 1fr; }
+  .transfer-list { min-height: 110px; max-height: 28vh; }
+}
 .file-transfer-menu { width: min(300px, calc(100vw - 24px)); }
 .file-transfer-names { overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
 .files-progress { display: block; width: 100%; min-width: 96px; height: 5px; margin-top: 5px; }

@@ -29,7 +29,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.isImeVisible
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import app.airhand.android.core.Preset
+import app.airhand.android.ui.presetName
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -172,11 +178,14 @@ fun PhoneSession(
     landscape: Boolean,
     onRotate: () -> Unit,
     onExit: () -> Unit,
+    compact: Boolean = false,
+    onPip: (() -> Unit)? = null,
 ) {
     val app = AirhandApp.instance
     val ctx = LocalContext.current
     val settings by app.settings.flow.collectAsState()
     val video by session.videoSize.collectAsState()
+    val frameReady by session.frameReady.collectAsState()
     val cursor by session.cursor.collectAsState()
     val hello by session.hello.collectAsState()
     val hostOs by session.hostOs.collectAsState()
@@ -215,7 +224,7 @@ fun PhoneSession(
     LaunchedEffect(extension) {
         if (extension == ExtensionState.ON) view.fit()
     }
-    virtual?.takeIf { it.editable && it.size.follow && phase == RemoteSession.Phase.Live }?.let { display ->
+    virtual?.takeIf { !compact && it.editable && it.size.follow && phase == RemoteSession.Phase.Live }?.let { display ->
         val local = screenResolution().copy(follow = true)
         LaunchedEffect(display, local) {
             if (local.valid && local != display.size) {
@@ -224,7 +233,7 @@ fun PhoneSession(
             }
         }
     }
-    extendedDisplay?.takeIf { it.canRotate && it.size.follow && phase == RemoteSession.Phase.Live }?.let { display ->
+    extendedDisplay?.takeIf { !compact && it.canRotate && it.size.follow && phase == RemoteSession.Phase.Live }?.let { display ->
         val screen = screenResolution()
         LaunchedEffect(display, screen) {
             if (screen.width != screen.height && display.size.landscape != screen.landscape) {
@@ -235,7 +244,7 @@ fun PhoneSession(
     }
     val gm = gestureMode(mode, os, touch)
     val tipKey = gm.name.lowercase()
-    val showTips = !access.viewOnly && phase == RemoteSession.Phase.Live && video != null && tipKey !in settings.tipsSeen
+    val showTips = !access.viewOnly && phase == RemoteSession.Phase.Live && frameReady && video != null && tipKey !in settings.tipsSeen
 
     // 游戏按键：只在控制电脑时有（手机那边是触摸，没有键盘可按）
     val games by app.games.flow.collectAsState()
@@ -245,16 +254,24 @@ fun PhoneSession(
     val mouse = games.mouseFor(session.deviceId)
     var editor by remember { mutableStateOf<LayoutEditor?>(null) }
     LaunchedEffect(editor) { view.editor = editor }
+    LaunchedEffect(compact) {
+        if (compact) {
+            menu = false
+            confirmExit = false
+            keyboardOpen.value = false
+            editor = null
+        }
+    }
     DisposableEffect(Unit) { onDispose { view.editor = null } }
 
     val displays by session.displays.collectAsState()
     val currentDisplay by session.currentDisplay.collectAsState()
     val mouseLock by session.mouseLock.collectAsState()
     LaunchedEffect(video) { video?.let { view.setVideoSize(it.first, it.second) } }
-    LaunchedEffect(cursor, extension, settings.localCursor) {
+    LaunchedEffect(cursor, extension, settings.localCursor, compact) {
         // 扩展屏里始终带着电脑的真实指针。手机不再叠加上次触摸位置的指针，外接鼠标的系统指针也仍然隐藏。
         val extended = extension == ExtensionState.ON
-        view.localCursor = !extended && settings.localCursor
+        view.localCursor = !compact && !extended && settings.localCursor
         view.setCursor(if (extended) cursor.copy(inFrame = true) else cursor)
     }
     LaunchedEffect(mouseLock) { view.mouseLock = mouseLock }
@@ -268,15 +285,15 @@ fun PhoneSession(
     LaunchedEffect(displays, currentDisplay) {
         displays.firstOrNull { it.index == currentDisplay }?.let { view.setRemoteSize(it.width, it.height) }
     }
-    LaunchedEffect(gm, access.viewOnly) {
-        view.interactive = !access.viewOnly
-        if (access.viewOnly) {
+    LaunchedEffect(gm, access.viewOnly, compact) {
+        view.interactive = !compact && !access.viewOnly
+        if (compact || access.viewOnly) {
             keyboardOpen.value = false
             editor = null
         }
         view.gestures.cancel()
         view.gestures.mode = gm
-        view.showCursor = !access.viewOnly && (gm == Gestures.Mode.TRACKPAD || gm == Gestures.Mode.TOUCH)
+        view.showCursor = !compact && !access.viewOnly && (gm == Gestures.Mode.TRACKPAD || gm == Gestures.Mode.TOUCH)
     }
 
     // 键盘：按钮 / 三指点击打开；用系统的返回收起时同步状态。
@@ -285,8 +302,8 @@ fun PhoneSession(
     var imeWasVisible by remember { mutableStateOf(false) }
     val hasShortcuts = ShortcutDefaults.supports(os)
     val shortcutPanel = hasShortcuts && keyboardOpen.value && shortcutsOpen
-    LaunchedEffect(keyboardOpen.value, shortcutPanel) {
-        if (keyboardOpen.value && !shortcutPanel) view.showKeyboard() else view.hideKeyboard()
+    LaunchedEffect(keyboardOpen.value, shortcutPanel, compact) {
+        if (!compact && keyboardOpen.value && !shortcutPanel) view.showKeyboard() else view.hideKeyboard()
     }
     LaunchedEffect(imeVisible) {
         // 换成快捷键面板时系统键盘是我们收起来的，不算关键盘
@@ -294,14 +311,14 @@ fun PhoneSession(
         imeWasVisible = imeVisible
     }
     // 特殊键那一排：控制电脑时键盘一打开就有（换成快捷键面板、接着实体键盘没弹出系统键盘时也在），控制手机时跟着系统键盘
-    val inputBar = !access.viewOnly && (if (hasShortcuts) keyboardOpen.value else imeVisible)
+    val inputBar = !compact && !access.viewOnly && (if (hasShortcuts) keyboardOpen.value else imeVisible)
 
-    BackHandler(enabled = !menu && editor == null) { confirmExit = true }
+    BackHandler(enabled = !compact && !menu && editor == null) { confirmExit = true }
     // 系统键盘没弹出来（快捷键面板、实体键盘）时返回键关掉键盘；弹出来时返回键是系统键盘自己收
     BackHandler(enabled = inputBar && !imeVisible && !menu && editor == null) { keyboardOpen.value = false }
 
     val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    val keyRow = if (landscape) 36.dp else 44.dp
+    val keyRow = 48.dp
     // 快捷键面板和刚才的系统键盘一样高，换的时候画面不跳；这个方向上还没弹出过系统键盘时用个差不多的高度
     var imeHeight by remember(landscape) { mutableStateOf(0.dp) }
     LaunchedEffect(imeBottom) { if (imeVisible && imeBottom > imeHeight) imeHeight = imeBottom }
@@ -314,170 +331,175 @@ fun PhoneSession(
     // 特殊键下面是系统键盘；快捷键面板时它们在最下面
     val barBottom = if (shortcutPanel) 0.dp else imeBottom
     val navActions = listOf(SystemAction.BACK, SystemAction.HOME, SystemAction.RECENTS).filter { it in actions }
-    val navBar = if (navActions.isNotEmpty() && settings.navKeys && !inputBar) 48.dp else 0.dp
     // 画面不跟着键盘缩小：键盘和特殊键挡着多高告诉 RemoteView，它把画面（放不下时是光标所在的地方）挪到键盘上面
     val density = LocalDensity.current
     val imeInsetPx = if (inputBar) with(density) { (barBottom + keysBar).toPx() } else 0f
     LaunchedEffect(imeInsetPx, landscape) { view.setKeyboardInset(imeInsetPx) }
 
+    // 被控端的提示（采集失败、不能操作……）和本机的问题
+    val messages = notices.entries.filter { it.key !in dismissed }.mapNotNull {
+        val n = if (access.viewOnly) Messages.forViewer(it.value) ?: return@mapNotNull null else it.value
+        it.key to Messages.notice(ctx, n, os)
+    } +
+        listOfNotNull(
+            if (access.viewOnly && phase == RemoteSession.Phase.Live && frameReady && video != null) "viewOnly" to stringResource(
+                if (access.locked == true) R.string.view_only_locked else R.string.view_only,
+            ) else null,
+            audioError?.let { "localAudio" to ctx.getString(R.string.audio_playback_failed, it) },
+            failedDecoder?.let {
+                "decoder:${it.wire}" to if (it == quality.codec) ctx.getString(R.string.decoder_failed, it.label)
+                else ctx.getString(R.string.decoder_fallback, it.label, quality.codec.label)
+            },
+            when {
+                privacy == PrivacyState.SCREEN_ONLY -> PRIVACY_NOTICE to ctx.getString(R.string.privacy_screen_only)
+                privacy == PrivacyState.FAILED -> PRIVACY_NOTICE to ctx.getString(R.string.privacy_failed, privacyDetail ?: "—")
+                privacyDeclined && privacy == PrivacyState.NOT_ALLOWED -> PRIVACY_NOTICE to ctx.getString(R.string.privacy_not_allowed)
+                privacyDeclined && privacy == PrivacyState.OFF -> PRIVACY_NOTICE to ctx.getString(R.string.privacy_not_started)
+                // 只有自动开启或重连时尝试过才带原因，单纯没装驱动不打扰。
+                privacy == PrivacyState.UNAVAILABLE && (privacyDeclined || privacyDetail != null) ->
+                    PRIVACY_NOTICE to ctx.getString(if (os == OsKind.MAC) R.string.privacy_unavailable_mac else R.string.privacy_unavailable)
+                else -> null
+            },
+        ).filter { it.first !in dismissed }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         AndroidView(
             factory = { view },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = navBar),
+            modifier = Modifier.fillMaxSize(),
         )
 
-        val covered = SessionStatus(session, big = false, onExit = onExit)
-        LaunchedEffect(covered) { if (covered) menu = false }
+        // Keep the one AndroidView/decoder surface in the same composition slot.
+        // Only full-screen content has input controls, hints or modal overlays.
+        if (compact) {
+            if (phase != RemoteSession.Phase.Live || video == null || !frameReady) {
+                Box(Modifier.fillMaxSize().background(Color.Black))
+            }
+        } else {
+            val covered = SessionStatus(session, big = false, onExit = onExit)
+            LaunchedEffect(covered) { if (covered) menu = false }
 
-        // 游戏按键：连上了、没盖住、没开键盘（键盘会挡住）、没在编辑时才显示；收起、换方案都先松开按着的键
-        val live = phase == RemoteSession.Phase.Live && video != null
-        val showControls = controlComputer && live && !covered && !inputBar && editor == null
-        val showGame = showControls && gameOn
-        val showGameTips = showGame && GAME_TIPS !in settings.tipsSeen
-        val shownMouse = mouse.takeIf { showControls && it.enabled }
-        LaunchedEffect(showGame, gameLayout, shownMouse) { view.setGame(if (showGame) gameLayout else null, shownMouse) }
-        // 画面上的手柄：只是收起时放回原位、不拔掉（游戏不会以为手柄断开了）；关掉游戏按键、换成没有手柄的方案时拔掉
-        val padLayout = gameOn && gameLayout.usesPad
-        LaunchedEffect(padLayout) { if (!padLayout) view.screenPadGone() }
+            // 游戏按键：连上了、没盖住、没开键盘（键盘会挡住）、没在编辑时才显示；收起、换方案都先松开按着的键
+            val live = phase == RemoteSession.Phase.Live && frameReady && video != null
+            val showControls = controlComputer && live && !covered && !inputBar && editor == null
+            val showGame = showControls && gameOn
+            val showGameTips = showGame && GAME_TIPS !in settings.tipsSeen
+            val shownMouse = mouse.takeIf { showControls && it.enabled }
+            LaunchedEffect(showGame, gameLayout, shownMouse) { view.setGame(if (showGame) gameLayout else null, shownMouse) }
+            // 画面上的手柄：只是收起时放回原位、不拔掉（游戏不会以为手柄断开了）；关掉游戏按键、换成没有手柄的方案时拔掉
+            val padLayout = gameOn && gameLayout.usesPad
+            LaunchedEffect(padLayout) { if (!padLayout) view.screenPadGone() }
 
-        // 被控端的提示（采集失败、不能操作……）和本机的问题
-        val messages = notices.entries.filter { it.key !in dismissed }.mapNotNull {
-            val n = if (access.viewOnly) Messages.forViewer(it.value) ?: return@mapNotNull null else it.value
-            it.key to Messages.notice(ctx, n, os)
-        } +
-            listOfNotNull(
-                if (access.viewOnly && live) "viewOnly" to stringResource(
-                    if (access.locked == true) R.string.view_only_locked else R.string.view_only,
-                ) else null,
-                audioError?.let { "localAudio" to ctx.getString(R.string.audio_playback_failed, it) },
-                failedDecoder?.let {
-                    "decoder:${it.wire}" to if (it == quality.codec) ctx.getString(R.string.decoder_failed, it.label)
-                    else ctx.getString(R.string.decoder_fallback, it.label, quality.codec.label)
-                },
-                when {
-                    privacy == PrivacyState.SCREEN_ONLY -> PRIVACY_NOTICE to ctx.getString(R.string.privacy_screen_only)
-                    privacy == PrivacyState.FAILED -> PRIVACY_NOTICE to ctx.getString(R.string.privacy_failed, privacyDetail ?: "—")
-                    privacyDeclined && privacy == PrivacyState.NOT_ALLOWED -> PRIVACY_NOTICE to ctx.getString(R.string.privacy_not_allowed)
-                    privacyDeclined && privacy == PrivacyState.OFF -> PRIVACY_NOTICE to ctx.getString(R.string.privacy_not_started)
-                    // 只有自动开启或重连时尝试过才带原因，单纯没装驱动不打扰。
-                    privacy == PrivacyState.UNAVAILABLE && (privacyDeclined || privacyDetail != null) ->
-                        PRIVACY_NOTICE to ctx.getString(if (os == OsKind.MAC) R.string.privacy_unavailable_mac else R.string.privacy_unavailable)
-                    else -> null
-                },
-            ).filter { it.first !in dismissed }
-        if (editor == null) {
-            Column(
-                Modifier
-                    .align(Alignment.TopCenter)
+            if (editor == null && settings.showStats && !covered && !(inputBar && landscape)) {
+                Box(Modifier.align(if (settings.compactStats) Alignment.TopStart else Alignment.TopCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(top = 6.dp, start = 12.dp, end = 12.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                // 横屏开着键盘时不显示状态信息：本来就没剩多高了
-                if (settings.showStats && !covered && !(inputBar && landscape)) StatsHud(session)
-                messages.forEach { (key, text) ->
-                    Box(Modifier.padding(horizontal = 44.dp)) {
-                        NoticePill(text) { dismissed = dismissed + key }
-                    }
+                    .padding(horizontal = 12.dp, vertical = 6.dp)) {
+                    if (settings.compactStats) CompactStatsHud(session) else StatsHud(session)
                 }
             }
-        }
 
-        // 组字中的文字（拼音等），显示在特殊键上方
-        if (imeVisible && kb.composing.isNotEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = Color.Black.copy(alpha = 0.8f),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = imeBottom + keysBar + 8.dp),
-            ) {
-                Text(kb.composing, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 18.sp)
+            // 组字中的文字（拼音等），显示在特殊键上方
+            if (imeVisible && kb.composing.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.Black.copy(alpha = 0.8f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = imeBottom + keysBar + 8.dp),
+                ) {
+                    Text(kb.composing, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 18.sp)
+                }
             }
-        }
 
-        if (inputBar) {
-            KeysBar(
-                kb,
-                os,
-                compact = landscape,
-                shortcuts = shortcutPanel,
-                onShortcuts = if (hasShortcuts) ({ shortcutsOpen = !shortcutsOpen }) else null,
-                onHide = { keyboardOpen.value = false },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = barBottom)
-                    .height(keysBar),
-            )
-        } else if (navBar > 0.dp) {
-            AndroidNavBar(
-                navActions,
-                { session.system(it) },
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .height(navBar),
-            )
-        }
+            if (inputBar) {
+                KeysBar(
+                    kb,
+                    os,
+                    compact = landscape,
+                    shortcuts = shortcutPanel,
+                    onShortcuts = if (hasShortcuts) ({ shortcutsOpen = !shortcutsOpen }) else null,
+                    onHide = { keyboardOpen.value = false },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = barBottom)
+                        .height(keysBar),
+                )
+            }
 
-        if (!covered && editor == null) {
-            MenuEdgeLine(
-                atEnd = menuAtEnd,
-                visible = !menu,
-                bottomInset = barBottom + keysBar + navBar,
-                onOpen = {
-                    view.gestures.cancel()
-                    keyboardOpen.value = false
-                    menu = true
-                },
-                onSwapSide = { menuAtEnd = !menuAtEnd },
-                onDoubleTap = if (!access.viewOnly && settings.doubleTapKeyboard) {
-                    { keyboardOpen.value = !keyboardOpen.value }
-                } else null,
-            )
-        }
+            if (!covered && editor == null) {
+                MenuEdgeLine(
+                    atEnd = menuAtEnd,
+                    visible = !menu,
+                    bottomInset = barBottom + keysBar,
+                    onOpen = {
+                        view.gestures.cancel()
+                        keyboardOpen.value = false
+                        menu = true
+                    },
+                    onSwapSide = { menuAtEnd = !menuAtEnd },
+                    onDoubleTap = if (!access.viewOnly && settings.doubleTapKeyboard) {
+                        { keyboardOpen.value = !keyboardOpen.value }
+                    } else null,
+                )
+            }
 
-        if (showTips && !covered) {
-            GestureTips(gm, onDone = {
-                app.updateSettings { it.copy(tipsSeen = it.tipsSeen + tipKey) }
-            })
-        } else if (showGameTips) {
-            // 第一次打开游戏按键：说明怎么按、空白处怎么转视角、在哪里改
-            GameTips(onDone = {
-                app.updateSettings { it.copy(tipsSeen = it.tipsSeen + GAME_TIPS) }
-            })
-        }
+            if (showTips && !covered) {
+                BackHandler(enabled = !menu) { app.updateSettings { it.copy(tipsSeen = it.tipsSeen + tipKey) } }
+                GestureTips(gm, onDone = {
+                    app.updateSettings { it.copy(tipsSeen = it.tipsSeen + tipKey) }
+                })
+            } else if (showGameTips) {
+                // 第一次打开游戏按键：说明怎么按、空白处怎么转视角、在哪里改
+                BackHandler(enabled = !menu) { app.updateSettings { it.copy(tipsSeen = it.tipsSeen + GAME_TIPS) } }
+                GameTips(onDone = {
+                    app.updateSettings { it.copy(tipsSeen = it.tipsSeen + GAME_TIPS) }
+                })
+            }
 
-        editor?.let { ed ->
-            GameEditOverlay(
-                ed,
-                onCancel = { editor = null },
-                onDone = {
-                    app.games.save(ed.layout)
-                    editor = null
-                },
-            )
+            editor?.let { ed ->
+                GameEditOverlay(
+                    ed,
+                    onCancel = { editor = null },
+                    onDone = {
+                        app.games.save(ed.layout)
+                        editor = null
+                    },
+                )
+            }
         }
     }
 
-    if (menu) {
+    if (menu && !compact) {
         val close = { menu = false }
         SessionMenu(session, os, menuAtEnd, gameOn, onDismiss = close) { page ->
             when (page) {
-                SessionPage.QUICK -> QuickControls(
-                    session, name, landscape, mode,
-                    onMode = { mode = it; close() },
-                    onFit = if (view.zoomed) ({ view.fit(); close() }) else null,
-                    onRotate = { close(); onRotate() },
-                    onKeyboard = { close(); keyboardOpen.value = true },
-                    onDisconnect = { close(); confirmExit = true },
-                )
+                SessionPage.QUICK -> {
+                    QuickControls(
+                        session, name, landscape, mode,
+                        onMode = { mode = it; close() },
+                        onFit = if (view.zoomed) ({ view.fit(); close() }) else null,
+                        onRotate = { close(); onRotate() },
+                        onKeyboard = { close(); keyboardOpen.value = true },
+                        onPip = onPip?.takeIf {
+                            phase == RemoteSession.Phase.Live && frameReady && video != null && !access.pending && failedDecoder != quality.codec
+                        }?.let { openPip ->
+                            { close(); openPip() }
+                        },
+                        onDisconnect = { close(); confirmExit = true },
+                        extra = {
+                            if (settings.navKeys && navActions.isNotEmpty()) AndroidNavBar(navActions, session::system, Modifier)
+                            messages.forEach { (key, text) ->
+                                Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
+                                    NoticePill(text) { dismissed = dismissed + key }
+                                }
+                            }
+                        },
+                    )
+                }
                 SessionPage.VIDEO -> VideoCategoryPage(session, settings, app::updateSettings)
                 SessionPage.AUDIO -> AudioPage(session)
                 SessionPage.DISPLAYS -> Displays(session, onDone = close)
                 SessionPage.CLIPBOARD -> ClipboardActions(session, filePicker, onDone = close)
+                SessionPage.FILES -> MobileFileCenter(session)
                 SessionPage.MOUSE_TOUCH -> MouseTouchCategoryPage(session, os, settings, mouse, app::updateSettings)
                 SessionPage.KEYBOARD -> KeyboardCategoryPage(
                     session, os, actions, settings, app::updateSettings,
@@ -496,7 +518,7 @@ fun PhoneSession(
                 SessionPage.GAMEPADS -> GamepadSection(session, os)
                 SessionPage.NAVIGATION -> ToggleRow(
                     title = stringResource(R.string.nav_keys),
-                    desc = stringResource(R.string.nav_keys_desc),
+                    desc = stringResource(R.string.session_nav_hint),
                     checked = settings.navKeys,
                 ) { v -> app.updateSettings { it.copy(navKeys = v) } }
                 SessionPage.HELP -> GestureHelp(gm)
@@ -504,7 +526,7 @@ fun PhoneSession(
         }
     }
 
-    if (confirmExit) {
+    if (confirmExit && !compact) {
         ConfirmDialog(
             title = stringResource(R.string.disconnect_title),
             text = stringResource(R.string.disconnect_text, name.ifBlank { Code.format(session.code) }),
@@ -582,6 +604,58 @@ private fun StatsHud(session: RemoteSession) {
     }
 }
 
+/** A compact overlay observes only real transport measurements, never a simulated ping. */
+@Composable
+private fun CompactStatsHud(session: RemoteSession) {
+    val stats by session.stats.collectAsState()
+    val shape = RoundedCornerShape(8.dp)
+    Box(Modifier.clip(shape).background(Color.Black.copy(alpha = 0.65f))
+        .border(1.dp, Color.White.copy(alpha = 0.22f), shape)
+        .padding(horizontal = 8.dp, vertical = 4.dp)) {
+        HudItem(stringResource(R.string.hud_rtt), stats?.rttMs?.let { "${it.roundToInt()} ms" } ?: "--")
+    }
+}
+
+@Composable
+private fun QuickQuality(session: RemoteSession) {
+    val q by session.quality.collectAsState()
+    SessionOptions(
+        stringResource(R.string.menu_quality),
+        listOf(Preset.SMOOTH, Preset.BALANCED, Preset.HD).map { it to presetName(it) },
+        Preset.match(q),
+    ) { preset -> session.setQuality(preset.quality(q.codec)) }
+}
+
+/** A plain heading above single-selection buttons: the heading is never a fourth option. */
+@Composable
+private fun <T> SessionOptions(heading: String, choices: List<Pair<T, String>>, current: T?, select: (T) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(heading, style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val stack = maxWidth < 68.dp * choices.size * LocalDensity.current.fontScale
+            val item = @Composable { value: T, label: String, mod: Modifier ->
+                val selected = value == current
+                val shape = RoundedCornerShape(12.dp)
+                Box(mod.heightIn(min = 48.dp).clip(shape)
+                    .background(if (selected) colors.primary.copy(alpha = 0.18f) else colors.onSurface.copy(alpha = 0.065f))
+                    .then(if (selected) Modifier.border(1.dp, colors.primary.copy(alpha = 0.65f), shape) else Modifier)
+                    .selectable(selected, role = Role.RadioButton) { select(value) }
+                    .padding(horizontal = 4.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
+                    Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center,
+                        color = if (selected) colors.primary else colors.onSurface)
+                }
+            }
+            if (stack) Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                choices.forEach { (value, label) -> item(value, label, Modifier.fillMaxWidth()) }
+            } else Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                choices.forEach { (value, label) -> item(value, label, Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HudItem(label: String, value: String) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -616,7 +690,9 @@ private fun QuickControls(
     onFit: (() -> Unit)?,
     onRotate: () -> Unit,
     onKeyboard: () -> Unit,
+    onPip: (() -> Unit)?,
     onDisconnect: () -> Unit,
+    extra: @Composable () -> Unit,
 ) {
     val stats by session.stats.collectAsState()
     val video by session.videoSize.collectAsState()
@@ -643,6 +719,7 @@ private fun QuickControls(
             }
         }
     }
+    QuickQuality(session)
     val stream = listOfNotNull(
         if (access.viewOnly && access.locked == null) stringResource(R.string.view_only) else null,
         if (session.extension != null) stringResource(R.string.extension_mode) else null,
@@ -728,9 +805,11 @@ private fun QuickControls(
         }
     }
     if (onFit != null) MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc), onClick = onFit)
+    if (onPip != null) MenuRow(stringResource(R.string.session_pip), stringResource(R.string.session_pip_desc), onClick = onPip)
     val virtual by session.virtualDisplay.collectAsState()
     virtual?.let { VirtualDisplayRow(session, it) }
     if (privacy != null) Privacy(session, session.os)
+    extra()
     val danger = MaterialTheme.colorScheme.error
     Row(
         Modifier.fillMaxWidth().padding(start = 14.dp, top = 12.dp, end = 14.dp)
@@ -1102,9 +1181,14 @@ private fun VideoCategoryPage(
     }
     ToggleRow(
         title = stringResource(R.string.show_stats),
-        desc = stringResource(R.string.show_stats_desc),
+        desc = stringResource(R.string.session_stats_hint),
         checked = settings.showStats,
     ) { v -> onUpdate { it.copy(showStats = v) } }
+    SessionOptions(
+        stringResource(R.string.session_stats_format),
+        listOf(false to stringResource(R.string.session_stats_full), true to stringResource(R.string.session_stats_compact)),
+        settings.compactStats,
+    ) { compact -> onUpdate { it.copy(compactStats = compact) } }
     if (session.extension == null) ToggleRow(
         title = stringResource(R.string.auto_rotate),
         desc = stringResource(R.string.auto_rotate_desc),
@@ -1447,13 +1531,13 @@ private fun gestureList(mode: Gestures.Mode): List<Pair<Int, Int>> = when (mode)
     Gestures.Mode.PASSTHROUGH -> listOf(
         R.string.g_touch to R.string.g_same_as_phone,
         R.string.g_pinch to R.string.g_zoom_pan_local,
-        R.string.g_nav_keys to R.string.g_nav_keys_desc,
+        R.string.session_nav_guide to R.string.g_nav_keys_desc,
         R.string.g_three_tap to R.string.g_keyboard,
     )
     Gestures.Mode.MULTITOUCH -> listOf(
         R.string.g_touch to R.string.g_same_as_phone,
         R.string.g_fingers to R.string.g_fingers_desc,
-        R.string.g_nav_keys to R.string.g_nav_keys_desc,
+        R.string.session_nav_guide to R.string.g_nav_keys_desc,
         R.string.g_menu_keyboard to R.string.g_keyboard,
     )
 }
@@ -1525,35 +1609,55 @@ private fun KeysBar(
 ) {
     val meta = if (os == OsKind.MAC) "⌘" else if (os == OsKind.ANDROID) "◯" else "Win"
     Column(modifier.fillMaxWidth().background(Color(0xFF1B1F2B))) {
-        Row(Modifier.height(if (compact) 36.dp else 44.dp), verticalAlignment = Alignment.CenterVertically) {
+        var group by rememberSaveable { mutableIntStateOf(0) }
+        var chooseGroup by remember { mutableStateOf(false) }
+        val groups = listOf(R.string.session_keys_basic, R.string.session_keys_navigation, R.string.session_keys_function)
+        Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                TextButton(onClick = { chooseGroup = true }) { Text(stringResource(groups[group])) }
+                androidx.compose.material3.DropdownMenu(expanded = chooseGroup, onDismissRequest = { chooseGroup = false }) {
+                    groups.forEachIndexed { index, res ->
+                        androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(res)) }, onClick = {
+                            group = index
+                            chooseGroup = false
+                        })
+                    }
+                }
+            }
             Row(
                 Modifier
                     .weight(1f)
-                    .horizontalScroll(rememberScrollState())
+                    .horizontalScroll(androidx.compose.runtime.key(group) { rememberScrollState() })
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Key("Esc", compact) { kb.press("Escape") }
-                Key("Tab", compact) { kb.press("Tab") }
-                ModKey("Ctrl", kb, KeyboardController.Mod.CTRL, compact)
-                ModKey(if (os == OsKind.MAC) "⌥" else "Alt", kb, KeyboardController.Mod.ALT, compact)
-                ModKey("⇧", kb, KeyboardController.Mod.SHIFT, compact)
-                ModKey(meta, kb, KeyboardController.Mod.META, compact)
-                Key("←", compact) { kb.press("ArrowLeft") }
-                Key("↑", compact) { kb.press("ArrowUp") }
-                Key("↓", compact) { kb.press("ArrowDown") }
-                Key("→", compact) { kb.press("ArrowRight") }
-                Key("Del", compact) { kb.press("Delete") }
-                Key("Home", compact) { kb.press("Home") }
-                Key("End", compact) { kb.press("End") }
-                Key("PgUp", compact) { kb.press("PageUp") }
-                Key("PgDn", compact) { kb.press("PageDown") }
-                for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
+                when (group) {
+                    0 -> {
+                        Key("Esc", compact) { kb.press("Escape") }
+                        Key("Tab", compact) { kb.press("Tab") }
+                        ModKey("Ctrl", kb, KeyboardController.Mod.CTRL, compact)
+                        ModKey(if (os == OsKind.MAC) "⌥" else "Alt", kb, KeyboardController.Mod.ALT, compact)
+                        ModKey("⇧", kb, KeyboardController.Mod.SHIFT, compact)
+                        ModKey(meta, kb, KeyboardController.Mod.META, compact)
+                    }
+                    1 -> {
+                        Key("←", compact) { kb.press("ArrowLeft") }
+                        Key("↑", compact) { kb.press("ArrowUp") }
+                        Key("↓", compact) { kb.press("ArrowDown") }
+                        Key("→", compact) { kb.press("ArrowRight") }
+                        Key("Del", compact) { kb.press("Delete") }
+                        Key("Home", compact) { kb.press("Home") }
+                        Key("End", compact) { kb.press("End") }
+                        Key("PgUp", compact) { kb.press("PageUp") }
+                        Key("PgDn", compact) { kb.press("PageDown") }
+                    }
+                    else -> for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
+                }
             }
             if (onShortcuts != null) {
                 Key(stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts), compact, onClick = onShortcuts)
             }
-            IconButton(onClick = onHide, modifier = Modifier.size(if (compact) 36.dp else 44.dp)) {
+            IconButton(onClick = onHide, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
             }
         }
@@ -1593,9 +1697,8 @@ private fun Key(label: String, compact: Boolean = false, feedback: Boolean = fal
     } else Modifier.clickable(onClick = onClick)
     Box(
         Modifier
-            .padding(horizontal = 2.dp, vertical = if (compact) 3.dp else 4.dp)
-            .widthIn(min = if (compact) 40.dp else 44.dp)
-            .height(if (compact) 30.dp else 36.dp)
+            .padding(horizontal = 2.dp)
+            .widthIn(min = 48.dp).height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (feedback && (pressed || flashSerial > 0)) Color(0xFF474A53) else Color(0xFF2C3244))
             .then(click)
@@ -1609,11 +1712,15 @@ private fun Key(label: String, compact: Boolean = false, feedback: Boolean = fal
 @Composable
 private fun ModKey(label: String, kb: KeyboardController, m: KeyboardController.Mod, compact: Boolean = false) {
     val st = kb.state(m)
+    val state = stringResource(when (st) {
+        KeyboardController.Sticky.OFF -> R.string.session_mod_off
+        KeyboardController.Sticky.ONCE -> R.string.session_mod_once
+        KeyboardController.Sticky.LOCK -> R.string.session_mod_locked
+    })
     Box(
         Modifier
-            .padding(horizontal = 2.dp, vertical = if (compact) 3.dp else 4.dp)
-            .widthIn(min = if (compact) 44.dp else 48.dp)
-            .height(if (compact) 30.dp else 36.dp)
+            .padding(horizontal = 2.dp)
+            .widthIn(min = 48.dp).height(48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(
                 when (st) {
@@ -1623,7 +1730,8 @@ private fun ModKey(label: String, kb: KeyboardController, m: KeyboardController.
                 },
             )
             .then(if (st == KeyboardController.Sticky.LOCK) Modifier.border(2.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(8.dp)) else Modifier)
-            .clickable { kb.toggle(m) }
+            .semantics { stateDescription = state }
+            .clickable(role = Role.Button) { kb.toggle(m) }
             .padding(horizontal = if (compact) 8.dp else 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -1637,8 +1745,7 @@ private fun AndroidNavBar(actions: List<SystemAction>, onAction: (SystemAction) 
     Row(
         modifier
             .fillMaxWidth()
-            .background(Color.Black)
-            .windowInsetsPadding(WindowInsets.navigationBars),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -1657,7 +1764,7 @@ private fun AndroidNavBar(actions: List<SystemAction>, onAction: (SystemAction) 
 private fun NavKey(symbol: String, desc: String, onClick: () -> Unit) {
     Box(
         Modifier
-            .size(width = 72.dp, height = 44.dp)
+            .size(width = 64.dp, height = 48.dp)
             .clip(RoundedCornerShape(22.dp))
             .clickable(onClickLabel = desc, onClick = onClick),
         contentAlignment = Alignment.Center,

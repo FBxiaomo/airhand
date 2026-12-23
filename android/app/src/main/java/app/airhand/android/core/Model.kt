@@ -361,6 +361,16 @@ enum class GamepadSupport(val wire: String) {
 }
 
 object Code {
+    fun customPairing(input: String): String? {
+        val s = input.trim()
+        return s.takeIf { it.length in 8..16 && it.all { c -> c in 'A'..'Z' || c in '0'..'9' } &&
+            it.any { c -> c in 'A'..'Z' } && it.any { c -> c in '0'..'9' } }
+    }
+    fun parsePairing(input: String): String? {
+        val digits = input.filter { !it.isWhitespace() && it != '-' }
+        return digits.takeIf { it.length == 6 && it.all { c -> c in '0'..'9' } } ?: customPairing(input)
+    }
+
     /** 用户输入的控制码 → 6 位数字（允许空格 / 短横线），不合法返回 null。规则与 `airhand_proto::parse_code` 相同 */
     fun parse(input: String): String? {
         val digits = input.filter { !it.isWhitespace() && it != '-' }

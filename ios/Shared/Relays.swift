@@ -23,6 +23,10 @@ struct Relay: Codable, Equatable, Identifiable {
     static let maxExtra = 16
     static let maxName = 60
 
+    static func normalizedName(_ name: String) -> String {
+        String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(maxName))
+    }
+
     static func validAddress(_ value: String) -> Bool {
         let s = value.trimmingCharacters(in: .whitespacesAndNewlines)
         guard s.utf8.count <= 512, let i = s.lastIndex(of: ":"), i != s.startIndex else { return false }
@@ -45,6 +49,7 @@ struct Relay: Codable, Equatable, Identifiable {
             r.server = r.server.trimmingCharacters(in: .whitespacesAndNewlines)
             guard validAddress(r.server), let pin = normalizeFp(r.fingerprint) else { return nil }
             r.fingerprint = pin
+            r.name = normalizedName(r.name)
             // 损坏的信任记录不能当成“尚未连接过”。
             if let fp = r.remembered {
                 guard let learned = normalizeFp(fp), !learned.isEmpty else { return nil }
@@ -58,7 +63,7 @@ struct Relay: Codable, Equatable, Identifiable {
 
 extension AppSettings {
     var primaryRelay: Relay {
-        Relay(server: server, fingerprint: fingerprint, remembered: trustServer == server ? trustFp : nil)
+        Relay(server: server, fingerprint: fingerprint, name: serverName, remembered: trustServer == server ? trustFp : nil)
     }
     var servers: [Relay] { [primaryRelay] + relays }
     var selectedRelay: Relay { relays.first { $0.server == selectedServer } ?? primaryRelay }
@@ -69,18 +74,28 @@ extension AppSettings {
         let old = original.flatMap { relay($0) }
         var addr = address.trimmingCharacters(in: .whitespacesAndNewlines)
         if let original, original.lowercased() == addr.lowercased() { addr = original }
+        let label = Relay.normalizedName(name)
+        // 只改备注时不重新写入任何连接设置（甚至保留旧配置的指纹原始格式）。
+        if let original, let old, !forget, addr == original, fp == old.fingerprint {
+            if original == server {
+                serverName = label
+            } else if let i = relays.firstIndex(where: { $0.server == original }) {
+                relays[i].name = label
+            }
+            return
+        }
         guard Relay.validAddress(addr), let pin = Relay.normalizeFp(fp),
               !servers.contains(where: { $0.server != original && $0.server.lowercased() == addr.lowercased() }) else { return }
         let keep = !forget && addr == original && pin.isEmpty && old?.fingerprint.isEmpty == true
         let learned = keep ? old?.remembered : nil
         if original == server {
             server = addr
+            serverName = label
             fingerprint = pin
             trustServer = learned == nil ? nil : addr
             trustFp = learned
             return
         }
-        let label = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(Relay.maxName))
         let entry = Relay(server: addr, fingerprint: pin, name: label, remembered: learned)
         if let original {
             guard let i = relays.firstIndex(where: { $0.server == original }) else { return }

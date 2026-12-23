@@ -109,6 +109,8 @@ pub enum Op {
     OfferFiles { files: Vec<crate::files::FdFile> },
     /// 换一个配对码（暂停了的配对随之恢复）
     NewPairingCode,
+    /// Native app acknowledges that the attempt reservation reached secure persistence.
+    PairingPersisted { id: u32, ok: bool },
     /// 忘掉所有配对过的控制端
     ForgetPaired,
 }
@@ -141,6 +143,7 @@ pub(crate) struct Shared {
     view_only: watch::Sender<bool>,
     /// 配对码和配对过的控制端（认的是它们在端到端握手里的公钥，服务器冒充不了），由 Kotlin 保存
     pairing: Pairing,
+    pairing_ack: Arc<PairingAcks>,
     /// 本机的端到端加密身份
     identity: Identity,
     /// 每个会话的剪贴板文件（控制端也支持时才有）：会话 id → Files
@@ -149,12 +152,56 @@ pub(crate) struct Shared {
 
 /// 配对状态交给 Kotlin：`{"type":"pairing","state":{code, locked, paired}}`，它保存下来、显示在"共享本机"页，
 /// 下次开始共享时放在 [`HostConfig::pairing`] 里传回来
-struct KotlinStore(Arc<Queue<String>>);
+#[derive(Default)]
+struct PairingAcks {
+    next: std::sync::atomic::AtomicU32,
+    waits: Mutex<HashMap<u32, std::sync::mpsc::SyncSender<bool>>>,
+}
+
+impl PairingAcks {
+    fn acknowledge(&self, id: u32, ok: bool) {
+        if let Some(tx) = self.waits.lock().unwrap().remove(&id) {
+            let _ = tx.try_send(ok);
+        }
+    }
+}
+
+#[derive(Clone)]
+struct KotlinStore(Arc<Queue<String>>, Arc<PairingAcks>);
 
 impl PairingStore for KotlinStore {
     fn changed(&self, state: &PairingState) {
         self.0
             .push(json!({ "type": "pairing", "state": state }).to_string());
+    }
+
+    fn persist(&self, state: &PairingState) -> bool {
+        self.persist_for(state, Duration::from_secs(5))
+    }
+}
+
+impl KotlinStore {
+    fn persist_for(&self, state: &PairingState, timeout: Duration) -> bool {
+        // The platform pump persists the attempt reservation before responding.
+        // If the app stops, storage fails, or the event gets dropped, deny the attempt.
+        // No network authorization can be completed first.
+        let Ok(id) = self.1.next.fetch_update(
+            std::sync::atomic::Ordering::Relaxed,
+            std::sync::atomic::Ordering::Relaxed,
+            |current| current.checked_add(1),
+        ) else {
+            self.0.push(json!({ "type": "pairingStorageFailed" }).to_string());
+            return false;
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        self.1.waits.lock().unwrap().insert(id, tx);
+        let queued = self.0.push(json!({ "type": "pairing", "state": state, "persistId": id }).to_string());
+        let ok = queued && rx.recv_timeout(timeout).unwrap_or(false);
+        self.1.waits.lock().unwrap().remove(&id);
+        if !ok {
+            self.0.push(json!({ "type": "pairingStorageFailed" }).to_string());
+        }
+        ok
     }
 }
 
@@ -236,6 +283,10 @@ impl Gate for Shared {
         self.pairing.begin()
     }
 
+    fn begin_custom_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
+        self.pairing.begin_custom()
+    }
+
     fn is_known(&self, key: &PublicKey) -> bool {
         self.pairing.is_known(key)
     }
@@ -252,9 +303,11 @@ impl Host {
         let events = Arc::new(Queue::new(1024));
         let link = Arc::new(cfg.link.link(events.clone())?);
         let identity = cfg.link.identity(&events);
-        let pairing = Pairing::new(cfg.pairing, KotlinStore(events.clone()));
-        // 现在的配对状态给"共享本机"页显示（新生成的配对码上面已经发过一次，再发一次也没关系）
-        KotlinStore(events.clone()).changed(&pairing.state());
+        let pairing_ack = Arc::new(PairingAcks::default());
+        let store = KotlinStore(events.clone(), pairing_ack.clone());
+        let pairing = Pairing::new(cfg.pairing, store.clone());
+        // Report current state without waiting: platform event pump starts after Host::start returns.
+        store.changed(&pairing.state());
         let (broadcast, _) = broadcast::channel(32);
         let shared = Arc::new(Shared {
             info: Mutex::new(Info {
@@ -277,6 +330,7 @@ impl Host {
             controllers: Mutex::default(),
             view_only: watch::Sender::new(cfg.view_only || cfg.platform == Platform::Ios),
             pairing,
+            pairing_ack,
             identity,
             files: Mutex::default(),
         });
@@ -388,6 +442,7 @@ impl Host {
                 }
             }
             Op::NewPairingCode => sh.pairing.new_code(),
+            Op::PairingPersisted { id, ok } => sh.pairing_ack.acknowledge(id, ok),
             Op::ForgetPaired => sh.pairing.forget(),
         }
         Ok(())
@@ -493,17 +548,52 @@ mod tests {
             r#"{"op":"encoder","info":{"codec":"h264","name":"c2.qti.avc.encoder","hardware":true,"width":1080,"height":2400}}"#,
             r#"{"op":"displays","displays":[]}"#,
             r#"{"op":"newPairingCode"}"#,
+            r#"{"op":"pairingPersisted","id":1,"ok":true}"#,
             r#"{"op":"forgetPaired"}"#,
         ] {
             serde_json::from_str::<Op>(op).unwrap_or_else(|e| panic!("{op}: {e}"));
         }
     }
 
+    #[test]
+    fn pairing_persistence_ack_rejects_wrong_id_late_or_failed_receipts() {
+        let events = Arc::new(Queue::new(16));
+        let acks = Arc::new(PairingAcks::default());
+        let store = KotlinStore(events.clone(), acks.clone());
+        let state = PairingState::default();
+        let s = store.clone();
+        let t = std::thread::spawn(move || s.persist_for(&state, Duration::from_secs(2)));
+        let event: serde_json::Value = serde_json::from_str(&events.pop(Duration::from_secs(1)).unwrap()).unwrap();
+        let first = event["persistId"].as_u64().unwrap() as u32;
+        acks.acknowledge(first + 1, true);
+        assert!(acks.waits.lock().unwrap().contains_key(&first));
+        acks.acknowledge(first, false);
+        assert!(!t.join().unwrap());
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&events.pop(Duration::ZERO).unwrap()).unwrap()["type"], "pairingStorageFailed");
+        // No acknowledgement is a refusal. A late successful receipt cannot revive it.
+        assert!(!store.persist_for(&PairingState::default(), Duration::from_millis(1)));
+        let event: serde_json::Value = serde_json::from_str(&events.pop(Duration::ZERO).unwrap()).unwrap();
+        let expired = event["persistId"].as_u64().unwrap() as u32;
+        acks.acknowledge(expired, true);
+        assert!(acks.waits.lock().unwrap().is_empty());
+        events.pop(Duration::ZERO);
+        let s = store.clone();
+        let t = std::thread::spawn(move || s.persist_for(&PairingState::default(), Duration::from_secs(1)));
+        let event: serde_json::Value = serde_json::from_str(&events.pop(Duration::from_secs(1)).unwrap()).unwrap();
+        let current = event["persistId"].as_u64().unwrap() as u32;
+        assert_ne!(expired, current);
+        acks.acknowledge(expired, true);
+        assert!(acks.waits.lock().unwrap().contains_key(&current));
+        acks.acknowledge(current, true);
+        assert!(t.join().unwrap());
+    }
+
     /// 配对状态交给 Kotlin：开始时一次（没有配对码就生成一个），之后每次变化一次；更换控制码时配对也重来
     #[test]
     fn pairing_state_goes_to_kotlin() {
         let events = Arc::new(Queue::new(16));
-        let pairing = Pairing::new(None, KotlinStore(events.clone()));
+        let ack = Arc::new(PairingAcks::default());
+        let pairing = Pairing::new(None, KotlinStore(events.clone(), ack.clone()));
         let next = |events: &Queue<String>| -> PairingState {
             let v: serde_json::Value =
                 serde_json::from_str(&events.pop(Duration::ZERO).unwrap()).unwrap();
@@ -511,13 +601,29 @@ mod tests {
             serde_json::from_value(v["state"].clone()).unwrap()
         };
         assert_eq!(next(&events), pairing.state());
+        // The platform pump is independent of the calling thread: every durable
+        // mutation is acknowledged after saving, including resets and successful pairing.
+        let q = events.clone();
+        let a = ack.clone();
+        let writer = std::thread::spawn(move || {
+            let mut states = Vec::<PairingState>::new();
+            for _ in 0..3 {
+                let event: serde_json::Value = serde_json::from_str(&q.pop(Duration::from_secs(2)).unwrap()).unwrap();
+                states.push(serde_json::from_value(event["state"].clone()).unwrap());
+                a.acknowledge(event["persistId"].as_u64().unwrap() as u32, true);
+            }
+            states
+        });
         pairing.new_code();
-        let s = next(&events);
-        assert_eq!(s, pairing.state());
-        assert_eq!(s.code.len(), airhand_proto::PAIRING_DIGITS);
+        let fresh = pairing.state();
+        assert_eq!(fresh.code.len(), airhand_proto::PAIRING_DIGITS);
         let key = *Identity::generate().public();
         assert!(pairing.begin().unwrap().complete(key, "PC"));
-        assert_eq!(next(&events).paired[0].name, "PC");
+        let states = writer.join().unwrap();
+        assert_eq!(states[0], fresh);
+        assert_eq!(states[1].spent, 1);
+        assert_eq!(states[2].paired[0].name, "PC");
+        assert_eq!(states[2], pairing.state());
         assert!(events.pop(Duration::ZERO).is_none());
     }
 }

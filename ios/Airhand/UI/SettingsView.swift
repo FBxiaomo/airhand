@@ -44,11 +44,11 @@ struct SettingsView: View {
                     }
                     Button { if paired > 0 { confirmForget = true } } label: {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(L.t("settings_paired")).foregroundStyle(Theme.text)
+                            Text(L.t(paired > 0 ? "forget_all_paired" : "settings_paired")).foregroundStyle(Theme.text)
                             Text(paired > 0 ? L.t("settings_paired_count", paired) : L.t("settings_paired_none"))
                                 .font(.caption).foregroundStyle(Theme.sub)
                         }
-                    }
+                    }.disabled(paired == 0)
                 }
 
                 if name.trimmingCharacters(in: .whitespaces) != app.settings.deviceName {
@@ -176,10 +176,12 @@ struct SettingsView: View {
                 Button { editingServer = ServerTarget(original: relay.server) } label: {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
-                            let primary = relay.server == app.settings.server
-                            Text(primary ? L.t("server_primary") : relay.label).foregroundStyle(Theme.text)
-                            if primary || !relay.name.isEmpty {
-                                Text(relay.server.isEmpty ? L.t("server_not_set") : relay.server).font(.caption).foregroundStyle(Theme.sub)
+                            Text(relay.server.isEmpty ? L.t("server_not_set") : relay.label).foregroundStyle(Theme.text)
+                            if !relay.server.isEmpty && !relay.name.isEmpty {
+                                Text(relay.server).font(.caption).foregroundStyle(Theme.sub)
+                            }
+                            if relay.server == app.settings.server && !relay.server.isEmpty {
+                                Text(L.t("server_share_role")).font(.caption).foregroundStyle(Theme.sub)
                             }
                         }
                         Spacer()
@@ -275,17 +277,15 @@ private struct ServerEditor: View {
     }
     private var badFp: Bool { Relay.normalizeFp(fingerprint) == nil }
     private var canSave: Bool {
-        addressError == nil && !badFp && (!inUse || (address == original && fingerprint == old?.fingerprint && !forget && name != old?.name))
+        addressError == nil && !badFp && (!inUse || (address == original && fingerprint == old?.fingerprint && !forget && Relay.normalizedName(name) != old?.name))
     }
 
     var body: some View {
         NavigationStack {
             Form {
                 if inUse { Text(L.t("server_in_use")).font(.callout) }
-                if !primary {
-                    TextField(L.t("server_name"), text: $name)
-                        .onChange(of: name) { name = String(name.prefix(Relay.maxName)) }
-                }
+                TextField(L.t("server_name"), text: $name)
+                    .onChange(of: name) { name = String(name.prefix(Relay.maxName)) }
                 Section(L.t("server_address")) {
                     TextField(L.t("server_address"), text: $address, prompt: Text("relay.example.com:4433"))
                         .textInputAutocapitalization(.never).autocorrectionDisabled().keyboardType(.URL).disabled(inUse)
@@ -317,7 +317,7 @@ private struct ServerEditor: View {
                         } message: { Text(L.t("server_remove_text", original)) }
                 }
             }
-            .navigationTitle(L.t(primary ? "server_primary" : original == nil ? "server_add" : "server_edit"))
+            .navigationTitle(L.t(original == nil ? "server_add" : "server_edit"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button(L.t("cancel")) { dismiss() } }

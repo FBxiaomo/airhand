@@ -126,7 +126,13 @@ struct ConnectView: View {
             .toolbar(.hidden, for: .navigationBar)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { _ in measuredScreen = screenResolution }
-        .onChange(of: app.controller.address) { digits = ""; focused = false; sizeError = false }
+        .onChange(of: app.controller.address) { digits = ""; focused = false; sizeError = false; app.pendingSwitch = nil }
+        .confirmationDialog(L.t("switch_session"), isPresented: Binding(
+            get: { app.pendingSwitch != nil }, set: { if !$0 { app.pendingSwitch = nil } }
+        ), titleVisibility: .visible, presenting: app.pendingSwitch) { change in
+            Button(L.t("switch_confirm"), role: .destructive) { change.accept() }
+            Button(L.t("cancel"), role: .cancel) {}
+        } message: { change in Text(L.t("switch_explanation", change.from, change.to)) }
         .alert(L.t("rename"), isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField(L.t("device_name_placeholder"), text: $newName)
             Button(L.t("save")) {
@@ -380,8 +386,8 @@ struct ConnectView: View {
             Picker(L.t("settings_server"), selection: $app.settings.selectedServer) {
                 ForEach(app.settings.servers) { relay in
                     let primary = relay.server == app.settings.server
-                    let label = primary ? L.t("server_primary") : relay.name
-                    Text(label.isEmpty ? relay.server : "\(label) · \(relay.server)").tag(primary ? "" : relay.server)
+                    let label = relay.server.isEmpty ? L.t("server_not_set") : relay.label
+                    Text(relay.name.isEmpty ? label : "\(label) · \(relay.server)").tag(primary ? "" : relay.server)
                 }
             }
             .pickerStyle(.inline)
@@ -462,7 +468,7 @@ struct ConnectView: View {
         let clean = String(v.filter { $0.isASCII && $0.isNumber }.prefix(6))
         if clean != v { digits = clean; return }
         if app.connectError != nil { app.connectError = nil }
-        if clean.count == 6 { submit() }
+        // Validation does not connect. Typing or pasting must never end an active session.
     }
 
     private func submit() {
@@ -750,20 +756,16 @@ struct PairingSheet: View {
                 .font(.subheadline)
                 .foregroundStyle(request.problem.kind == "pairingRequired" ? Theme.sub : Theme.warn)
                 .fixedSize(horizontal: false, vertical: true)
-            CodeBoxes(digits: code, focused: focused, error: false)
-                .contentShape(Rectangle())
-                .onTapGesture { focused = true }
-                .overlay {
-                    TextField("", text: $code).keyboardType(.numberPad).textContentType(.oneTimeCode).focused($focused).opacity(0.01)
-                        .onChange(of: code) { _, v in
-                            let c = String(v.filter { $0.isASCII && $0.isNumber }.prefix(6))
-                            if c != v { code = c } else if c.count == 6 { submit() }
-                        }
-                }
-            Text(L.t("pairing_hint")).font(.footnote).foregroundStyle(Theme.sub)
+            SecureField(L.t("pairing_label"), text: $code)
+                .textInputAutocapitalization(.characters).autocorrectionDisabled()
+                .focused($focused)
+                .font(.system(.title3, design: .monospaced))
+                .padding(12).background(Theme.bg, in: RoundedRectangle(cornerRadius: 12))
+                .onSubmit { submit() }
+            Text(L.t("pairing_hint") + "\n" + L.t("pairing_custom_rule")).font(.footnote).foregroundStyle(Theme.sub)
             Button(L.t("connect")) { submit() }
-                .buttonStyle(PrimaryButtonStyle(enabled: code.count == 6))
-                .disabled(code.count != 6)
+                .buttonStyle(PrimaryButtonStyle(enabled: Code.parsePairing(code) != nil))
+                .disabled(Code.parsePairing(code) == nil)
             Spacer()
         }
         .padding(24)
@@ -772,12 +774,12 @@ struct PairingSheet: View {
     }
 
     private func submit() {
-        guard code.count == 6, request.server == app.controller.address else { return }
+        guard let pairing = Code.parsePairing(code), request.server == app.controller.address else { return }
         dismiss()
         if request.terminal {
-            app.openTerminal(code: request.code, pairing: code)
+            app.openTerminal(code: request.code, pairing: pairing)
         } else {
-            app.connect(code: request.code, pairing: code, viewOnly: request.viewOnly, extensionSize: request.extensionSize)
+            app.connect(code: request.code, pairing: pairing, viewOnly: request.viewOnly, extensionSize: request.extensionSize)
         }
     }
 }

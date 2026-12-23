@@ -641,7 +641,7 @@ export class ConsoleLink {
 
   /** 对会话的操作。输入这类高频消息不等回复 */
   command(c: Command): Promise<void> {
-    if ((c.cmd === "clipboardSync" && !c.enabled) || (c.cmd === "viewOnly" && c.on) || c.cmd === "disconnect") {
+    if ((c.cmd === "clipboardSync" && !c.enabled) || (c.cmd === "viewOnly" && c.on) || c.cmd === "disconnect" || c.cmd === "clipboardCleared") {
       this.forgetLocal(c.sid);
     }
     switch (c.cmd) {

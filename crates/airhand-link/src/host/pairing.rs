@@ -38,14 +38,59 @@ pub struct Paired {
     pub since: i64,
 }
 
-/// 要保存、要显示的配对状态
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+/// Explicit locally selected authentication policy; the default remains temporary only.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PairingMode {
+    #[default]
+    Temporary,
+    Custom,
+    Both,
+}
+
+impl PairingMode {
+    pub fn temporary(self) -> bool { self != Self::Custom }
+    pub fn fixed(self) -> bool { self != Self::Temporary }
+    pub fn as_str(self) -> &'static str {
+        match self { Self::Temporary => "temporary", Self::Custom => "custom", Self::Both => "both" }
+    }
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "temporary" => Some(Self::Temporary),
+            "custom" => Some(Self::Custom),
+            "both" => Some(Self::Both),
+            _ => None,
+        }
+    }
+}
+
+/// Persisted pairing state. Debug intentionally redacts both secrets.
+#[derive(Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct PairingState {
     /// 配对码（[`airhand_proto::PAIRING_DIGITS`] 位数字）
     pub code: String,
+    #[serde(default)]
+    pub custom: Option<String>,
+    #[serde(default)]
+    pub mode: PairingMode,
+    /// Failures plus outstanding attempts already reserved on disk.
+    #[serde(default)]
+    pub spent: u32,
     /// 有人多次输错，暂停了配对：本机用户换一个配对码才恢复
     pub locked: bool,
     pub paired: Vec<Paired>,
+}
+
+impl std::fmt::Debug for PairingState {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PairingState")
+            .field("mode", &self.mode)
+            .field("has_custom", &self.custom.is_some())
+            .field("spent", &self.spent)
+            .field("locked", &self.locked)
+            .field("paired", &self.paired)
+            .finish_non_exhaustive()
+    }
 }
 
 /// 配对状态保存在哪里、显示在哪里（各平台实现）
@@ -53,6 +98,11 @@ pub trait PairingStore: Send + Sync + 'static {
     /// 配对状态变了：保存下来，刷新界面。在配对状态的锁里调用，保存的顺序和变化的顺序一致；
     /// 不要在这里回头调用 [`Pairing`]。保存不了只能记日志：这次运行里照样有效
     fn changed(&self, state: &PairingState);
+    /// A persistence-aware store must reject changes if durable secret/budget storage fails.
+    fn persist(&self, state: &PairingState) -> bool {
+        self.changed(state);
+        true
+    }
 }
 
 pub struct Pairing {
@@ -82,11 +132,24 @@ fn now_ms() -> i64 {
 }
 
 /// 保存过的配对状态，去掉不对的：配对码不对就没有（[`Pairing::new`] 换一个新的），公钥不对的控制端去掉
-fn sanitize(saved: Option<PairingState>) -> (Option<String>, bool, Vec<Paired>) {
-    let Some(s) = saved else {
-        return (None, false, Vec::new());
-    };
-    let code = airhand_proto::parse_pairing(&s.code);
+fn sanitize(saved: Option<PairingState>) -> PairingState {
+    let mut s = saved.unwrap_or_default();
+    let original_mode = s.mode;
+    let code = airhand_proto::parse_temporary_pairing(&s.code);
+    let fresh = code.is_none();
+    s.code = code.unwrap_or_else(new_code);
+    s.custom = s.custom.as_deref().and_then(airhand_proto::parse_custom_pairing);
+    if !s.mode.fixed() {
+        s.custom = None;
+    } else if s.custom.is_none() {
+        // A lost/unreadable fixed credential must not silently enable new temporary pairing.
+        s.mode = PairingMode::Temporary;
+        s.locked = true;
+    }
+    s.spent = s.spent.min(MAX_FAILURES);
+    if s.spent >= MAX_FAILURES { s.locked = true; }
+    // Legacy corrupted temporary code is replaced; custom-mode corruption stays locked.
+    if fresh && original_mode == PairingMode::Temporary && s.spent == 0 { s.locked = false; }
     let mut paired: Vec<Paired> = s
         .paired
         .into_iter()
@@ -102,23 +165,20 @@ fn sanitize(saved: Option<PairingState>) -> (Option<String>, bool, Vec<Paired>) 
         .collect();
     let extra = paired.len().saturating_sub(MAX_PAIRED);
     paired.drain(..extra);
-    (code, s.locked, paired)
+    s.paired = paired;
+    s
 }
 
 impl Pairing {
     /// `saved`：上次保存的。没有、或者配对码不对时生成一个新的配对码（并保存）
     pub fn new(saved: Option<PairingState>, store: impl PairingStore) -> Self {
-        let (code, locked, paired) = sanitize(saved);
-        let fresh = code.is_none();
+        let fresh = saved.as_ref().is_none_or(|s| airhand_proto::parse_temporary_pairing(&s.code).is_none());
+        let state = sanitize(saved);
+        let spent = state.spent;
         let pairing = Self {
             state: Mutex::new(Inner {
-                saved: PairingState {
-                    code: code.unwrap_or_else(new_code),
-                    // 新的配对码不会是暂停的
-                    locked: locked && !fresh,
-                    paired,
-                },
-                failures: 0,
+                saved: state,
+                failures: spent,
                 pending: 0,
                 generation: 0,
             }),
@@ -143,51 +203,113 @@ impl Pairing {
     /// 本机用户换一个配对码：暂停的配对也随之恢复，之前开始的配对作废。配对过的控制端不受影响
     pub fn new_code(&self) {
         let mut st = self.lock();
-        st.saved.code = new_code();
-        st.saved.locked = false;
+        let mut next = st.saved.clone();
+        next.code = new_code();
+        next.locked = false;
+        next.spent = 0;
+        if !self.store.persist(&next) { return; }
+        st.saved = next;
         st.failures = 0;
         st.pending = 0;
         st.generation += 1;
-        self.store.changed(&st.saved);
         info!("new pairing code");
+    }
+
+    /// Local authenticated policy change; preserve existing trust. Invalid input changes nothing.
+    pub fn set_mode(&self, mode: PairingMode, custom: Option<&str>) -> bool {
+        let mut st = self.lock();
+        let next = if mode.fixed() {
+            match custom {
+                Some(value) => match airhand_proto::parse_custom_pairing(value) {
+                    Some(v) => Some(v),
+                    None => return false,
+                },
+                None => match st.saved.custom.clone() {
+                    Some(v) => Some(v),
+                    None => return false,
+                },
+            }
+        } else {
+            if custom.is_some() { return false; }
+            None
+        };
+        if st.saved.mode == mode && st.saved.custom == next { return true; }
+        let mut next_state = st.saved.clone();
+        next_state.mode = mode;
+        next_state.custom = next;
+        next_state.code = new_code();
+        next_state.locked = false;
+        next_state.spent = 0;
+        if !self.store.persist(&next_state) { return false; }
+        st.saved = next_state;
+        st.failures = 0;
+        st.pending = 0;
+        st.generation += 1;
+        true
     }
 
     /// 忘掉所有配对过的控制端：它们下次要重新输入配对码
     pub fn forget(&self) {
         let mut st = self.lock();
-        st.saved.paired.clear();
-        // 已经拿到旧授权、尚未提交的配对不能在清空之后重新加入
+        let mut next = st.saved.clone();
+        next.paired.clear();
+        // In-flight attempts are invalidated but already consumed their budget.
+        if next.spent >= MAX_FAILURES { next.locked = true; }
+        if !self.store.persist(&next) { return; }
+        st.saved = next;
+        st.failures = st.saved.spent;
         st.pending = 0;
         st.generation += 1;
-        self.store.changed(&st.saved);
         info!("forgot all paired controllers");
     }
 
     /// 更换控制码：配对码也换一个，配对过的控制端全部忘掉
     pub fn reset(&self) {
         let mut st = self.lock();
-        st.saved = PairingState {
-            code: new_code(),
-            locked: false,
-            paired: Vec::new(),
-        };
+        let mut next = st.saved.clone();
+        next.code = new_code();
+        next.locked = false;
+        next.spent = 0;
+        next.paired.clear();
+        if !self.store.persist(&next) { return; }
+        st.saved = next;
         st.failures = 0;
         st.pending = 0;
         st.generation += 1;
-        self.store.changed(&st.saved);
         info!("new pairing code, forgot all paired controllers");
     }
 
     /// 原子地占一个配对名额；暂停了、预算用完了为 `None`（见 [`crate::secure::Gate::begin_pairing`]）
     pub fn begin(&self) -> Option<Box<dyn PairingAttempt + '_>> {
+        self.begin_kind(false)
+    }
+
+    pub fn begin_custom(&self) -> Option<Box<dyn PairingAttempt + '_>> {
+        self.begin_kind(true)
+    }
+
+    fn begin_kind(&self, fixed: bool) -> Option<Box<dyn PairingAttempt + '_>> {
         let mut st = self.lock();
-        if st.saved.locked || st.failures + st.pending >= MAX_FAILURES {
+        if st.saved.locked || st.saved.spent >= MAX_FAILURES {
             return None;
         }
+        let code = if fixed && st.saved.mode.fixed() {
+            st.saved.custom.clone()?
+        } else if !fixed && st.saved.mode.temporary() {
+            st.saved.code.clone()
+        } else {
+            return None;
+        };
+        // Persist reservation before returning the attempt. A crash cannot erase
+        // pending guesses or failures; all modes share the same budget.
+        let mut reserved = st.saved.clone();
+        reserved.spent += 1;
+        if !self.store.persist(&reserved) { return None; }
+        st.saved = reserved;
         st.pending += 1;
         Some(Box::new(Attempt {
             pairing: self,
-            code: st.saved.code.clone(),
+            code,
             generation: st.generation,
             completed: false,
         }))
@@ -222,10 +344,9 @@ impl PairingAttempt for Attempt<'_> {
         if st.generation != self.generation || st.saved.locked {
             return false;
         }
-        st.pending -= 1;
-        self.completed = true;
+        let mut next = st.saved.clone();
         let k = hex(&key);
-        let paired = &mut st.saved.paired;
+        let paired = &mut next.paired;
         paired.retain(|p| p.key != k);
         paired.push(Paired {
             key: k,
@@ -234,8 +355,12 @@ impl PairingAttempt for Attempt<'_> {
         });
         let extra = paired.len().saturating_sub(MAX_PAIRED);
         paired.drain(..extra);
+        next.spent = st.pending - 1;
+        if !self.pairing.store.persist(&next) { return false; }
+        st.saved = next;
+        st.pending -= 1;
         st.failures = 0;
-        self.pairing.store.changed(&st.saved);
+        self.completed = true;
         true
     }
 }
@@ -313,6 +438,7 @@ mod tests {
                     since: 2,
                 },
             ],
+            ..PairingState::default()
         };
         let store = Saved::default();
         let p = Pairing::new(Some(saved.clone()), store.clone());
@@ -377,6 +503,75 @@ mod tests {
         assert_ne!(p.state().code, code);
         assert_eq!(p.pending(), 0);
         assert!(store.last().paired.is_empty());
+    }
+
+    #[test]
+    fn failed_persistence_never_applies_pairing_or_policy_changes() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        #[derive(Clone)]
+        struct Fallible(Saved, Arc<AtomicBool>);
+        impl PairingStore for Fallible {
+            fn changed(&self, s: &PairingState) { let _ = self.persist(s); }
+            fn persist(&self, s: &PairingState) -> bool {
+                if self.1.load(Ordering::SeqCst) { return false; }
+                self.0.changed(s);
+                true
+            }
+        }
+        let store = Fallible(Saved::default(), Arc::new(AtomicBool::new(false)));
+        let p = Pairing::new(None, store.clone());
+        let trusted = key();
+        assert!(p.begin().unwrap().complete(trusted, "trusted"));
+        let attempt = p.begin().unwrap();
+        let other = key();
+        let snapshot = p.state();
+        store.1.store(true, Ordering::SeqCst);
+        assert!(!attempt.complete(other, "unpersisted"));
+        assert!(!p.is_known(&other));
+        assert!(p.begin().is_none());
+        p.new_code();
+        p.forget();
+        p.reset();
+        assert!(!p.set_mode(PairingMode::Both, Some("ABCD1234")));
+        assert_eq!(snapshot, p.state());
+        assert_eq!(snapshot, store.0.last());
+        store.1.store(false, Ordering::SeqCst);
+        p.forget();
+        assert!(!p.is_known(&trusted));
+        assert!(store.0.last().paired.is_empty());
+    }
+
+    #[test]
+    fn fixed_modes_and_shared_persistent_budget() {
+        let store = Saved::default();
+        let p = Pairing::new(None, store.clone());
+        assert!(p.begin_custom().is_none());
+        assert!(!p.set_mode(PairingMode::Both, Some("12345678")));
+        assert!(p.set_mode(PairingMode::Both, Some("ABCD1234")));
+        let temp = p.begin().unwrap();
+        let fixed = p.begin_custom().unwrap();
+        assert_eq!(fixed.code(), "ABCD1234");
+        assert_eq!(temp.code(), p.state().code);
+        let snapshot = store.last();
+        assert_eq!(snapshot.spent, 2);
+        let restarted = Pairing::new(Some(snapshot), Saved::default());
+        let rest: Vec<_> = (0..3).map(|_| restarted.begin_custom().unwrap()).collect();
+        assert!(restarted.begin().is_none());
+        drop(rest);
+        assert!(restarted.state().locked);
+        let k = key();
+        assert!(fixed.complete(k, "peer"));
+        assert!(p.is_known(&k));
+        assert!(p.set_mode(PairingMode::Custom, None));
+        assert!(p.begin().is_none());
+        assert!(p.is_known(&k));
+        assert!(!temp.complete(key(), "stale"));
+        p.new_code();
+        assert_eq!(p.state().custom.as_deref(), Some("ABCD1234"));
+        assert!(p.set_mode(PairingMode::Temporary, None));
+        assert!(p.begin_custom().is_none());
+        assert!(p.state().custom.is_none());
+        assert!(p.is_known(&k));
     }
 
     /// 再配对一次不会重复记；记太多了忘掉最早的

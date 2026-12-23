@@ -132,6 +132,7 @@ class UpdateCheckTest {
     fun proxyPrefixes() {
         assertEquals("", UpdateProxy.normalize(""))
         assertEquals(UpdateProxy.GH_PROXY, UpdateProxy.normalize(" https://gh-proxy.org/// "))
+        assertEquals(UpdateProxy.GH_PROXY_COM, UpdateProxy.normalize(" https://gh-proxy.com/// "))
         assertEquals("https://mirror.example:8443/gh/", UpdateProxy.normalize("https://mirror.example:8443/gh"))
         for (bad in listOf(
             "http://mirror.org", "file:///tmp", "https:///github.com", "https://a@b.org",
@@ -148,7 +149,7 @@ class UpdateCheckTest {
 
     @Test
     fun signedChecksUseProxyAndOnlyTrustSignedInstallerMetadata() {
-        val proxy = UpdateProxy.GH_PROXY
+        val proxy = UpdateProxy.GH_PROXY_COM
         val key = fixture.getString("key")
         for (channel in UpdateChannel.entries) {
             val calls = mutableListOf<String>()
@@ -160,7 +161,7 @@ class UpdateCheckTest {
             }!!
             val query = if (channel == UpdateChannel.STABLE) "/latest" else "?per_page=30"
             val base = "https://github.com/$repo/releases"
-            assertEquals(listOf("${proxy}https://api.github.com/repos/$repo/releases$query", "$proxy$base/download/v1.2.3/Airhand-update.json"), calls)
+            assertEquals(listOf("https://api.github.com/repos/$repo/releases$query", "$base/download/v1.2.3/Airhand-update.json"), calls)
             assertEquals("$base/tag/v1.2.3", r.page)
             assertEquals("$proxy$base/download/v1.2.3/Airhand_1.2.3_android.apk", r.url)
             assertEquals(3L, r.size)
@@ -176,7 +177,7 @@ class UpdateCheckTest {
         val text = fixture.toString()
         val candidate = UpdateCheck.pick(JSONArray().put(release("v1.2.3", false)), UpdateChannel.STABLE, v("1.2.2"), repo)!!
         fun reject(body: String = text, source: String = repo, r: UpdateRelease = candidate) {
-            assertThrows(InvalidManifest::class.java) { UpdateManifest.verify(body, key, source, r, proxy) }
+            assertThrows(InvalidManifest::class.java) { UpdateManifest.verify(body, key, source, r) }
         }
         reject("{}")
         reject(text.replace("ba7816bf", "ff7816bf"))
@@ -184,7 +185,7 @@ class UpdateCheckTest {
         reject(r = candidate.copy(version = "1.2.4"))
         reject(r = candidate.copy(prerelease = true))
         assertThrows(InvalidManifest::class.java) {
-            UpdateCheck.check(repo, UpdateChannel.STABLE, v("1.2.2"), proxy, "") { _, _ -> error("no request without a key") }
+            UpdateCheck.check(repo, UpdateChannel.STABLE, v("1.2.2"), "https://token@gh-proxy.com/", "") { _, _ -> error("invalid source must not be requested") }
         }
         for (prefix in listOf(proxy, "")) {
             assertThrows(InvalidManifest::class.java) {
@@ -192,6 +193,36 @@ class UpdateCheckTest {
                     if (api) release("v1.2.3", false).toString() else "{}"
                 }
             }
+        }
+    }
+
+    @Test
+    fun unsignedAcceleratesOnlyCanonicalAssetWithDirectDigestAndSize() {
+        val proxy = UpdateProxy.GH_PROXY_COM
+        val canonical = "https://github.com/$repo/releases/download/v1.2.3/Airhand_1.2.3_android.apk"
+        val sums = "https://github.com/$repo/releases/download/v1.2.3/SHA256SUMS.txt"
+        for ((digest, size) in listOf(("sha256:" + "AB".repeat(32)) to 5, null to 5, ("sha256:" + "AB".repeat(32)) to 0)) {
+            val hint = release("v1.2.3", false)
+            val apk = hint.getJSONArray("assets").getJSONObject(1).put("size", size)
+            if (digest == null) apk.remove("digest") else apk.put("digest", digest)
+            val r = UpdateCheck.check(repo, UpdateChannel.STABLE, v("1.2.2"), proxy, "") { url, api ->
+                assertTrue(api)
+                assertEquals("https://api.github.com/repos/$repo/releases/latest", url)
+                hint.toString()
+            }!!
+            if (digest != null && size > 0) {
+                assertEquals(proxy + canonical, r.url)
+                assertEquals("ab".repeat(32), r.sha256)
+                assertNull(r.sums)
+            } else {
+                assertEquals(canonical, r.url)
+                assertEquals(sums, r.sums)
+            }
+        }
+        for (bad in listOf("$canonical?token=secret", "$canonical#token", canonical.replace("v1.2.3/", "v1.2.4/"), "https://github.com/other/airhand/releases/download/v1.2.3/other.apk")) {
+            val hint = release("v1.2.3", false)
+            hint.getJSONArray("assets").getJSONObject(1).put("browser_download_url", bad)
+            assertNull(UpdateCheck.check(repo, UpdateChannel.STABLE, v("1.2.2"), proxy, "") { _, _ -> hint.toString() })
         }
     }
 
@@ -205,6 +236,8 @@ class UpdateCheckTest {
         assertEquals("", Settings.parse(JSONObject().put("updateProxy", "http://example.org")).updateProxy)
         val custom = Settings(updateChannel = UpdateChannel.PRERELEASE, updateProxy = UpdateProxy.GH_PROXY, checkUpdates = false)
         assertEquals(custom, Settings.parse(custom.toJson()))
+        val com = custom.copy(updateProxy = UpdateProxy.GH_PROXY_COM)
+        assertEquals(com, Settings.parse(com.toJson()))
         assertEquals(UpdateChannel.STABLE, Settings.parse(JSONObject().put("updateChannel", "beta")).updateChannel)
     }
 }

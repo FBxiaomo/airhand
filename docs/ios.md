@@ -14,9 +14,9 @@ The UI follows the system language (Chinese / English), dark theme.
 
 ## Remote
 
-**Multiple servers**: configure the primary server under **Settings → Server**, then tap **Add server** and enter `host:port` and optionally a label and certificate fingerprint. Switch servers above the connection modes on **Remote**. Airhand remembers your selection and keeps devices and certificates separate, even when two servers use the same control code. Open sessions and reconnects keep their original server. **Share** always uses the primary server.
+**Multiple servers**: configure the relay under **Settings → Server**, then tap **Add server** and enter `host:port` and optionally a label and certificate fingerprint. Switch servers above the connection modes on **Remote**. Airhand remembers your selection and keeps devices and certificates separate, even when two servers use the same control code. Open sessions and reconnects keep their original server. **Share** uses the relay configured for sharing this device. Every server, including that relay, has an editable label; leaving it blank displays the address.
 
-Tap a server in Settings to edit it or remove an additional server. Close its sessions before changing the address or fingerprint or removing it. Stop sharing before editing the primary server. Removing a server clears its certificate record; saved devices reappear when you add the same address again.
+Tap a server in Settings to edit it or remove an additional server. Close its sessions before changing the address or fingerprint or removing it. Stop sharing before changing the sharing relay’s address or certificate fingerprint, not just its label. Removing a server clears its certificate record; saved devices reappear when you add the same address again.
 
 - Choose a connection type, then enter or paste a **6-digit control code**. The sixth digit starts the connection. Tap **Cancel** to stop it. If the field already contains a complete code, changing the mode won't retry it; tap **Connect** to try again. The remote screen opens once connected. Errors appear below the field.
 - **Pairing code**: the first connection to a device asks for the 6-digit pairing code it shows; afterwards it remembers this iPhone / iPad. If its identity changed (reinstalled, or impersonated) you pair again
@@ -30,19 +30,19 @@ Tap a server in Settings to edit it or remove an additional server. Close its se
 
 ### Remote screen
 
-Tap the edge line or **swipe inward** from it to open a translucent panel on that side. Drag the line up or down to move it, or hold it to switch sides. Airhand remembers the position. Swipe outward, tap **×** or tap outside to close. In landscape, tapping between the line and the screen edge also opens the menu rather than clicking the remote desktop.
+Tap the edge line or **swipe inward** from it to open a translucent panel on that side; the category rail is retained, and opening the panel does not reserve space in the remote canvas. Drag the line up or down to move it, or hold it to switch sides. Airhand remembers the position. Swipe outward, tap **×** or tap outside to close. In landscape, tapping between the line and the screen edge also opens the menu rather than clicking the remote desktop.
 
 Pick a category at the side and a page at the top. View-only sessions show only Quick and Media.
 
-- **Quick**: check connection details and the safety code, open the keyboard, toggle sound, rotate (iPhone), switch between trackpad and touch, fit the screen after zooming, send files, and configure a virtual display or privacy mode. **Home** keeps the session connected; tap its card to return. **Disconnect** ends the session without another prompt.
-- **Media**: choose a preset and codec under Quality. Audio includes playback, host speaker mute, A/V sync and microphone forwarding. Displays switches monitors when available.
+- **Quick**: switch among quality presets under a separate heading, check connection details and the safety code, open the keyboard, toggle sound, rotate (iPhone), switch between trackpad and touch, fit the screen after zooming, send files, and configure a virtual display or privacy mode. **Home** keeps the session connected; tap its card to return. **Disconnect** asks before ending the session.
+- **Media**: choose a preset and codec under Quality, or use the independent status-info visibility and Compact / Full controls there. Compact shows only actual RTT in a corner. Audio includes playback, host speaker mute, A/V sync and microphone forwarding. Displays switches monitors when available.
 - **Input**: Pointer has virtual mouse, mouse lock and local cursor settings. Keyboard lists shortcuts or phone system actions and lets you enable **Double-tap edge line for keyboard** (off by default). Clipboard sends or types copied text.
 - **Game**: configure game controls and gamepads for computers. For phones, **Keys** replaces Game and lets you toggle the navigation keys.
 - **Help**: see gestures for the current input mode.
 
 Tap **Safety code** for an illustrated guide. This is not a password. Compare all six digits with the other device in person or by phone. Disconnect immediately if they differ.
 
-In a regular session, iPhone follows the remote screen by default. Choose **Settings → Remote control → Screen orientation → Follow iPhone** to use the phone's orientation and system rotation lock instead. **Rotate** in the menu overrides this temporarily. Disconnecting or going home releases the session's orientation lock. iPad still rotates freely.
+In a regular session, iPhone follows the remote screen by default. Choose **Settings → Remote control → Screen orientation → Follow iPhone** to use the phone's orientation and system rotation lock instead. **Rotate** in the menu overrides this temporarily; restore automatic orientation from the same menu. Disconnecting or going home releases the session's orientation lock. iPad still rotates freely.
 
 ### Gestures
 
@@ -66,11 +66,11 @@ After zooming in, Airhand asks the remote for a sharper picture once your finger
 - **Keyboard**: the picture shrinks above it; an extra row has Esc, Tab, Ctrl, Alt, Shift, Win (⌘ for Macs), arrows, Home / End, PgUp / PgDn, Del, F1–F12. Modifiers are sticky: tap once for the next key, twice to lock. IME composition (pinyin…) shows above the row and is sent when committed
 - **Hardware keyboard**: physical keys are sent as key down / up (hold W in a game). Shortcuts the system keeps (⌘Tab, ⌘Space, Globe) can't be passed — use the shortcuts page
 - **Mouse / trackpad (iPad)**: move, left / right / middle / side buttons and the wheel map to the remote; the remote's cursor shape is drawn locally. When the remote hides its cursor (games) or “Lock mouse” is on, the pointer is **locked** and raw movement is sent; hold Esc to release (iPadOS only allows pointer lock in full screen)
-- Phones show the supported **Back / Home / Recents** keys below the picture unless the keyboard is open. **Input → Keyboard** lists phone system actions or shortcuts for the remote computer's OS
+- For phones, the supported **Back / Home / Recents** keys are available in the Keys menu, not a permanent bar under the picture. **Input → Keyboard** lists phone system actions or shortcuts for the remote computer's OS
 - For a remote computer, the shortcuts page lets you add your own key combinations, change them with the pencil, reorder them after tapping Edit, and delete the ones you added. The list is saved on this iPhone or iPad separately for each remote OS (Mac uses ⌘C for Copy, Windows and Linux use Ctrl+C); built-in shortcuts added in later versions show up at the end
 - With the keyboard open for a remote computer, **Shortcuts** at the right end of the extra keys row swaps the system keyboard for the same list as buttons (with Add and Edit), at the keyboard's height; it turns into **Keyboard**, which switches back. The extra keys stay above both
 - **Clipboard**: text copied on the remote lands in this device's clipboard; the menu can send this device's text to the remote clipboard or type it (iOS asks once to allow pasting)
-- **Files**: files copied on the remote show a prompt; “Save to Files” transfers them into Files › On My iPhone › Airhand. “Send files” puts files from this device on the remote clipboard to paste there (only a list is sent until pasted)
+- **Files**: files copied on the remote show a prompt and remain accessible from the session menu while the offer is valid; “Save to Files” transfers them into Files › On My iPhone › Airhand. “Send files” puts files from this device on the remote clipboard to paste there (only a list is sent until pasted)
 - **Sound** with adaptive jitter buffer; **A/V sync** for videos; **microphone** forwarding to Windows, macOS 14.2+ and Linux hosts, with system echo cancellation
 - **Privacy mode** (Windows and Mac hosts): for automatic activation, choose **Settings → This device → Privacy mode → Turn on when remote desktop starts** on the **host computer**. You can still switch it on or off from your phone. Wait until the page reports that privacy mode is on. A failure also pops up a message. See [Usage → Privacy mode](usage.md#privacy-mode)
 - A quick trip to another app keeps the session; after a longer time in the background iOS suspends the app and the session reconnects when you return (with its resume token — no pairing code needed). On the home page the picture drops to 5 fps; the card at the top returns to it
@@ -94,6 +94,8 @@ For computers, Game → **Game controls** overlays buttons and sticks (same as A
 Gamepads connected to the iPhone / iPad (Xbox, PlayStation, Switch Pro, MFi) are plugged into Windows and Linux computers as Xbox 360 controllers, and games make them vibrate through the controller's haptics (see [Usage → Gamepads](usage.md#gamepads)). Game → **Gamepads** has the switch, the reason when the computer can't take them, and the gamepads in use. The Home, Menu and Options buttons go to the computer instead of the system. The [on-screen gamepad](#game-controls) of game controls counts as one of them and is listed there too.
 
 ## Share
+
+**Pairing modes**: stop sharing before setting or revealing a custom code. Choose temporary-only (default), custom-only, or both. The custom code requires 8–16 uppercase letters and digits, including both categories. It is protected through the shared App Group Keychain and is never automatically included in Share text; if secure storage is unavailable, custom pairing is refused. Both modes share a persistent five-attempt budget; locally refreshing pairing resets it. Changing the control code refreshes the temporary code and revokes paired controllers but retains the custom mode and code.
 
 Tap **Start sharing the screen** on the Share page and choose “Start Broadcast” in the system sheet. Then:
 

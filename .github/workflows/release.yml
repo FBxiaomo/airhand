@@ -1,3 +1,6 @@
+# Tag builds default to Windows, Android, Linux and relay packages.
+# Set repository variable AIRHAND_RELEASE_FULL=true BEFORE tagging to require Apple packages and container images too.
+# Run this workflow manually on an existing release tag to build Apple artifacts only (no public release mutation).
 # 发布：推送 vX.Y.Z 或 vX.Y.Z-rc.N 的 tag 时编译所有平台，发布到 GitHub Releases。
 #
 #   git tag -a v0.4.0-rc.1 -m "版本 0.4.0-rc.1" && git push origin v0.4.0-rc.1   → Pre-release
@@ -17,7 +20,7 @@
 #   更新加速（两项一起配置，见 docs/building.zh-CN.md；不配置只支持直连）：
 #   Variable: AIRHAND_UPDATE_PUBLIC_KEY    P-256 公钥（SPKI，Base64）
 #   Secret:   AIRHAND_UPDATE_PRIVATE_KEY   对应的私钥（PEM，只给 Publish 的签名步骤）
-#   Secrets（可选，Android 发布签名；不配置时用一次性的调试密钥签名，装不上覆盖旧版本）：
+#   Secrets: Android packages require the permanent release keystore and certificate verification.
 #                      ANDROID_KEYSTORE_BASE64    keystore 文件的 base64（base64 -w0 release.jks）
 #                      ANDROID_KEYSTORE_PASSWORD  keystore 密码
 #                      ANDROID_KEY_ALIAS          密钥别名
@@ -48,6 +51,7 @@
 name: Release
 
 on:
+  workflow_dispatch:
   push:
     tags:
       - "v[0-9]+.[0-9]+.[0-9]+"
@@ -83,8 +87,19 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       prerelease: ${{ steps.meta.outputs.prerelease }}
       registry: ${{ steps.meta.outputs.registry }}
+      full: ${{ steps.meta.outputs.full }}
     steps:
       - uses: actions/checkout@v6
+
+      - name: Guard immutable public release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ "$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft' 2>/dev/null)" == false ]]; then
+            echo "::error::Refusing to rebuild or modify an already public release."
+            exit 1
+          fi
 
       - name: Check update public key
         run: |
@@ -93,7 +108,14 @@ jobs:
 
       - name: Parse tag, check variables
         id: meta
+        env:
+          FULL: ${{ vars.AIRHAND_RELEASE_FULL == 'true' && 'true' || 'false' }}
         run: |
+          if [[ "$GITHUB_REF_TYPE" != tag ]]; then
+            echo "::error::Choose an existing release tag as the workflow ref (gh workflow run release.yml --ref vX.Y.Z)."
+            exit 1
+          fi
+          echo "full=$FULL" >> "$GITHUB_OUTPUT"
           tag="$GITHUB_REF_NAME"
           # 只认 rc：Android 的 versionCode 按这个规则算（android/app/build.gradle.kts）
           if [[ ! "$tag" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)(-rc\.[0-9]+)?$ ]]; then
@@ -131,12 +153,13 @@ jobs:
             echo "- Pre-release: $prerelease"
             echo "- Server: \`$AIRHAND_SERVER\`"
             echo "- Updates from: \`$AIRHAND_UPDATE_REPO\`"
-            echo "- Docker images: \`$registry/airhand-server\`, \`$registry/airhand-web\`"
+            if [[ "$GITHUB_EVENT_NAME" == push && "$FULL" == true ]]; then echo "- Docker images: \`$registry/airhand-server\`, \`$registry/airhand-web\`"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   # ───────────── 桌面客户端 ─────────────
 
   windows:
+    if: github.event_name == 'push'
     name: Windows x64
     needs: prepare
     runs-on: windows-latest
@@ -187,6 +210,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    if: github.event_name == 'push'
     name: Linux ${{ matrix.arch }}
     needs: prepare
     strategy:
@@ -247,6 +271,7 @@ jobs:
           if-no-files-found: error
 
   macos:
+    if: github.event_name == 'workflow_dispatch' || needs.prepare.outputs.full == 'true'
     name: macOS ${{ matrix.arch }}
     needs: prepare
     strategy:
@@ -306,6 +331,7 @@ jobs:
   # ───────────── 手机 ─────────────
 
   android:
+    if: github.event_name == 'push'
     name: Android
     needs: prepare
     runs-on: ubuntu-24.04
@@ -368,12 +394,10 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "AIRHAND_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-          else
-            echo "::warning::Secret ANDROID_KEYSTORE_BASE64 is not set: the APK is signed with a throwaway debug key and can't be installed over earlier releases"
-          fi
+          : "${KEYSTORE_BASE64:?Permanent Android signing keystore is required}"
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "AIRHAND_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Build
         working-directory: android
@@ -383,14 +407,25 @@ jobs:
           AIRHAND_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         # Kotlin 在 Gradle 进程里编译：不另开 Kotlin 守护进程（CI 只构建一次，用不上），也就没有它启动时的误报
         # “e: The daemon has terminated unexpectedly ... Kotlin compile daemon is ready”
-        run: ./gradlew assembleRelease -Pkotlin.compiler.execution.strategy=in-process
+        run: |
+          : "${AIRHAND_KEY_ALIAS:?Permanent key alias is required}" "${AIRHAND_KEYSTORE_PASSWORD:?Keystore password is required}"
+          ./gradlew testReleaseUnitTest assembleRelease -Pkotlin.compiler.execution.strategy=in-process
 
       - name: Collect
         run: |
           mkdir -p dist
           cp android/app/build/outputs/apk/release/*.apk "dist/Airhand_${VERSION}_android.apk"
-          rm -f "$RUNNER_TEMP/release.jks"
-          ls -l dist
+          signer="$ANDROID_HOME/build-tools/36.0.0/apksigner"
+          "$signer" verify --verbose --print-certs "dist/Airhand_${VERSION}_android.apk" > "$RUNNER_TEMP/apk-verify.txt"
+          # Read only signer certificate SHA-256 lines (not public key/source stamp digests).
+          actual="$(sed -nE 's/^[[:space:]]*(V[0-9]+([.][0-9]+)? Signer|Signer #[0-9]+):? certificate SHA-256 digest: ([A-Fa-f0-9]{64})[[:space:]]*$/\3/p' "$RUNNER_TEMP/apk-verify.txt" | tr '[:lower:]' '[:upper:]' | sort -u)"
+          expected=142392A7CA13ECA2FAFA3BD0EFA968CE04FD45CE20EF26E3316957C50426D3FA
+          [[ "$actual" == "$expected" ]] || { echo "::error::APK release certificate did not match"; exit 1; }
+          echo "Android release signer verified: $expected" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove temporary signing key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -399,6 +434,7 @@ jobs:
           if-no-files-found: error
 
   ios:
+    if: github.event_name == 'workflow_dispatch' || needs.prepare.outputs.full == 'true'
     name: iOS
     needs: prepare
     # 代码用到了新 SDK 的接口（如 allowBluetoothHFP），macos-15 默认的 Xcode 16.4 编不过；和开发时一样用 Xcode 27
@@ -449,6 +485,7 @@ jobs:
   # ───────────── 中转服务器 ─────────────
 
   server-linux:
+    if: github.event_name == 'push'
     name: Server linux-${{ matrix.arch }}
     needs: prepare
     strategy:
@@ -494,6 +531,7 @@ jobs:
           if-no-files-found: error
 
   server-windows:
+    if: github.event_name == 'push'
     name: Server windows-x64
     needs: prepare
     runs-on: windows-latest
@@ -528,6 +566,7 @@ jobs:
 
   # 每个镜像、每个平台在原生机器上编译，只按摘要推送（不打标签）；摘要交给 Publish 合成多平台镜像、打标签（见文件开头）
   docker:
+    if: github.event_name == 'push' && needs.prepare.outputs.full == 'true'
     name: Docker ${{ matrix.image }} ${{ matrix.arch }}
     needs: prepare
     strategy:
@@ -606,6 +645,15 @@ jobs:
 
   release:
     name: Publish
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      needs.prepare.result == 'success' && needs.windows.result == 'success' &&
+      needs.linux.result == 'success' && needs.android.result == 'success' &&
+      needs.server-linux.result == 'success' && needs.server-windows.result == 'success' &&
+      ((needs.prepare.outputs.full == 'true' && needs.macos.result == 'success' &&
+        needs.ios.result == 'success' && needs.docker.result == 'success') ||
+       (needs.prepare.outputs.full == 'false' && needs.macos.result == 'skipped' &&
+        needs.ios.result == 'skipped' && needs.docker.result == 'skipped'))
     needs: [prepare, windows, linux, macos, android, ios, server-linux, server-windows, docker]
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -616,6 +664,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
       REGISTRY: ${{ needs.prepare.outputs.registry }}
+      FULL: ${{ needs.prepare.outputs.full }}
       TAG: ${{ github.ref_name }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -629,25 +678,44 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           path: dist
+          digest-mismatch: error
           pattern: "!{docker-digest-*,*.dockerbuild}"
           merge-multiple: true
 
       - uses: actions/download-artifact@v8
+        if: needs.prepare.outputs.full == 'true'
         with:
+          digest-mismatch: error
           path: digests
           pattern: docker-digest-*
           merge-multiple: true
 
+      - name: Validate exact release asset set
+        run: |
+          shopt -s nullglob dotglob
+          required=("Airhand_${VERSION}_windows-x64-setup.exe" "Airhand_${VERSION}_android.apk"
+            "Airhand_${VERSION}_linux-x64.deb" "Airhand_${VERSION}_linux-arm64.deb"
+            "airhand-server_${VERSION}_linux-x64.tar.gz" "airhand-server_${VERSION}_linux-arm64.tar.gz"
+            "airhand-server_${VERSION}_windows-x64.zip")
+          if [[ "$FULL" == true ]]; then
+            required+=("Airhand_${VERSION}_macos-arm64.dmg" "Airhand_${VERSION}_macos-x64.dmg" "Airhand_${VERSION}_ios-unsigned.ipa")
+          fi
+          actual=(dist/*)
+          [[ ${#required[@]} == ${#actual[@]} ]] || { echo "::error::Unexpected release asset count"; exit 1; }
+          for f in "${required[@]}"; do [[ -f "dist/$f" && ! -L "dist/$f" && -s "dist/$f" ]] || exit 1; done
+
       - name: Sign desktop and Android update manifest
         env:
           AIRHAND_UPDATE_PRIVATE_KEY: ${{ secrets.AIRHAND_UPDATE_PRIVATE_KEY }}
-        run: node .github/scripts/sign-update.mjs sign dist
+        run: |
+          if [[ "$FULL" == true ]]; then profile=full; else profile=core; fi
+          node .github/scripts/sign-update.mjs sign dist "$profile"
 
       - name: Checksums
         working-directory: dist
         run: |
           sha256sum * > SHA256SUMS.txt
-          cat SHA256SUMS.txt
+          sha256sum --check --strict SHA256SUMS.txt
 
       - name: Release notes
         run: |
@@ -689,11 +757,18 @@ jobs:
           The repository's \`docker-compose.yml\` and \`web/docker-compose.yml\` use these images: upgrade with \`docker compose pull && docker compose up -d\` (back up the relay's \`data/\` first). See [Deployment → Images and upgrades](https://github.com/$GH_REPO/blob/$TAG/docs/deploy.md#images-and-upgrades).
 
           EOF
+          if [[ "$FULL" != true ]]; then
+            # Do not announce unavailable downloads or untagged container images.
+            sed -i '/^| macOS /d; /^| iOS /d; /^- [*][*]macOS[*][*]:/d; /^- [*][*]iOS[*][*]:/d; /^## Docker images/,$d' notes.md
+            printf '\nApple packages and Docker image tags are not included in this release.\n' >> notes.md
+          fi
           cat notes.md
 
       - uses: docker/setup-buildx-action@v4
+        if: needs.prepare.outputs.full == 'true'
 
       - uses: docker/login-action@v4
+        if: needs.prepare.outputs.full == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -702,6 +777,7 @@ jobs:
       # 把各平台按摘要推送的镜像合成一个多平台镜像、打上标签。在公开 Release 之前做：订阅者收到通知时镜像已经拉得到。
       # 多平台镜像的说明和仓库链接要写在 index 的 annotation 里，GHCR 的包页面才显示
       - name: Tag Docker images
+        if: needs.prepare.outputs.full == 'true'
         run: |
           base="${VERSION%%-*}" # 0.4.0-rc.1 → 0.4.0
           for image in server web; do
@@ -736,12 +812,33 @@ jobs:
       # 先建草稿、传完文件再公开，订阅者不会看到缺文件的 Release；重新运行时覆盖已有的文件
       - name: Publish
         run: |
-          if ! gh release view "$TAG" > /dev/null 2>&1; then
+          # Fail closed for existing public releases. Resume matching DRAFT assets without clobbering.
+          ref_commit="$(gh api "repos/$GH_REPO/commits/$TAG" --jq '.sha')"
+          [[ "$ref_commit" == "$(git rev-parse HEAD)" ]] || { echo "::error::Release tag moved"; exit 1; }
+          if gh release view "$TAG" --json isDraft --jq '.isDraft' > draft-state; then
+            grep -qx true draft-state || { echo "::error::Refusing to change an already public release"; exit 1; }
+          else
             pre=()
-            [ "$PRERELEASE" = true ] && pre=(--prerelease)
+            [[ "$PRERELEASE" == true ]] && pre=(--prerelease)
             gh release create "$TAG" --draft --verify-tag --title "Airhand $TAG" \
               --notes-file notes.md --generate-notes "${pre[@]}"
           fi
-          gh release upload "$TAG" dist/* --clobber
-          if [ "$PRERELEASE" = true ]; then latest=false; else latest=true; fi
+          gh release view "$TAG" --json assets --jq '.assets[] | [.name,.digest] | @tsv' > remote-assets
+          for f in dist/*; do
+            name="${f##*/}"
+            existing="$(awk -F '\t' -v n="$name" '$1==n{print $2}' remote-assets)"
+            if [[ -n "$existing" ]]; then
+              read -r hash _ < <(sha256sum "$f")
+              [[ "$existing" == "sha256:$hash" ]] || { echo "::error::Conflicting draft asset $name"; exit 1; }
+            else
+              gh release upload "$TAG" "$f"
+            fi
+          done
+          gh release view "$TAG" --json assets --jq '.assets[] | [.name,.digest] | @tsv' > remote-assets
+          for f in dist/*; do
+            read -r hash _ < <(sha256sum "$f")
+            printf '%s\tsha256:%s\n' "${f##*/}" "$hash"
+          done | LC_ALL=C sort > expected-assets
+          LC_ALL=C sort remote-assets | diff -u expected-assets -
+          if [[ "$PRERELEASE" == true ]]; then latest=false; else latest=true; fi
           gh release edit "$TAG" --draft=false --prerelease="$PRERELEASE" --latest="$latest"

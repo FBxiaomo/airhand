@@ -124,6 +124,66 @@ pub(super) fn agent() -> ureq::Agent {
         .new_agent()
 }
 
+/// GET with explicit redirects. Direct trust metadata may only travel to the
+/// GitHub API, or for release files to GitHub's own release asset CDN.
+/// The mirror is only used for bytes checked against an independent hash/size.
+/// Do not set or forward any Authorization/Cookie headers on redirects.
+fn get(
+    agent: &ureq::Agent,
+    url: &str,
+    api: bool,
+    trusted: bool,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let mut target = tauri::Url::parse(url).map_err(|_| ureq::Error::RedirectFailed)?;
+    for _ in 0..8 {
+        let host = target.host_str().ok_or(ureq::Error::RedirectFailed)?;
+        let github = if api {
+            host == "api.github.com"
+        } else {
+            matches!(
+                host,
+                "github.com"
+                    | "release-assets.githubusercontent.com"
+                    | "objects.githubusercontent.com"
+                    | "github-releases.githubusercontent.com"
+            )
+        };
+        if target.scheme() != "https"
+            || !target.username().is_empty()
+            || target.password().is_some()
+            || target.fragment().is_some()
+            || (trusted && (!github || target.port_or_known_default() != Some(443)))
+        {
+            return Err(ureq::Error::RedirectFailed);
+        }
+        let mut req = agent.get(target.as_str());
+        if api {
+            req = req
+                .header("Accept", "application/vnd.github+json")
+                .header("X-GitHub-Api-Version", "2022-11-28");
+        }
+        let resp = req
+            .config()
+            .https_only(true)
+            .max_redirects(0)
+            .build()
+            .call()?;
+        if matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+            let next = resp
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or(ureq::Error::RedirectFailed)?;
+            target = target.join(next).map_err(|_| ureq::Error::RedirectFailed)?;
+        } else if resp.status().is_success() {
+            return Ok(resp);
+        } else {
+            return Err(ureq::Error::StatusCode(resp.status().as_u16()));
+        }
+    }
+    Err(ureq::Error::TooManyRedirects)
+}
+
 /// 给日志和界面看的错误（英文）
 fn describe(e: ureq::Error) -> String {
     match e {
@@ -132,6 +192,7 @@ fn describe(e: ureq::Error) -> String {
             format!("request refused (HTTP {c}, rate limited?), try again later")
         }
         ureq::Error::StatusCode(c) => format!("HTTP {c}"),
+        ureq::Error::RedirectFailed => "invalid or untrusted update redirect".into(),
         e => e.to_string(),
     }
 }
@@ -141,21 +202,16 @@ pub(super) fn releases(
     agent: &ureq::Agent,
     repo: &str,
     channel: Channel,
-    proxy: &str,
 ) -> Result<Vec<GhRelease>, String> {
     let url = match channel {
         Channel::Stable => format!("https://api.github.com/repos/{repo}/releases/latest"),
         Channel::Prerelease => format!("https://api.github.com/repos/{repo}/releases?per_page=30"),
     };
-    let resp = agent
-        .get(format!("{proxy}{url}"))
-        .header("Accept", "application/vnd.github+json")
-        .header("X-GitHub-Api-Version", "2022-11-28")
-        .call();
+    let resp = get(agent, &url, true, true);
     let mut resp = match resp {
         Ok(r) => r,
         // 还没有正式版
-        Err(ureq::Error::StatusCode(404)) if channel == Channel::Stable && proxy.is_empty() => {
+        Err(ureq::Error::StatusCode(404)) if channel == Channel::Stable => {
             return Ok(Vec::new());
         }
         Err(e) => return Err(describe(e)),
@@ -173,7 +229,8 @@ pub(super) fn releases(
     parsed.map_err(|e| format!("unexpected answer from GitHub: {e}"))
 }
 
-/// 只有没编入公钥、且直连时才使用旧的 GitHub 摘要校验。签名清单缺失或不匹配绝不回退。
+/// 元数据和签名清单始终直连 GitHub。仅对已经取得可信 SHA-256 和大小的安装包使用镜像。
+/// 已内置公钥的构建绝不回退到未签名的摘要；无 API 摘要时也不通过镜像取得校验和。
 pub(super) fn check(
     agent: &ureq::Agent,
     repo: &str,
@@ -182,21 +239,19 @@ pub(super) fn check(
     proxy: &str,
     key: Option<&str>,
 ) -> Result<Option<Release>, UpdateProblem> {
-    if !proxy.is_empty()
-        && (key.is_none() || super::normalize_proxy(proxy).as_deref() != Some(proxy))
-    {
+    if !super::repo_is_valid(repo) || super::normalize_proxy(proxy).as_deref() != Some(proxy) {
         return Err(UpdateProblem::Manifest);
     }
-    let list = releases(agent, repo, channel, proxy)
-        .map_err(|detail| UpdateProblem::Network { detail })?;
+    let list =
+        releases(agent, repo, channel).map_err(|detail| UpdateProblem::Network { detail })?;
     let Some(candidate) = pick(list, channel, current, repo, ASSET_SUFFIX) else {
         return Ok(None);
     };
     let Some(key) = key else {
-        return Ok(Some(candidate));
+        return Ok(Some(download_source(candidate, proxy)));
     };
     let url = format!(
-        "{proxy}https://github.com/{repo}/releases/download/v{}/Airhand-update.json",
+        "https://github.com/{repo}/releases/download/v{}/Airhand-update.json",
         candidate.version
     );
     let net = |e| match e {
@@ -205,18 +260,31 @@ pub(super) fn check(
             detail: describe(e),
         },
     };
-    let text = agent
-        .get(url)
-        .call()
+    let text = get(agent, &url, false, true)
         .map_err(net)?
         .body_mut()
         .with_config()
         .limit(64 << 10)
         .read_to_string()
         .map_err(net)?;
-    manifest::verify(&text, key, repo, &candidate, ASSET_SUFFIX, proxy)
-        .map(Some)
+    manifest::verify(&text, key, repo, &candidate, ASSET_SUFFIX)
+        .map(|release| Some(download_source(release, proxy)))
         .ok_or(UpdateProblem::Manifest)
+}
+
+/// Only called with canonical release assets produced by pick/manifest::verify.
+/// An unsigned release without a GitHub API digest remains on the direct path:
+/// never fetch its SHA256SUMS.txt or bytes from the mirror.
+fn download_source(mut release: Release, proxy: &str) -> Release {
+    if !proxy.is_empty()
+        && release.asset.sha256.is_some()
+        && (1..=MAX_SIZE).contains(&release.asset.size)
+    {
+        release.asset.url = format!("{proxy}{}", release.asset.url);
+        // The expected hash has already come from a trusted direct response.
+        release.asset.sums = None;
+    }
+    release
 }
 
 /// 下载目录在哪里：临时目录；Linux 上是只有本用户能进的 `XDG_RUNTIME_DIR`（`/tmp` 里别的用户可能抢先建同名的东西）
@@ -299,7 +367,7 @@ pub(super) fn download(
     let expected = match (asset.sha256, &asset.sums) {
         (Some(h), _) => h,
         (None, Some(url)) => {
-            let mut r = agent.get(url).call().map_err(net)?;
+            let mut r = get(agent, url, false, true).map_err(net)?;
             let text = r
                 .body_mut()
                 .with_config()
@@ -313,7 +381,7 @@ pub(super) fn download(
     };
     let dir = new_download_dir().map_err(io)?;
     let path = dir.join(&asset.name);
-    let resp = agent.get(&asset.url).call().map_err(net)?;
+    let resp = get(agent, &asset.url, false, false).map_err(net)?;
     let total = resp
         .body()
         .content_length()

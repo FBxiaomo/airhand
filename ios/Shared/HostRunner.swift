@@ -30,6 +30,10 @@ final class HostRunner {
             fail(L.t("share_ext_no_server"))
             return
         }
+        guard PairingFile.usable else {
+            fail(L.t("pairing_secure_failed"))
+            return
+        }
         let screen = ScreenEncoder.screenPixels()
         var cfg: JSON = [
             "server": s.server, "fingerprint": s.fingerprint, "trust": s.primaryRelay.trustJson,
@@ -43,11 +47,18 @@ final class HostRunner {
         do {
             host = try Native.hostStart(Json.string(cfg))
         } catch {
-            fail(L.t("share_ext_failed", "\(error)"))
+            fail(L.t("pairing_start_failed"))
             return
         }
         live = HostLive(running: true, updated: Date().timeIntervalSince1970)
         live.code = SavedHostCode.load()?.code
+        if let pairing = PairingFile.load() {
+            let mode = PairingMode.of(pairing.str("mode"))
+            live.pairingMode = mode.rawValue
+            live.pairingCode = mode == .custom ? nil : pairing.str("code")
+            live.pairingLocked = pairing.bool("locked")
+            live.pairedCount = pairing.arr("paired")?.count ?? 0
+        }
         video = ScreenEncoder(host: host)
         audio = AppAudioEncoder(host: host)
         let h = host
@@ -148,13 +159,24 @@ final class HostRunner {
                 }
             case "pairing":
                 if let st = e.obj("state") {
-                    PairingFile.save(st)
+                    let ok = host == h && PairingFile.save(st)
+                    if let id = e.int("persistId") {
+                        _ = Native.hostCall(h, Json.string(["op": "pairingPersisted", "id": id, "ok": ok]))
+                    }
+                    guard ok else {
+                        DispatchQueue.main.async { self.fail(L.t("pairing_secure_failed")) }
+                        return
+                    }
                     update {
-                        $0.pairingCode = st.str("code")
+                        $0.pairingMode = st.str("mode")
+                        $0.pairingCode = PairingMode.of(st.str("mode")) == .custom ? nil : st.str("code")
                         $0.pairingLocked = st.bool("locked")
                         $0.pairedCount = st.arr("paired")?.count ?? 0
                     }
                 }
+            case "pairingStorageFailed":
+                DispatchQueue.main.async { self.fail(L.t("pairing_secure_failed")) }
+                return
             case "controllers":
                 let list = (e.arr("list") ?? []).compactMap { $0 as? JSON }.map {
                     HostLive.Viewer(id: $0.str("id") ?? "", key: $0.str("key") ?? "", name: $0.str("name") ?? "", ip: $0.str("ip") ?? "",

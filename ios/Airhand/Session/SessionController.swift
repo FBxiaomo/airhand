@@ -164,8 +164,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
     private weak var menuHost: UIHostingController<SessionMenu>?
     private var menuOpen: Bool { menuHost != nil }
     private var overlayHost: UIHostingController<SessionOverlay>!
-    private var bannerHost: UIHostingController<SessionBanner>!
-    private var navHost: UIHostingController<NavKeysBar>?
+    private var hudHost: UIHostingController<SessionHUD>!
     private var accessory: UIHostingController<KeyBar>!
     private var shortcutsInput: UIHostingController<ShortcutInputPanel>!
     private var shortcutsInputView: UIInputView!
@@ -307,12 +306,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         keyField.inputAccessoryView = accessory.view
         view.addSubview(keyField)
 
-        bannerHost = UIHostingController(rootView: SessionBanner(session: session, app: app))
-        bannerHost.view.backgroundColor = .clear
-        bannerHost.sizingOptions = [.intrinsicContentSize]
-        addChild(bannerHost)
-        view.addSubview(bannerHost.view)
-        bannerHost.didMove(toParent: self)
+        hudHost = UIHostingController(rootView: SessionHUD(session: session, app: app))
+        hudHost.view.backgroundColor = .clear
+        hudHost.view.isUserInteractionEnabled = false
+        addChild(hudHost)
+        view.addSubview(hudHost.view)
+        hudHost.didMove(toParent: self)
 
         menuEdge.onOpen = { [weak self] in self?.openMenu() }
         menuEdge.onKeyboard = { [weak self] in
@@ -499,10 +498,8 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             if wasViewOnly && keyField.isFirstResponder { setKeyboard(false) }
         }
         menuEdge.doubleTapEnabled = !session.viewOnly && app.settings.doubleTapKeyboard
-        _ = app.settings.navKeys
         updateMode()
         updateOrientation()
-        updateNavBar()
         updateOverlay()
         view.setNeedsLayout()
         if session.phase != .live || session.viewOnly {
@@ -545,21 +542,16 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         menuArea.size.height = max(0, min(menuArea.maxY, game.frame.maxY) - menuArea.minY)
         menuEdge.layoutIn(menuArea)
         menuEdge.hover(at: relative ? nil : hoverPoint)
-        let bannerSize = bannerHost.view.intrinsicContentSize
-        let w = min(b.width - 32, max(bannerSize.width, 10))
-        bannerHost.view.frame = CGRect(x: (b.width - w) / 2, y: view.safeAreaInsets.top + 8, width: w, height: max(bannerSize.height, 0))
-        if let nav = navHost {
-            let h: CGFloat = 52 + view.safeAreaInsets.bottom
-            nav.view.frame = CGRect(x: 0, y: b.height - h, width: b.width, height: h)
-        }
+        let safe = b.inset(by: view.safeAreaInsets)
+        hudHost.view.frame = CGRect(x: safe.minX + 8, y: safe.minY + 4,
+                                    width: max(0, safe.width - 16), height: min(84, safe.height))
         layoutVideo()
     }
 
-    /// 画面能用的区域：去掉键盘和导航键
+    /// 菜单和状态不占画面空间；只有用户主动打开的系统键盘需要让位。
     private func availableRect() -> CGRect {
         var r = view.bounds
         r.size.height -= keyboardHeight
-        if navHost != nil { r.size.height -= 52 + view.safeAreaInsets.bottom }
         return r
     }
 
@@ -666,6 +658,7 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         setNeedsUpdateOfSupportedInterfaceOrientations()
         view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: supportedInterfaceOrientations)) { error in
             Log.warn("Can't rotate the remote screen: \(error)")
+            Task { @MainActor in AppModel.shared.show(L.t("rotation_denied")) }
         }
     }
 
@@ -695,34 +688,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         ui.mode = m
         updateMode()
     }
-
-    private func updateNavBar() {
-        let keys = NavKeysBar.supported(session.hello?.actions ?? [])
-        let show = !session.viewOnly && session.os.isPhone && app.settings.navKeys && !keys.isEmpty && keyboardHeight == 0
-        if show, navHost == nil {
-            let h = UIHostingController(rootView: NavKeysBar(keys: keys, action: { [weak self] a in
-                guard let self, !self.menuOpen else { return }
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
-                self.session.system(a)
-            }))
-            h.view.backgroundColor = .clear
-            addChild(h)
-            view.addSubview(h.view)
-            h.didMove(toParent: self)
-            navHost = h
-            view.bringSubviewToFront(menuEdge)
-            view.bringSubviewToFront(overlayHost.view)
-        } else if show, let h = navHost, h.rootView.keys != keys {
-            h.rootView = NavKeysBar(keys: keys, action: h.rootView.action)
-        } else if !show, let h = navHost {
-            h.willMove(toParent: nil)
-            h.view.removeFromSuperview()
-            h.removeFromParent()
-            navHost = nil
-        }
-    }
-
-    // ───────────────────────────── 光标 ─────────────────────────────
 
     private static let defaultCursor: CGImage = {
         let r = UIGraphicsImageRenderer(size: CGSize(width: 18, height: 26))
@@ -1042,7 +1007,6 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
         if inputPage.selected == 0, h > 0 { systemKeyboardHeight = h }
         if h == keyboardHeight { return }
         keyboardHeight = h
-        updateNavBar()
         // 打字的时候游戏按键收起来（画面缩到键盘上面了，按钮挤在一起也按不准）
         game.isHidden = h > 0
         UIView.animate(withDuration: 0.25) {
@@ -1205,6 +1169,12 @@ final class SessionController: UIViewController, Gestures.Out, UIPointerInteract
             keyboard: { [weak self] in self?.setKeyboard(true) },
             fit: zoom > 1 ? { [weak self] in self?.fitScreen() } : nil,
             rotate: UIDevice.current.userInterfaceIdiom == .phone ? { [weak self] in self?.rotate() } : nil,
+            autoRotate: manualOrientation ? { [weak self] in
+                guard let self else { return }
+                self.manualOrientation = false
+                self.apply(nil)
+                self.updateOrientation()
+            } : nil,
             files: { [weak self] in self?.pickFiles() },
             mode: { [weak self] m in self?.setMode(m) },
             editGame: { [weak self] l in self?.editGame(l) },

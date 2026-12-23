@@ -101,17 +101,23 @@ object Input {
  * 把输入事件合并后发出去：连续的绝对移动只保留最后一个、相对移动加起来，最多每 8 ms 发一批。
  * 发送在单独的线程上，触摸处理不会被 JNI 调用拖慢。
  */
-class InputSender(private val deliver: (JSONArray) -> Unit) {
+class InputSender(private val epoch: () -> Long, private val deliver: (JSONArray, Long) -> Unit) {
     private val thread = HandlerThread("airhand-input").apply { start() }
     private val handler = Handler(thread.looper)
     private val lock = Any()
     private var pending = ArrayList<Any>()
+    private var pendingEpoch = 0L
     private var scheduled = false
     private val flushTask = Runnable { flush() }
 
     fun send(events: List<Any>, now: Boolean = true) {
         if (events.isEmpty()) return
         synchronized(lock) {
+            val current = epoch()
+            if (pendingEpoch != current) {
+                pending.clear()
+                pendingEpoch = current
+            }
             for (e in events) Input.append(pending, e)
             if (now) {
                 handler.removeCallbacks(flushTask)
@@ -133,16 +139,16 @@ class InputSender(private val deliver: (JSONArray) -> Unit) {
     }
 
     private fun flush() {
-        val batch = synchronized(lock) {
+        val (batch, version) = synchronized(lock) {
             scheduled = false
             val b = pending
             pending = ArrayList()
-            b
+            b to pendingEpoch
         }
         if (batch.isEmpty()) return
         val a = JSONArray()
         batch.forEach { a.put(it) }
-        deliver(a)
+        deliver(a, version)
     }
 
     fun release() {

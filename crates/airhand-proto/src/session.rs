@@ -93,10 +93,10 @@
 //! # 麦克风
 //!
 //! 控制端可以把本机麦克风的声音交给被控端，被控端把它放进一个虚拟麦克风，那台电脑上的程序（会议、语音输入）
-//! 就像用着一个本地麦克风。能不能用由被控端的平台和设备决定：
+//! 就像用着一个本地麦克风。能不能用由被控端的平台、设备和本机设置决定：
 //!
 //! * 被控端在 [`HostMsg::Hello`] 之后发 [`HostMsg::Mic`]，说明它现在能不能接（[`MicState`]：平台不支持、
-//!   缺驱动、准备设备、能接、被别的控制端占着、出错了……），之后有变化再发；
+//!   本机关掉了、缺驱动、准备设备、能接、被别的控制端占着、出错了……），之后有变化再发；
 //! * 控制端在能接时发 [`ControllerMsg::Mic`] 打开，之后的声音和被控端的声音一样走声音数据报（方向相反，
 //!   同样带着之前几包的副本，见 [`crate::media`] 的"声音数据报"）；关掉时也发 [`ControllerMsg::Mic`]。
 //!   被控端只在打开着的时候接（同一时刻只给一个控制端，后来的是 [`MicState::Busy`]）；
@@ -586,6 +586,8 @@ open_enum! {
         /// 缺驱动：Windows 被控端没有装 usbip-win2（虚拟麦克风是经它插上的 USB 麦克风，和手柄共用）。
         /// 装好之后不用重启 Airhand，被控端定时再看。detail 给出原因
         NoDriver = 8 => "noDriver",
+        /// 被控端的本机用户关掉了"允许控制端麦克风"（`config.toml` 的 `remote_mic`）
+        Disabled = 9 => "disabled",
     }
 }
 
@@ -1871,14 +1873,14 @@ mod tests {
 
         // 麦克风的状态：新版本加的状态留着原值（控制端当作接不了），没有说明的不带 detail
         let mic = HostMsg::Mic {
-            state: MicState::Unknown(9),
+            state: MicState::Unknown(10),
             detail: None,
         };
         let back: HostMsg = minicbor::decode(&minicbor::to_vec(&mic).unwrap()).unwrap();
         assert!(matches!(
             back,
             HostMsg::Mic {
-                state: MicState::Unknown(9),
+                state: MicState::Unknown(10),
                 detail: None
             }
         ));

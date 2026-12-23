@@ -248,6 +248,7 @@ impl HostService {
         // 不自动睡眠只有 macOS 有（菜单里只在知道现在的设置时显示）
         let prevent_sleep = cfg!(target_os = "macos").then(power::prevent_sleep);
         let remote_terminal = Some(terminal::allowed());
+        let remote_mic = Some(mic::allowed());
         #[cfg(windows)]
         let usb_keyboard_mouse = Some(usb_keyboard_mouse());
         #[cfg(not(windows))]
@@ -265,12 +266,14 @@ impl HostService {
             let changed = s.host.lock_on_end != lock_on_end
                 || s.host.prevent_sleep != prevent_sleep
                 || s.host.remote_terminal != remote_terminal
+                || s.host.remote_mic != remote_mic
                 || s.host.usb_keyboard_mouse != usb_keyboard_mouse
                 || s.host.virtual_display_gpu != virtual_display_gpu
                 || s.host.privacy_settings != privacy_settings;
             s.host.lock_on_end = lock_on_end;
             s.host.prevent_sleep = prevent_sleep;
             s.host.remote_terminal = remote_terminal;
+            s.host.remote_mic = remote_mic;
             s.host.usb_keyboard_mouse = usb_keyboard_mouse;
             s.host.virtual_display_gpu = virtual_display_gpu;
             s.host.privacy_settings = privacy_settings;

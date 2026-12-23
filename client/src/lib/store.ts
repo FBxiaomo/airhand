@@ -391,7 +391,7 @@ function configureServers(app: AppInfo, cfg?: ServerConfig, select?: string) {
   const hostServer = cfg?.hostServer ?? server;
   const rolesLinked = cfg?.rolesLinked ?? false;
   // 主服务器的状态由原 WebSocket 上的订阅负责。保存命令返回时它可能已经重连。
-  const main = { ...primary, server, fingerprint: cfg?.fingerprint ?? "" };
+  const main = { ...primary, server, name: cfg?.name ?? "", fingerprint: cfg?.fingerprint ?? "" };
   const extras = (cfg?.relays ?? []).map((r) => {
     const old = previous.find((x) => x.server === r.server && x.fingerprint === r.fingerprint);
     return old ? { ...old, ...r } : idleRelay(r);

@@ -144,9 +144,19 @@ class VideoDecoder(
     private val rejected: (Codec) -> Boolean,
     private val onTooLarge: (Codec, Int, Int) -> Unit = { _, _, _ -> },
     private val onStats: (DecoderStats?) -> Unit = {},
+    private val onSurfaceReady: (Boolean) -> Unit = {},
 ) {
     private val thread = HandlerThread("airhand-decode").apply { start() }
     private val handler = Handler(thread.looper)
+
+    // One edge per decoder generation, not a Compose invalidation per video frame.
+    private var outputReady = false
+    private fun surfaceReady(ready: Boolean) {
+        if (outputReady != ready) {
+            outputReady = ready
+            onSurfaceReady(ready)
+        }
+    }
 
     private var surface: Surface? = null
     private var codec: MediaCodec? = null
@@ -444,6 +454,7 @@ class VideoDecoder(
     }
 
     private fun releaseCodec(confirm: Boolean = true) {
+        surfaceReady(false)
         pending.clear(confirm)
         handler.removeCallbacks(feedTask)
         feedAtNs = Long.MAX_VALUE
@@ -493,7 +504,11 @@ class VideoDecoder(
                     (info.size > 0 || (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) == 0)
                 if (render && sync.enabled) codec.releaseOutputBuffer(index, sync.renderTimeNs(info.presentationTimeUs, now))
                 else codec.releaseOutputBuffer(index, render)
-                if (render) surfaceFrames++
+                if (render) {
+                    surfaceFrames++
+                    // A real output buffer has been accepted by the display Surface; network packet != display.
+                    surfaceReady(true)
+                }
                 if (render && !waitForRender) watchdog.progress()
                 if (render && startup != null && !samplePending) {
                     samplePending = handler.postDelayed(sampleTask, 800)

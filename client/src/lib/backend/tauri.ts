@@ -82,7 +82,7 @@ const updates: Updates = {
 /** 中转服务器的设置（见 src-tauri/src/config.rs 的 set_server）：保存后本机的被控端和控制台用新的设置重新连接 */
 const serverSettings: ServerSettings = {
   get: () => invoke<ServerConfig>("server_config"),
-  set: (server, fingerprint) => invoke<ServerConfig>("set_server_config", { server, fingerprint }),
+  set: (server, fingerprint, name) => invoke<ServerConfig>("set_server_config", { server, fingerprint, name }),
   setRelays: (relays) => invoke<ServerConfig>("set_relays", { relays }),
   setHost: (server, linked) => invoke<ServerConfig>("set_host_config", { server, linked }),
   open: (server) => new ConsoleLink(async () => {
@@ -94,6 +94,8 @@ const serverSettings: ServerSettings = {
 
 /** 本机的被控端（见 src-tauri/src/status.rs 的 HostView、lib.rs 的 Action）：状态由 Rust 维护，托盘菜单里的操作也会发 host-changed */
 const host: LocalHost = {
+  setPairingPolicy: (mode, custom) => invoke<void>("set_pairing_policy", { mode, custom }),
+  revealCustomPairing: () => invoke<string | null>("reveal_custom_pairing"),
   state: () => invoke<HostState>("host_state"),
   readTerminal: (number, offset) => invoke<TerminalChunk | null>("read_terminal", { number, offset }),
   virtualDisplayGpus: () => invoke<string[]>("virtual_display_gpus"),

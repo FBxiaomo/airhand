@@ -568,12 +568,16 @@ pub struct Initiator {
 /// 控制端：开始握手，返回第一条消息（[`HandshakeInit`] 的 CBOR，放进 `ClientMsg::Connect::init`）。
 /// 接着在控制通道上用 [`Initiator::finish`] 做完
 pub fn initiate(p: InitiatorParams<'_>) -> Result<(Initiator, Vec<u8>)> {
-    let pattern = match (p.pairing, p.host_key) {
+    let pairing = p.pairing.map(|value| {
+        airhand_proto::parse_pairing(value).ok_or(Problem::PairingFailed)
+    }).transpose()?;
+    let pattern = match (pairing.as_deref(), p.host_key) {
+        (Some(code), _) if airhand_proto::parse_custom_pairing(code).is_some() => Pattern::PairingCustom,
         (Some(_), _) => Pattern::Pairing,
         (None, Some(_)) => Pattern::Known,
         (None, None) => Pattern::First,
     };
-    let pake = p.pairing.map(|code| {
+    let pake = pairing.as_deref().map(|code| {
         Spake2::<Ed25519Group>::start_a(
             &Password::new(handshake::pake_password(p.code, code)),
             &PakeId::new(PAKE_CONTROLLER),
@@ -750,6 +754,10 @@ pub trait Gate: Send + Sync + 'static {
     fn begin_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
         None
     }
+    /// Fixed-code authentication uses the same rate-limited PAKE with an explicit pattern.
+    fn begin_custom_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
+        None
+    }
     /// 这个控制端配对过
     fn is_known(&self, key: &PublicKey) -> bool;
     /// 本机只允许观看。普通桌面按观看权限接入，其他能操作本机的会话不能接入。
@@ -835,8 +843,13 @@ where
     let mut reply = HandshakeReply::default();
     let mut psk = None;
     let mut pairing = None;
-    if pattern == Pattern::Pairing {
-        let Some(attempt) = p.gate.begin_pairing() else {
+    if pattern.is_pairing() {
+        let attempt = if pattern == Pattern::PairingCustom {
+            p.gate.begin_custom_pairing()
+        } else {
+            p.gate.begin_pairing()
+        };
+        let Some(attempt) = attempt else {
             fail(send, HandshakeError::PairingUnavailable).await;
             bail!("a controller tried to pair, but pairing is off");
         };
@@ -895,7 +908,7 @@ where
         let finish: HandshakeFinish = framing::decode_known(&buf)?;
         match hs.read_message(&finish.noise, &mut payload) {
             Ok(n) => (n, Some(r)),
-            Err(_) if pattern == Pattern::Pairing => {
+            Err(_) if pattern.is_pairing() => {
                 drop(pairing.take());
                 fail(send, HandshakeError::PairingFailed).await;
                 bail!("a controller entered a wrong pairing code");
@@ -920,7 +933,7 @@ where
     let compatible = intro.version == SESSION_VERSION;
     let admission = if !compatible {
         None
-    } else if pattern == Pattern::Pairing {
+    } else if pattern.is_pairing() {
         Some(Admission::Paired)
     } else if p.gate.is_known(&secured.peer) {
         Some(Admission::Known)
@@ -1062,6 +1075,11 @@ mod tests {
                 code: self.code.lock().unwrap().clone()?,
                 completed: false,
             }))
+        }
+        fn begin_custom_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
+            let configured = self.code.lock().unwrap().clone()?;
+            let code = airhand_proto::parse_custom_pairing(&configured)?;
+            Some(Box::new(TestAttempt { gate: self, code, completed: false }))
         }
         fn is_known(&self, key: &PublicKey) -> bool {
             self.known.lock().unwrap().contains(key)
@@ -1211,6 +1229,30 @@ mod tests {
         let (c, h) = run_with(&gate, &me, None, None, app).await;
         assert!(h.is_err());
         assert_eq!(problem(c), Problem::ApplicationUnavailable);
+    }
+
+    #[tokio::test]
+    async fn fixed_code_uses_authenticated_distinct_pattern_and_never_falls_back() {
+        let gate = TestGate::new(Some("ABCD1234"));
+        let me = Identity::generate();
+        let intro = test_intro();
+        let (_, init) = initiate(params(&me, None, Some("ABCD1234"), &intro)).unwrap();
+        let first: HandshakeInit = framing::decode_known(&init).unwrap();
+        assert_eq!(first.pattern, Pattern::PairingCustom);
+        assert!(!init.windows(8).any(|w| w == b"ABCD1234"));
+        let (c, h) = run(&gate, &me, None, Some("ABCD1235")).await;
+        assert_eq!(problem(c), Problem::PairingFailed);
+        assert!(h.is_err() && !gate.is_known(me.public()));
+        let (c, h) = run(&gate, &me, None, Some("ABCD1234")).await;
+        assert!(c.is_ok() && h.is_ok() && gate.is_known(me.public()));
+        let (c, h) = run(&gate, &me, Some(*gate.me.public()), None).await;
+        assert!(c.is_ok() && h.is_ok());
+        let legacy = TestGate::new(Some("123456"));
+        let (c, h) = run(&legacy, &Identity::generate(), None, Some("ABCD1234")).await;
+        assert_eq!(problem(c), Problem::PairingUnavailable);
+        assert!(h.is_err());
+        let (c, h) = run(&legacy, &Identity::generate(), None, Some("123456")).await;
+        assert!(c.is_ok() && h.is_ok());
     }
 
     #[tokio::test]

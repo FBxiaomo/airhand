@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import { closeTab } from "../lib/actions";
-import { codeDigits, requestsPairing, validPairing } from "../lib/connection-form";
+import { requestsPairing, validPairing } from "../lib/connection-form";
 import { useT } from "../lib/i18n";
 import { problemText } from "../lib/messages";
 import type { Session } from "../lib/store";
@@ -31,8 +31,8 @@ export function SessionOverlay({ s }: { s: Session }) {
           <p className="muted" id={`${id}-detail`} role="status">{reason || t("session.ended")}</p>
           {needsPairing && (
             <input id={id} name="pairing" className="pairing-input" value={pairing} autoFocus required
-              aria-describedby={`${id}-detail`} inputMode="numeric" autoComplete="off" enterKeyHint="go"
-              placeholder="000 000" onChange={(e) => setPairing(codeDigits(e.currentTarget.value).slice(0, 6))} />
+              aria-describedby={`${id}-detail`} inputMode="text" autoComplete="off" autoCapitalize="characters" type="password" maxLength={24} enterKeyHint="go"
+              placeholder="••••••" onChange={(e) => setPairing(e.currentTarget.value.toUpperCase())} />
           )}
           <div className="overlay-actions">
             <button type="submit" className="primary-btn" disabled={needsPairing && !validPairing(pairing)}>

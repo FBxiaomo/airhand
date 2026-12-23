@@ -252,10 +252,13 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     SectionTitle(stringResource(R.string.settings_server))
                     for (relay in s.servers) {
                         val selected = relay == s.selectedRelay
-                        val label = if (relay.server == s.server) stringResource(R.string.server_primary) else relay.label
+                        val label = relay.label
                         val detail = listOfNotNull(
                             relay.server.takeUnless { it == label },
-                            if (selected) Messages.server(ctx, server) else null,
+                            listOfNotNull(
+                                if (relay.server == s.server) stringResource(R.string.server_share_role) else null,
+                                if (selected) Messages.server(ctx, server) else null,
+                            ).joinToString(" · ").takeIf { it.isNotEmpty() },
                             when {
                                 relay.fingerprint.isNotBlank() -> "${stringResource(R.string.server_fingerprint)} · ${relay.fingerprint.take(16)}…"
                                 relay.remembered != null -> stringResource(R.string.fingerprint_learned, "${relay.remembered.take(16)}…")
@@ -391,8 +394,11 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                 } else {
                     // 没在共享：忘掉保存的控制码，下次共享时服务器分配新的（旧的绑定 180 天不用会被清理）；
                     // 配对也全部重来（和共享时更换控制码一样）：新的配对码，配对过的都忘掉
+                    if (!app.pairing.reset()) {
+                        scope.launch { snackbar.showSnackbar(ctx.getString(R.string.pairing_secure_failed)) }
+                        return@ConfirmDialog
+                    }
                     app.hostCodes.save(null)
-                    app.pairing.save(null)
                     HostState.update { it.copy(code = null) }
                     scope.launch { snackbar.showSnackbar(ctx.getString(R.string.settings_code_reset)) }
                 }
@@ -674,7 +680,7 @@ private fun ServerDialog(settings: Settings, original: String?, onDismiss: () ->
     }
     val badFp = Relay.normalizeFp(fp) == null
     val inUse = original != null && (app.serverInUse(original) || primary && HostState.value.running)
-    val onlyRename = old != null && name.trim() != old.name && address == original && fp == old.fingerprint && !forget
+    val onlyRename = old != null && Relay.normalizeName(name) != old.name && address == original && fp == old.fingerprint && !forget
     if (removing && original != null && !primary) {
         ConfirmDialog(
             title = stringResource(R.string.server_remove),
@@ -692,14 +698,13 @@ private fun ServerDialog(settings: Settings, original: String?, onDismiss: () ->
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(stringResource(when {
-            primary -> R.string.server_primary
             old == null -> R.string.server_add
             else -> R.string.server_edit
         })) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (inUse) Text(stringResource(R.string.server_in_use), color = MaterialTheme.colorScheme.primary)
-                if (!primary) OutlinedTextField(
+                OutlinedTextField(
                     name, { name = it.filterNot(Char::isISOControl).take(Relay.MAX_NAME) },
                     label = { Text(stringResource(R.string.server_name)) }, singleLine = true,
                 )

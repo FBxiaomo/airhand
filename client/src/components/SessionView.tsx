@@ -14,6 +14,7 @@ import { ORIENTATIONS } from "../lib/connection-form";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
+import { FileTransferCenter } from "./FileTransferCenter";
 import { gamepads } from "../lib/gamepad";
 import { OS } from "../lib/platform";
 import { errorText, gamepadHint, noticeText, sessionStateText } from "../lib/messages";
@@ -155,8 +156,7 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const multi = useStore((st) => st.sessions.length > 1);
   const title = useSessionTitle(s);
   const [menu, setMenu] = useState<Menu>(null);
-  const filePicker = useRef<HTMLInputElement>(null);
-  const filePickerTarget = useRef<{ session: RemoteSession; sid: number; epoch: number } | null>(null);
+  const [transferCenter, setTransferCenter] = useState(false);
   useEffect(() => {
     if (!s.virtualDisplay && menu === "virtualDisplay") setMenu(null);
   }, [s.virtualDisplay, menu]);
@@ -251,18 +251,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
   return (
     <div className={`session-view ${immersive ? "immersive" : ""}`}>
-      <input ref={filePicker} type="file" multiple hidden onChange={(e) => {
-        const target = filePickerTarget.current;
-        filePickerTarget.current = null;
-        const files = LocalFiles.fromFiles(Array.from(e.currentTarget.files ?? []));
-        e.currentTarget.value = "";
-        if (!files || target?.session !== s || target.sid !== s.sid
-          || target.epoch !== s.fileTransferEpoch || !s.canTransferFiles) return;
-        void s.offerSelectedFiles(files).then((offered) => {
-          if (offered) setToast(t("session.fileOfferQueued"));
-        });
-        closeMenu();
-      }} />
+      {transferCenter && <FileTransferCenter key={s.id} s={s}
+        onClose={() => { setTransferCenter(false); s.focus(); }} />}
       <SessionToolbar fullscreen={immersive}>
         {/* 像浏览器的地址栏：连的是哪台、现在怎么样 */}
         <div className="addr">
@@ -605,48 +595,11 @@ export function SessionView({ s }: { s: RemoteSession }) {
               </Dropdown>
             )}
           </div>}
-          {s.mode === "desktop" && <div className="menu-anchor">
-            <button className="tb-btn icon" aria-expanded={menu === "files"}
-              title={t("session.fileTransfer")} aria-label={t("session.fileTransfer")}
-              onClick={() => toggleMenu("files")}>
+          {s.mode === "desktop" && <button className="tb-btn icon" aria-expanded={transferCenter}
+              title={t("transfer.title")} aria-label={t("transfer.title")}
+              onClick={() => { closeMenu(); setTransferCenter(true); }}>
               <IconDownload size={17} />
-            </button>
-            {menu === "files" && (
-              <Dropdown onClose={closeMenu} className="file-transfer-menu">
-                <div className="dd-title pop-title">{t("session.fileTransfer")}</div>
-                <button className="dd-item" disabled={!s.canTransferFiles}
-                  onClick={() => {
-                    if (!s.canTransferFiles || s.sid === null) return;
-                    filePickerTarget.current = { session: s, sid: s.sid, epoch: s.fileTransferEpoch };
-                    filePicker.current?.click();
-                  }}>
-                  <span>{t("session.chooseFiles")}
-                    <span className="muted small block">{t("session.chooseFilesHint")}</span>
-                  </span>
-                </button>
-                <div className="dd-sep" />
-                <div className="dd-foot muted small">
-                  {t(s.canTransferFiles ? "session.receiveFilesHint" : "session.fileTransferDisabled")}
-                </div>
-                {s.remoteFiles && !s.download && (
-                  <>
-                    <div className="dd-foot small file-transfer-names">
-                      {s.remoteFiles.items.map((item) => item.path[0]).slice(0, 8).join(" · ")}
-                    </div>
-                    <button className="dd-item" disabled={!s.canTransferFiles} onClick={() => {
-                      closeMenu();
-                      void s.downloadRemoteFiles().then((saved) => { if (saved) setToast(t("session.fileReceived")); });
-                    }}>
-                      {t("session.download")}
-                    </button>
-                  </>
-                )}
-                {s.download && <div className="dd-foot small">{t("session.downloading", {
-                  pct: s.download.total > 0 ? Math.floor(s.download.done * 100 / s.download.total) : 0,
-                })}</div>}
-              </Dropdown>
-            )}
-          </div>}
+            </button>}
           {!s.application && <div className="menu-anchor">
             <button
               className="tb-btn icon" aria-expanded={menu === "audio"}
@@ -950,8 +903,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
             ) : (
               <>
                 <button className="primary-btn small" disabled={!s.canTransferFiles} onClick={() => {
-                  void s.downloadRemoteFiles().then((saved) => { if (saved) setToast(t("session.fileReceived")); });
-                }}>{t("session.download")}</button>
+                  setTransferCenter(true);
+                }}>{t("transfer.title")}</button>
                 <button className="ghost-btn small" aria-label={t("session.dismissOffer")} onClick={() => s.dismissRemoteFiles()}>
                   ✕
                 </button>
@@ -1137,6 +1090,8 @@ function micHint(s: RemoteSession): string {
       return t("mic.setupFailed", { detail: s.micDetail ?? "—" });
     case "busy":
       return t("mic.busy");
+    case "disabled":
+      return t("mic.disabled");
     case "failed":
       return t("mic.failed", { device, detail: s.micDetail ?? "—" });
     default: {

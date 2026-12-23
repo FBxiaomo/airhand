@@ -3,10 +3,19 @@ import type { ExtensionPosition, ExtensionResolution } from "./api";
 // 主页上的设备编号：输入时允许不完整的值，提交时才检查长度。配对码可以 0 开头。
 export const codeDigits = (text: string) => text.normalize("NFKC").replace(/\D/g, "");
 export const validControlCode = (code: string) => /^[1-9]\d{5}$/.test(code);
-export const validPairing = (pairing: string) => /^\d{6}$/.test(pairing);
+export const validCustomPairing = (pairing: string) => /^[A-Z0-9]{8,16}$/.test(pairing) && /[A-Z]/.test(pairing) && /[0-9]/.test(pairing);
+export const validPairing = (pairing: string) => /^\d{6}$/.test(pairing.replace(/[\s-]/g, "")) || validCustomPairing(pairing.trim());
 
 /** 粘贴整个编号时替换旧值；短片段沿用普通输入框的选区语义。不把多余数字截成另一台设备的编号。 */
 export function pasteCodes(text: string, code: string, start: number, end: number) {
+  const lines = text.trim().split(/\r?\n/);
+  if (lines.length === 2) {
+    const target = codeDigits(lines[0]!);
+    const pairing = lines[1]!.trim();
+    if (validControlCode(target) && validCustomPairing(pairing)) return { code: target, pairing };
+  }
+  // Do not silently convert an alphanumeric fixed credential into a six-digit temporary code.
+  if (/\b(?=[A-Z0-9]{8,16}\b)(?=[A-Z0-9]*[A-Z])(?=[A-Z0-9]*[0-9])[A-Z0-9]+\b/.test(text)) return null;
   const digits = codeDigits(text);
   if (digits.length === 12) return { code: digits.slice(0, 6), pairing: digits.slice(6) };
   if (digits.length === 6) return { code: digits, pairing: "" };

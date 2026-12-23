@@ -70,6 +70,7 @@
              旋转、弹出键盘时不重建，解码器和画面保持不动 -->
         <activity
             android:name=".ui.session.SessionActivity"
+            android:supportsPictureInPicture="true"
             android:exported="false"
             android:launchMode="singleTask"
             android:screenOrientation="sensor"

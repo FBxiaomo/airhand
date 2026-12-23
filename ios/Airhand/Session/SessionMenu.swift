@@ -6,6 +6,7 @@ struct SessionMenuActions {
     var keyboard: () -> Void
     var fit: (() -> Void)?
     var rotate: (() -> Void)?
+    var autoRotate: (() -> Void)?
     var files: () -> Void
     var mode: (String) -> Void
     var editGame: (GameLayout) -> Void
@@ -187,7 +188,7 @@ struct SessionMenu: View {
 
     @ViewBuilder private func content(_ page: SessionPage) -> some View {
         switch page {
-        case .quick: QuickPage(session: session, ui: ui, actions: actions, finish: close)
+        case .quick: QuickPage(app: app, session: session, ui: ui, actions: actions, finish: close)
         case .quality: QualityPage(app: app, session: session)
         case .audio: AudioPage(session: session)
         case .displays: DisplaysPage(session: session) { close() }
@@ -214,6 +215,10 @@ struct SessionMenu: View {
                 Toggle(isOn: $app.settings.navKeys) {
                     MenuLabel(title: "nav_keys", detail: "nav_keys_desc")
                 }
+                let supported = NavKeysBar.supported(session.hello?.actions ?? [])
+                if app.settings.navKeys, !session.viewOnly, !supported.isEmpty {
+                    NavKeysBar(keys: supported) { action in close { session.system(action) } }
+                }
             }
         case .help: GestureHelp(mode: ui.effectiveMode)
         }
@@ -233,6 +238,8 @@ private struct MenuLabel: View {
 }
 
 private struct QuickPage: View {
+    let app: AppModel
+    @State private var confirmDisconnect = false
     let session: RemoteSession
     let ui: SessionUIState
     let actions: SessionMenuActions
@@ -255,6 +262,14 @@ private struct QuickPage: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     header
+                    quickQuality
+                    SessionBanner(session: session, app: app)
+                    if let offer = session.pendingOffer, !session.viewOnly {
+                        Button { session.acceptOffer(offer.key) } label: {
+                            Label(L.t("files_received", offer.items.count) + " · " + L.t("files_save"),
+                                  systemImage: "tray.and.arrow.down").frame(minHeight: 44)
+                        }
+                    }
                     if let locked = session.viewOnlyLocked {
                         Toggle(isOn: Binding(get: { session.viewOnly }, set: session.setViewOnly)) {
                             VStack(alignment: .leading, spacing: 4) {
@@ -299,7 +314,7 @@ private struct QuickPage: View {
                         .buttonStyle(.plain)
                     }
                     if session.privacyState != nil, !session.viewOnly { PrivacyControl(session: session) }
-                    Button(role: .destructive) { finish(actions.disconnect) } label: {
+                    Button(role: .destructive) { confirmDisconnect = true } label: {
                         Label(L.t("disconnect"), systemImage: "xmark.circle")
                             .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.bad)
                             .frame(maxWidth: .infinity, minHeight: 46)
@@ -307,6 +322,30 @@ private struct QuickPage: View {
                     }
                 }
                 .padding(14)
+            }
+            .confirmationDialog(L.t("disconnect_title"), isPresented: $confirmDisconnect, titleVisibility: .visible) {
+                Button(L.t("disconnect"), role: .destructive) { finish(actions.disconnect) }
+                Button(L.t("cancel"), role: .cancel) {}
+            } message: { Text(L.t("disconnect_hint")) }
+        }
+    }
+
+    private var quickQuality: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L.t("menu_quality")).font(.caption).foregroundStyle(Theme.sub)
+            row(count: 3) {
+                ForEach([Preset.smooth, .balanced, .hd]) { preset in
+                    let active = Preset.match(session.quality) == preset
+                    Button {
+                        session.setQuality(preset.quality(session.quality.codec))
+                        app.settings.preset = preset.rawValue
+                    } label: {
+                        Text(L.t("preset_" + preset.rawValue))
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(.white.opacity(active ? 0.22 : 0.07), in: RoundedRectangle(cornerRadius: 10))
+                    }.buttonStyle(.plain).accessibilityAddTraits(active ? .isSelected : [])
+                }
             }
         }
     }
@@ -377,6 +416,11 @@ private struct QuickPage: View {
                 session.setAudio(!session.audioOn)
             }
             if let rotate = actions.rotate { tile("rotate.right", L.t("menu_rotate")) { finish(rotate) } }
+        }
+        if let auto = actions.autoRotate {
+            Button { finish(auto) } label: {
+                Label(L.t("rotation_restore"), systemImage: "arrow.triangle.2.circlepath").frame(minHeight: 44)
+            }
         }
         if !session.viewOnly {
             row(count: 2) {
@@ -601,6 +645,13 @@ struct QualityPage: View {
                     }
                 }
             }
+            Section(L.t("session_details")) {
+                Toggle(L.t("hud_visible"), isOn: Binding(get: { app.settings.sessionHUD }, set: { app.settings.sessionHUD = $0 }))
+                Picker(L.t("hud_mode"), selection: Binding(get: { app.settings.compactHUD }, set: { app.settings.compactHUD = $0 })) {
+                    Text(L.t("hud_full")).tag(false)
+                    Text(L.t("hud_compact")).tag(true)
+                }.pickerStyle(.segmented)
+            }
             Section(L.t("codec")) {
                 let usable = session.usableCodecs
                 let auto = app.settings.codec.isEmpty || !usable.contains(where: { $0.wire == app.settings.codec })
@@ -652,7 +703,7 @@ private struct AudioPage: View {
                 let unavailable = state != "ready" && !session.micOn
                 Toggle(isOn: Binding(get: { session.micOn }, set: session.setMic)) {
                     if unavailable {
-                        MenuLabel(title: "menu_mic", detail: state == "busy" ? "mic_busy" : "mic_unavailable")
+                        MenuLabel(title: "menu_mic", detail: state == "busy" ? "mic_busy" : state == "disabled" ? "mic_disabled" : "mic_unavailable")
                     } else {
                         Label(L.t("menu_mic"), systemImage: "mic")
                     }

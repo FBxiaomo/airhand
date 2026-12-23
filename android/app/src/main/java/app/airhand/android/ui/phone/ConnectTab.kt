@@ -265,12 +265,43 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     }
 
     val selected = settings.codeMode
+    var expandedModes by rememberSaveable { mutableStateOf(false) }
+    var replacement by remember(client) { mutableStateOf<(() -> Unit)?>(null) }
+    var replacementTarget by remember(client) { mutableStateOf("") }
+
+    // The native controller permits one graphical session. Never end it merely on input,
+    // an offline presence snapshot, or a delayed dialog for an obsolete session.
+    fun startScreen(c: String, mode: Mode, resolution: ExtensionResolution?, pairing: String? = null) {
+        val old = app.session.value
+        val protect = old != null && when (old.phase.value) {
+            RemoteSession.Phase.Closed, is RemoteSession.Phase.Failed, is RemoteSession.Phase.Ended -> false
+            else -> true
+        }
+        fun decision() = screenStart(protect, client.server.value == ServerState.Connected, client.devicePresence.value[c])
+        fun unavailable() { scope.launch { snackbar.showSnackbar(ctx.getString(R.string.home_target_unavailable)) } }
+        val start = {
+            if (app.controller === client && app.session.value === old) {
+                if (decision() == ScreenStart.KEEP_CURRENT) unavailable()
+                else app.startSession(c, mode, pairing = pairing, extension = resolution)
+            }
+            Unit
+        }
+        when (decision()) {
+            ScreenStart.START -> start()
+            ScreenStart.KEEP_CURRENT -> unavailable()
+            ScreenStart.CONFIRM_REPLACEMENT -> {
+                replacementTarget = Code.format(c)
+                replacement = start
+            }
+        }
+    }
 
     fun connect(parsed: String, mode: Mode) {
         val resolution = if (mode == Mode.EXTENSION) {
             // 从其他模式的菜单打开扩展屏时，不能使用当前看不见的自定义输入。
             val size = if (selected != Mode.EXTENSION) screen.copy(follow = true) else chosenSize.copy(position = position)
             if (!size.valid) {
+                expandedModes = true
                 sizeError = true
                 if (code != parsed) scope.launch { snackbar.showSnackbar(ctx.getString(R.string.extension_invalid)) }
                 return
@@ -291,7 +322,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
         }
         error = null
         errorCode = null
-        app.startSession(parsed, mode, extension = resolution)
+        startScreen(parsed, mode, resolution)
         focus.clearFocus()
     }
 
@@ -321,12 +352,14 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     val waitingCode = current?.code.takeIf { phase is RemoteSession.Phase.WaitingHost }
     val localTerminals = terminals.filter { it.server == address }
     val connectingTerminals = localTerminals.filter { phases[it] is RemoteSession.Phase.Connecting }.associateBy { it.code }
-    val formBusy = code == busyCode || code in connectingTerminals
     val serverError = serverProblem?.let { Messages.problem(ctx, it) }
     val visibleError = error?.takeUnless { it == serverProblem }?.let { Messages.problem(ctx, it) }
     val formError = visibleError?.takeIf { errorCode == code || devices.none { d -> d.code == errorCode } }
     // 仅首次连接显示“取消等待”。已经开过的终端离线时仍可通过卡片查看，关闭要确认。
     val waitingTerminals = localTerminals.filter { !it.presented && phases[it] is RemoteSession.Phase.WaitingHost }.associateBy { it.code }
+
+    val formWaiting = code == waitingCode || code in waitingTerminals
+    val formBusy = formWaiting || code == busyCode || code in connectingTerminals
 
     fun go(c: String, mode: Mode?) {
         if (app.controller !== client) return
@@ -350,6 +383,32 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             c == busyCode -> app.endSession(session)
             terminal != null -> app.endTerminal(terminal)
             c == waitingCode -> app.endSession(session)
+        }
+    }
+
+    fun androidx.compose.foundation.lazy.LazyListScope.deviceRows(rows: List<SavedDevice>) {
+        items(rows, key = { it.id }) { d ->
+            val os = OsKind.of(d.hostOs)
+            DeviceRow(
+                d,
+                os = os,
+                online = presence[d.code],
+                connecting = busyCode == d.code || d.code in connectingTerminals,
+                actionPending = d.code in pendingActions,
+                waiting = waitingCode == d.code || d.code in waitingTerminals,
+                error = if (errorCode == d.code && code != d.code) visibleError else null,
+                onConnect = { mode -> go(d.code, mode) },
+                onAction = { confirming = d to it },
+                onAutoPrivacy = { app.devices.setAutoPrivacy(d.id, it) },
+                onAutoHostMute = { app.devices.setAutoHostMute(d.id, it) },
+                onCancel = { cancel(d.code) },
+                onRename = { renaming = d },
+                onCopy = {
+                    app.clipboard.write(Code.format(d.code))
+                    scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
+                },
+                onDelete = { deleting = d },
+            )
         }
     }
 
@@ -400,7 +459,8 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     os = t.hostOs.collectAsState().value,
                     status = when (p) {
                         is RemoteSession.Phase.Ended -> stringResource(R.string.session_ended)
-                        is RemoteSession.Phase.Reconnecting, is RemoteSession.Phase.WaitingHost -> stringResource(R.string.session_reconnecting)
+                        is RemoteSession.Phase.Reconnecting -> stringResource(R.string.session_reconnecting)
+                        is RemoteSession.Phase.WaitingHost -> stringResource(R.string.device_waiting)
                         else -> stringResource(R.string.terminal_active, count)
                     },
                     action = stringResource(R.string.disconnect),
@@ -408,6 +468,10 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     onDisconnect = { closingTerminal = t },
                 )
             }
+        }
+        if (devices.isNotEmpty()) {
+            item(key = "recent-title") { SectionTitle(stringResource(R.string.home_recent)) }
+            deviceRows(devices.take(1))
         }
         item(key = "connect") {
             Card(
@@ -422,91 +486,8 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                         focus.clearFocus()
                         app.updateSettings { it.selectRelay(target) }
                     }
-                    ConnectionModes(
-                        selected = selected,
-                        enabled = !formBusy,
-                        onSelect = { mode ->
-                            // 不在回调里比较捕获的 selected。更新时以 SettingsStore 的最新值去重。
-                            app.updateSettings { it.withCodeMode(mode) }
-                            sizeError = false
-                            if (errorCode == code) {
-                                error = null
-                                errorCode = null
-                            }
-                        },
-                    )
-                    Text(
-                        stringResource(when (selected) {
-                            Mode.VIEW_ONLY -> R.string.view_only_hint
-                            Mode.EXTENSION -> R.string.extension_off
-                            null -> R.string.terminal_connect_hint
-                            else -> R.string.control_hint
-                        }),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 10.dp),
-                    )
-                    if (selected == Mode.EXTENSION) {
-                        val enabled = !formBusy
-                        Text(stringResource(R.string.extension_resolution), style = MaterialTheme.typography.labelLarge)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            ModeButton(matchScreen, enabled, { matchScreen = true; sizeError = false }, Modifier.weight(1f)) {
-                                Text(stringResource(R.string.extension_local))
-                            }
-                            ModeButton(!matchScreen, enabled, {
-                                if (width.isEmpty() && height.isEmpty()) {
-                                    setCustom(if (chosenSize.valid) chosenSize.copy(follow = false) else presets.firstOrNull() ?: screen)
-                                }
-                                matchScreen = false
-                                sizeError = false
-                            }, Modifier.weight(1f)) {
-                                Text(stringResource(R.string.extension_custom))
-                            }
-                        }
-                        if (matchScreen) {
-                            Text("${chosenSize.width} × ${chosenSize.height} px", style = MaterialTheme.typography.bodySmall)
-                        } else {
-                            if (presets.isNotEmpty()) ResolutionPresets(screen, presets, enabled, ::setCustom)
-                            val shownWidth = if (followCustom) chosenSize.width.toString() else width
-                            val shownHeight = if (followCustom) chosenSize.height.toString() else height
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                for (isWidth in listOf(true, false)) {
-                                    OutlinedTextField(
-                                        value = if (isWidth) shownWidth else shownHeight,
-                                        onValueChange = {
-                                            if (it.all(Char::isDigit)) {
-                                                width = if (isWidth) it else shownWidth
-                                                height = if (isWidth) shownHeight else it
-                                                followCustom = false
-                                                sizeError = false
-                                            }
-                                        },
-                                        label = { Text(stringResource(if (isWidth) R.string.extension_width else R.string.extension_height)) },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        singleLine = true, enabled = enabled, isError = sizeError, modifier = Modifier.weight(1f),
-                                    )
-                                }
-                            }
-                        }
-                        if (chosenSize.valid && chosenSize.width != chosenSize.height) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                for ((wide, label) in listOf(null to R.string.extension_follow,
-                                    true to R.string.extension_landscape, false to R.string.extension_portrait)) {
-                                    val active = if (chosenSize.follow) wide == null else wide == chosenSize.landscape
-                                    ModeButton(active, enabled, {
-                                        if (matchScreen) localLandscape = wide
-                                        else setCustom(chosenSize.oriented(wide ?: screen.landscape, follow = wide == null))
-                                        sizeError = false
-                                    }, Modifier.weight(1f)) { Text(stringResource(label)) }
-                                }
-                            }
-                        }
-                        ExtensionPositionPicker(position, enabled) { position = it }
-                        if (sizeError) Text(stringResource(R.string.extension_invalid), color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall)
-                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.connect_hint), Modifier.weight(1f).padding(vertical = 10.dp), style = MaterialTheme.typography.labelLarge)
+                        Text(stringResource(if (formWaiting) R.string.device_waiting else R.string.home_code_hint), Modifier.weight(1f).padding(vertical = 10.dp), style = MaterialTheme.typography.labelLarge)
                         if (formBusy) {
                             TextButton(onClick = { cancel(code) }) {
                                 CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
@@ -522,7 +503,8 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                                 val found = Code.find(app.clipboard.read())
                                 if (found != null) {
                                     code = found
-                                    submit(found)
+                                    error = null
+                                    errorCode = null
                                 } else {
                                     scope.launch { snackbar.showSnackbar(ctx.getString(R.string.connect_no_code_in_clipboard)) }
                                 }
@@ -543,11 +525,106 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                                 errorCode = null
                             }
                         },
-                        onComplete = { submit(it) },
+                        onSubmit = { submit(it) },
                         enabled = !formBusy,
                         isError = formError != null && errorCode == code,
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = codeLabel },
                     )
+                    val currentMode = stringResource(when (selected) {
+                        Mode.VIEW_ONLY -> R.string.view_only
+                        Mode.EXTENSION -> R.string.extension_mode
+                        null -> R.string.terminal_open
+                        else -> R.string.control
+                    })
+                    TextButton(onClick = { expandedModes = !expandedModes }, modifier = Modifier.fillMaxWidth()) {
+                        Text(stringResource(R.string.home_options, currentMode), Modifier.weight(1f))
+                        Text(stringResource(if (expandedModes) R.string.home_collapse else R.string.home_change))
+                    }
+                    if (expandedModes) {
+                        ConnectionModes(
+                            selected = selected,
+                            enabled = !formBusy,
+                            onSelect = { mode ->
+                                // 不在回调里比较捕获的 selected。更新时以 SettingsStore 的最新值去重。
+                                app.updateSettings { it.withCodeMode(mode) }
+                                sizeError = false
+                                if (errorCode == code) {
+                                    error = null
+                                    errorCode = null
+                                }
+                            },
+                        )
+                        Text(
+                            stringResource(when (selected) {
+                                Mode.VIEW_ONLY -> R.string.view_only_hint
+                                Mode.EXTENSION -> R.string.extension_off
+                                null -> R.string.terminal_connect_hint
+                                else -> R.string.control_hint
+                            }),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 10.dp),
+                        )
+                        if (selected == Mode.EXTENSION) {
+                            val enabled = !formBusy
+                            Text(stringResource(R.string.extension_resolution), style = MaterialTheme.typography.labelLarge)
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                ModeButton(matchScreen, enabled, { matchScreen = true; sizeError = false }, Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.extension_local))
+                                }
+                                ModeButton(!matchScreen, enabled, {
+                                    if (width.isEmpty() && height.isEmpty()) {
+                                        setCustom(if (chosenSize.valid) chosenSize.copy(follow = false) else presets.firstOrNull() ?: screen)
+                                    }
+                                    matchScreen = false
+                                    sizeError = false
+                                }, Modifier.weight(1f)) {
+                                    Text(stringResource(R.string.extension_custom))
+                                }
+                            }
+                            if (matchScreen) {
+                                Text("${chosenSize.width} × ${chosenSize.height} px", style = MaterialTheme.typography.bodySmall)
+                            } else {
+                                if (presets.isNotEmpty()) ResolutionPresets(screen, presets, enabled, ::setCustom)
+                                val shownWidth = if (followCustom) chosenSize.width.toString() else width
+                                val shownHeight = if (followCustom) chosenSize.height.toString() else height
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    for (isWidth in listOf(true, false)) {
+                                        OutlinedTextField(
+                                            value = if (isWidth) shownWidth else shownHeight,
+                                            onValueChange = {
+                                                if (it.all(Char::isDigit)) {
+                                                    width = if (isWidth) it else shownWidth
+                                                    height = if (isWidth) shownHeight else it
+                                                    followCustom = false
+                                                    sizeError = false
+                                                }
+                                            },
+                                            label = { Text(stringResource(if (isWidth) R.string.extension_width else R.string.extension_height)) },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true, enabled = enabled, isError = sizeError, modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                            }
+                            if (chosenSize.valid && chosenSize.width != chosenSize.height) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    for ((wide, label) in listOf(null to R.string.extension_follow,
+                                        true to R.string.extension_landscape, false to R.string.extension_portrait)) {
+                                        val active = if (chosenSize.follow) wide == null else wide == chosenSize.landscape
+                                        ModeButton(active, enabled, {
+                                            if (matchScreen) localLandscape = wide
+                                            else setCustom(chosenSize.oriented(wide ?: screen.landscape, follow = wide == null))
+                                            sizeError = false
+                                        }, Modifier.weight(1f)) { Text(stringResource(label)) }
+                                    }
+                                }
+                            }
+                            ExtensionPositionPicker(position, enabled) { position = it }
+                            if (sizeError) Text(stringResource(R.string.extension_invalid), color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     AnimatedVisibility(formError != null) {
                         Text(
                             formError.orEmpty(),
@@ -564,35 +641,20 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             item(key = "server-error") { ServerProblemCard(serverError, onOpenSettings) }
         }
 
-        item(key = "devices-title") { SectionTitle(stringResource(R.string.my_devices)) }
+        if (devices.size != 1) item(key = "devices-title") { SectionTitle(stringResource(if (devices.isEmpty()) R.string.my_devices else R.string.home_more_devices)) }
         if (devices.isEmpty()) {
             item { EmptyDevices() }
         }
-        items(devices, key = { it.id }) { d ->
-            val os = OsKind.of(d.hostOs)
-            DeviceRow(
-                d,
-                os = os,
-                online = presence[d.code],
-                connecting = busyCode == d.code || d.code in connectingTerminals,
-                actionPending = d.code in pendingActions,
-                waiting = waitingCode == d.code || d.code in waitingTerminals,
-                error = if (errorCode == d.code && code != d.code) visibleError else null,
-                onConnect = { mode -> go(d.code, mode) },
-                onAction = { confirming = d to it },
-                onAutoPrivacy = { app.devices.setAutoPrivacy(d.id, it) },
-                onAutoHostMute = { app.devices.setAutoHostMute(d.id, it) },
-                onCancel = { cancel(d.code) },
-                onRename = { renaming = d },
-                onCopy = {
-                    app.clipboard.write(Code.format(d.code))
-                    scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
-                },
-                onDelete = { deleting = d },
-            )
-        }
+        deviceRows(devices.drop(1))
     }
 
+    replacement?.let { proceed ->
+        ConfirmDialog(
+            title = stringResource(R.string.home_switch_title), text = stringResource(R.string.home_switch_body, replacementTarget),
+            confirm = stringResource(R.string.home_switch_confirm), onDismiss = { replacement = null },
+            onConfirm = { replacement = null; proceed() },
+        )
+    }
     confirming?.let { (device, action) ->
         val name = listOf(device.title(), Code.format(device.code)).filter { it.isNotBlank() }.joinToString(" · ")
         val label = stringResource(action.label)
@@ -633,10 +695,12 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             title = stringResource(R.string.pairing_title),
             initial = "",
             label = stringResource(R.string.pairing_label),
-            supporting = Messages.problem(ctx, p),
-            placeholder = "000000",
-            keyboardType = KeyboardType.Number,
-            validate = { if (it.count(Char::isDigit) == 6) null else hint },
+            reason = Messages.problem(ctx, p),
+            supporting = stringResource(R.string.home_pair_format),
+            confirmLabel = stringResource(R.string.connect),
+            keyboardType = KeyboardType.Password,
+            secret = true,
+            validate = { if (Code.parsePairing(it) != null) null else hint },
             onDismiss = { askUser = null },
             onSave = {
                 askUser = null
@@ -644,9 +708,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                 error = null
                 errorCode = null
                 if (mode == null) {
-                    app.startTerminal(c, pairing = it.filter(Char::isDigit))
+                    app.startTerminal(c, pairing = Code.parsePairing(it) ?: return@EditTextDialog)
                 } else {
-                    app.startSession(c, mode, pairing = it.filter(Char::isDigit), extension = extension)
+                    startScreen(c, mode, extension, Code.parsePairing(it) ?: return@EditTextDialog)
                 }
             },
         )
@@ -701,7 +765,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             title = { Text(stringResource(R.string.server)) },
             text = {
                 Column {
-                    Text(address, style = MaterialTheme.typography.bodyLarge)
+                    val label = settings.relay(address)?.label ?: address
+                    Text(label, style = MaterialTheme.typography.bodyLarge)
+                    if (label != address) Text(address, style = MaterialTheme.typography.bodySmall)
                     Spacer(Modifier.height(8.dp))
                     Text(Messages.server(ctx, server), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -734,7 +800,7 @@ private fun ServerPicker(settings: Settings, onSelect: (String) -> Unit) {
                     modifier = Modifier.semantics { this.selected = selected },
                     text = {
                         Column {
-                            val label = if (relay.server == settings.server) stringResource(R.string.server_primary) else relay.label
+                            val label = relay.label
                             Text(label)
                             if (label != relay.server) Text(relay.server, style = MaterialTheme.typography.bodySmall)
                         }
@@ -955,6 +1021,7 @@ private fun DeviceRow(
     val title = d.title().ifBlank { Code.format(d.code) }
     val action = stringResource(if (os.deviceMode == Mode.VIEW_ONLY) R.string.view_only else R.string.control)
     var menu by remember { mutableStateOf(false) }
+    var group by remember { mutableStateOf<Int?>(null) }
     Row(
         Modifier
             .fillMaxWidth()
@@ -1007,7 +1074,7 @@ private fun DeviceRow(
                 CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
             }
             else -> Box {
-                IconButton(onClick = { menu = true }) {
+                IconButton(onClick = { group = null; menu = true }) {
                     Icon(Icons.Outlined.MoreVert, "$title · ${stringResource(R.string.more)}", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
@@ -1031,33 +1098,58 @@ private fun DeviceRow(
                         )
                     }
 
-                    if (os != OsKind.IOS) item(R.string.control, Icons.Outlined.Computer) { onConnect(Mode.CONTROL) }
-                    item(R.string.view_only, Icons.Outlined.Visibility) { onConnect(Mode.VIEW_ONLY) }
-                    if (os.isComputer) item(R.string.terminal_open, Icons.Outlined.Terminal) { onConnect(null) }
-                    if (os == OsKind.WINDOWS || os == OsKind.MAC) {
-                        item(R.string.extension_mode, ImageVector.vectorResource(R.drawable.ic_extension)) { onConnect(Mode.EXTENSION) }
+                    @Composable
+                    fun heading(label: Int) {
+                        Text(stringResource(label), Modifier.padding(start = 16.dp, top = 8.dp, bottom = 4.dp),
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
                     }
-                    if (os.isComputer) HorizontalDivider()
-                    if (os == OsKind.WINDOWS || os == OsKind.MAC) {
-                        preference(R.string.device_auto_privacy, d.autoPrivacy, onAutoPrivacy)
+                    if (group != null) DropdownMenuItem(
+                        text = { Text(stringResource(R.string.home_back)) },
+                        onClick = { group = null },
+                    )
+                    @Composable
+                    fun branch(label: Int) {
+                        DropdownMenuItem(text = { Text(stringResource(label)) },
+                            trailingIcon = { Text("›") }, onClick = { group = label })
                     }
-                    if (os.isComputer) preference(R.string.device_auto_host_mute, d.autoHostMute, onAutoHostMute)
-
                     val actions = DeviceAction.forHost(os)
-                    if (actions.isNotEmpty()) HorizontalDivider()
-                    for (action in actions) {
-                        val icon = when (action) {
-                            DeviceAction.LOCK_SCREEN -> Icons.Outlined.Lock
-                            DeviceAction.RESTART -> Icons.Outlined.RestartAlt
-                            DeviceAction.SHUTDOWN, DeviceAction.POWER_MENU -> Icons.Outlined.PowerSettingsNew
+                    when (group) {
+                        R.string.home_menu_prefs -> {
+                            heading(R.string.home_menu_prefs)
+                            if (os == OsKind.WINDOWS || os == OsKind.MAC)
+                                preference(R.string.device_auto_privacy, d.autoPrivacy, onAutoPrivacy)
+                            preference(R.string.device_auto_host_mute, d.autoHostMute, onAutoHostMute)
                         }
-                        item(action.label, icon, action.destructive) { onAction(action) }
+                        R.string.home_menu_power -> {
+                            heading(R.string.home_menu_power)
+                            for (action in actions) {
+                                val icon = when (action) {
+                                    DeviceAction.LOCK_SCREEN -> Icons.Outlined.Lock
+                                    DeviceAction.RESTART -> Icons.Outlined.RestartAlt
+                                    DeviceAction.SHUTDOWN, DeviceAction.POWER_MENU -> Icons.Outlined.PowerSettingsNew
+                                }
+                                item(action.label, icon, action.destructive) { onAction(action) }
+                            }
+                        }
+                        R.string.home_menu_manage -> {
+                            heading(R.string.home_menu_manage)
+                            item(R.string.device_rename, Icons.Outlined.Edit, click = onRename)
+                            item(R.string.copy_code, Icons.Outlined.ContentCopy, click = onCopy)
+                            item(R.string.delete, Icons.Outlined.DeleteOutline, destructive = true, click = onDelete)
+                        }
+                        else -> {
+                            heading(R.string.home_menu_connect)
+                            if (os != OsKind.IOS) item(R.string.control, Icons.Outlined.Computer) { onConnect(Mode.CONTROL) }
+                            item(R.string.view_only, Icons.Outlined.Visibility) { onConnect(Mode.VIEW_ONLY) }
+                            if (os.isComputer) item(R.string.terminal_open, Icons.Outlined.Terminal) { onConnect(null) }
+                            if (os == OsKind.WINDOWS || os == OsKind.MAC)
+                                item(R.string.extension_mode, ImageVector.vectorResource(R.drawable.ic_extension)) { onConnect(Mode.EXTENSION) }
+                            HorizontalDivider()
+                            if (os.isComputer) branch(R.string.home_menu_prefs)
+                            if (actions.isNotEmpty()) branch(R.string.home_menu_power)
+                            branch(R.string.home_menu_manage)
+                        }
                     }
-
-                    HorizontalDivider()
-                    item(R.string.device_rename, Icons.Outlined.Edit, click = onRename)
-                    item(R.string.copy_code, Icons.Outlined.ContentCopy, click = onCopy)
-                    item(R.string.delete, Icons.Outlined.DeleteOutline, destructive = true, click = onDelete)
                 }
             }
         }

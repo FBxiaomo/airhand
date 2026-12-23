@@ -55,10 +55,12 @@ class HostService : Service() {
     private var projection: MediaProjection? = null
     private var capture: ScreenCapture? = null
     private var audio: AudioCapture? = null
+    private var audioAllowed = false
     private var wakeLock: PowerManager.WakeLock? = null
 
     @Volatile
     private var handle = 0L
+    private val pairingPersistence = Any()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -86,6 +88,7 @@ class HostService : Service() {
             stopSharing(getString(R.string.share_stopped_no_permission))
             return
         }
+        audioAllowed = intent.getBooleanExtra(EXTRA_AUDIO, false)
         projection = p
         // Android 14 起必须先登记回调再建虚拟显示器；用户在系统里停止录屏时这里收到通知
         p.registerCallback(object : MediaProjection.Callback() {
@@ -111,6 +114,11 @@ class HostService : Service() {
     private fun startNative() {
         val s = app.settings.value
         val saved = app.hostCodes.load()
+        val pairing = synchronized(pairingPersistence) { app.pairing.value }
+        if (pairing != null && !pairing.usable) {
+            HostState.update { it.copy(server = ServerState.Disconnected(Problem("failed", getString(R.string.pairing_secure_failed)))) }
+            return
+        }
         val cfg = JSONObject()
             .put("server", s.server)
             .put("fingerprint", s.fingerprint)
@@ -128,22 +136,22 @@ class HostService : Service() {
             // 本机的端到端加密身份：配对过的控制端靠它认出本机
             .put("identity", app.settings.identity())
             // 配对码、配对过的控制端（没有的话 Rust 生成配对码，用 pairing 事件交回来保存）
-            .put("pairing", app.pairing.value?.toJson() ?: JSONObject.NULL)
+            .put("pairing", pairing?.toJson() ?: JSONObject.NULL)
         val h = try {
             Native.hostStart(cfg.toString())
         } catch (e: IllegalArgumentException) {
-            Log.w(TAG, "can't start the host: ${e.message}")
-            HostState.update { it.copy(server = ServerState.Disconnected(Problem("failed", e.message))) }
+            Log.w(TAG, "can't start the host")
+            HostState.update { it.copy(server = ServerState.Disconnected(Problem("failed", getString(R.string.pairing_start_failed)))) }
             return
         }
-        handle = h
+        synchronized(pairingPersistence) { handle = h }
         saved?.let { c -> HostState.update { it.copy(code = c.code.toString()) } }
         thread(name = "airhand-host-events", isDaemon = true) { pump(h) }
     }
 
     private fun stopNative() {
-        val h = handle
-        handle = 0L
+        // Wait for any old connection's persistence to finish before the next host reads state.
+        val h = synchronized(pairingPersistence) { handle.also { handle = 0L } }
         if (h != 0L) Native.hostStop(h)
         audio?.release()
         audio = null
@@ -164,6 +172,19 @@ class HostService : Service() {
             when (e.optString("type")) {
                 // 输入直接交给注入线程，不经过主线程
                 "input" -> e.optJSONArray("events")?.let { InputService.inject(it) }
+                "pairing" -> {
+                    // Store from this independent event thread, not the UI thread. Rust may
+                    // be waiting for the durable attempt reservation before accepting a guess.
+                    val state = e.optJSONObject("state")
+                    val ok = synchronized(pairingPersistence) {
+                        handle == h && state != null && app.pairing.save(Pairing.parse(state))
+                    }
+                    if (e.has("persistId")) runCatching {
+                        Native.hostCall(h, JSONObject().put("op", "pairingPersisted").put("id", e.getLong("persistId")).put("ok", ok).toString())
+                    }
+                    if (!ok) main.post { if (handle == h) stopSharing(getString(R.string.pairing_secure_failed)) }
+                }
+                "pairingStorageFailed" -> main.post { if (handle == h) stopSharing(getString(R.string.pairing_secure_failed)) }
                 else -> main.post { if (handle == h) onEvent(e) }
             }
         }
@@ -206,7 +227,6 @@ class HostService : Service() {
                 // 有设备连上来了：提醒手机前的人（配对过的连上来不用谁点允许，所以要让人知道）
                 for (v in viewers) if (before[v.id] != v.viewOnly) notifyConnected(v)
             }
-            "pairing" -> e.optJSONObject("state")?.let { app.pairing.save(Pairing.parse(it)) }
             "video" -> {
                 val active = e.optBoolean("active")
                 capture?.setActive(active)
@@ -214,7 +234,11 @@ class HostService : Service() {
             }
             "audio" -> {
                 val p = projection
-                if (e.optBoolean("active") && audio == null && p != null) {
+                if (e.optBoolean("active") && !audioAllowed) {
+                    val h = handle
+                    if (h != 0L) Native.hostCall(h, JSONObject().put("op", "audio")
+                        .put("failure", getString(R.string.home_audio_disabled)).toString())
+                } else if (e.optBoolean("active") && audio == null && p != null) {
                     audio = AudioCapture(this, p, { handle }) { failure ->
                         val h = handle
                         if (h != 0L) Native.hostCall(h, JSONObject().put("op", "audio").put("failure", failure ?: JSONObject.NULL).toString())
@@ -397,6 +421,7 @@ class HostService : Service() {
         private const val CONNECTION_NOTIFICATION = 1000
         private const val EXTRA_RESULT_CODE = "resultCode"
         private const val EXTRA_DATA = "data"
+        private const val EXTRA_AUDIO = "shareDeviceAudio"
         private const val CHANNEL = "sharing"
         private const val NOTIFICATION_ID = 1
 
@@ -404,11 +429,12 @@ class HostService : Service() {
         private var instance: HostService? = null
 
         /** 用户同意了屏幕录制：开始共享 */
-        fun start(context: Context, resultCode: Int, data: Intent) {
+        fun start(context: Context, resultCode: Int, data: Intent, shareAudio: Boolean) {
             val i = Intent(context, HostService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_DATA, data)
+                .putExtra(EXTRA_AUDIO, shareAudio)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(i) else context.startService(i)
         }
 

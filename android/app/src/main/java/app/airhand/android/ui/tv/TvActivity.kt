@@ -78,6 +78,7 @@ import app.airhand.android.core.Native
 import app.airhand.android.core.UpdateChannel
 import app.airhand.android.core.UpdateState
 import app.airhand.android.data.AppLanguage
+import app.airhand.android.data.Relay
 import app.airhand.android.data.SavedDevice
 import app.airhand.android.core.RoutePolicy
 import app.airhand.android.data.SettingsStore
@@ -142,6 +143,7 @@ private fun TvHome(onSettings: () -> Unit) {
     var deleting by remember { mutableStateOf<SavedDevice?>(null) }
     // 对方要配对码（或者对方的身份变了，要重新配对）：数字键盘输入的是这个控制码的配对码
     var pairingFor by remember { mutableStateOf<String?>(null) }
+    var pairingText by remember { mutableStateOf(false) }
     // 每台设备卡片的焦点：删掉一台之后把焦点放到旁边那一台上（不然焦点丢了，遥控器按不动）
     val cardFocus = remember { HashMap<String, FocusRequester>() }
     var refocus by remember { mutableStateOf<String?>(null) }
@@ -172,11 +174,11 @@ private fun TvHome(onSettings: () -> Unit) {
     fun connect(c: String) {
         // 输入的是配对码：带着它连刚才那台
         pairingFor?.let { target ->
-            if (c.length != 6) return
+            val valid = Code.parsePairing(c) ?: return
             pairingFor = null
             error = null
             code = ""
-            app.startSession(target, RemoteSession.Mode.TV, pairing = c)
+            app.startSession(target, RemoteSession.Mode.TV, pairing = valid)
             return
         }
         val parsed = Code.parse(c) ?: run {
@@ -293,6 +295,9 @@ private fun TvHome(onSettings: () -> Unit) {
                 modifier = Modifier.padding(top = 6.dp).height(22.dp),
             )
             Spacer(Modifier.height(6.dp))
+            if (pairingFor != null) {
+                TextButton(onClick = { pairingText = true }) { Text(stringResource(R.string.pairing_full_entry)) }
+            }
             // 数字键盘
             val rows = listOf("123", "456", "789")
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -351,6 +356,17 @@ private fun TvHome(onSettings: () -> Unit) {
                 Text(stringResource(R.string.tv_device_delete_hint), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
             }
         }
+    }
+
+    if (pairingText && pairingFor != null) {
+        val hint = stringResource(R.string.pairing_hint)
+        EditTextDialog(
+            title = stringResource(R.string.pairing_title), initial = "",
+            keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, secret = true,
+            validate = { if (Code.parsePairing(it) != null) null else hint },
+            onDismiss = { pairingText = false },
+            onSave = { pairingText = false; connect(it) },
+        )
     }
 
     deleting?.let { d ->
@@ -502,6 +518,7 @@ private fun TvSettings(onBack: () -> Unit) {
     val ctx = LocalContext.current
     val s = app.settings.value
     var server by remember { mutableStateOf(s.server) }
+    var serverName by remember { mutableStateOf(s.serverName) }
     var route by remember { mutableStateOf(s.route) }
     var fp by remember { mutableStateOf(s.fingerprint) }
     var name by remember { mutableStateOf(s.deviceName) }
@@ -543,6 +560,11 @@ private fun TvSettings(onBack: () -> Unit) {
             modifier = if (focusUpdate) Modifier else Modifier.focusRequester(first),
         ) { server = it }
         TvTextSetting(
+            title = stringResource(R.string.server_name),
+            value = serverName,
+            supporting = stringResource(R.string.server_name_hint),
+        ) { serverName = Relay.normalizeName(it) }
+        TvTextSetting(
             title = stringResource(R.string.server_fingerprint),
             value = fp,
             emptyText = stringResource(R.string.fingerprint_none),
@@ -580,7 +602,7 @@ private fun TvSettings(onBack: () -> Unit) {
                 wide = true,
             ) {
                 app.updateSettings {
-                    it.withRelay(it.server, server, fp).copy(route = route, deviceName = name.trim())
+                    it.withRelay(it.server, server, fp, serverName).copy(route = route, deviceName = name.trim())
                 }
                 if (language != currentLanguage) app.language = language
                 onBack()

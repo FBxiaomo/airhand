@@ -8,7 +8,7 @@
 use std::sync::{Arc, LazyLock};
 use tokio::sync::watch;
 
-use airhand_link::host::{Admitted, Gate, Pairing, PairingState, PairingStore};
+use airhand_link::host::{Admitted, Gate, Pairing, PairingMode, PairingState, PairingStore};
 use airhand_link::secure::{Identity, PairingAttempt, hex};
 use airhand_proto::handshake::PublicKey;
 use tracing::{info, warn};
@@ -30,19 +30,41 @@ struct ConfigStore(StatusHub);
 
 impl PairingStore for ConfigStore {
     fn changed(&self, state: &PairingState) {
-        if let Err(e) = config::save_pairing_state(state) {
-            warn!("can't save the pairing state: {e:#}");
+        let _ = self.persist(state);
+    }
+
+    fn persist(&self, state: &PairingState) -> bool {
+        if config::save_pairing_state(state).is_err() {
+            warn!("cannot persist pairing policy or reservation");
+            self.0.send_if_modified(|s| {
+                let changed = !s.host.pairing_storage_failed;
+                s.host.pairing_storage_failed = true;
+                changed
+            });
+            return false;
         }
+        self.0.send_if_modified(|s| {
+            let changed = s.host.pairing_storage_failed;
+            s.host.pairing_storage_failed = false;
+            changed
+        });
         publish(&self.0, state);
+        true
     }
 }
 
 fn publish(hub: &StatusHub, state: &PairingState) {
-    let pairing = Some(state.code.clone());
+    let pairing = state.mode.temporary().then(|| state.code.clone());
     let (locked, paired) = (state.locked, state.paired.len());
     hub.send_if_modified(|s| {
-        let changed =
-            s.host.pairing != pairing || s.host.pairing_locked != locked || s.host.paired != paired;
+        let mode = Some(state.mode);
+        let has_custom = state.custom.is_some();
+        let changed = s.host.pairing != pairing || s.host.pairing_locked != locked || s.host.paired != paired
+            || s.host.pairing_mode != mode || s.host.has_custom_pairing != has_custom
+            || s.host.custom_pairing_supported != cfg!(windows);
+        s.host.pairing_mode = mode;
+        s.host.has_custom_pairing = has_custom;
+        s.host.custom_pairing_supported = cfg!(windows);
         s.host.pairing = pairing;
         s.host.pairing_locked = locked;
         s.host.paired = paired;
@@ -82,6 +104,22 @@ impl DesktopGate {
     /// 本机用户换一个配对码（托盘菜单）：暂停的配对也随之恢复。配对过的控制端不受影响
     pub fn new_pairing_code(&self) {
         self.pairing.new_code();
+    }
+
+    pub fn set_pairing_mode(&self, mode: PairingMode, custom: Option<&str>) -> bool {
+        // Do not allow any currently admitted remote controller to alter local pairing credentials
+        // by operating the local UI during assistance.
+        if !self.hub.borrow().host.controllers.is_empty() { return false; }
+        if mode.fixed() && !cfg!(windows) { return false; }
+        self.pairing.set_mode(mode, custom)
+    }
+
+    /// Called only by an explicit authenticated local settings request.
+    pub fn reveal_custom_pairing(&self) -> Option<String> {
+        if !self.hub.borrow().host.controllers.is_empty() { return None; }
+        let state = self.pairing.state();
+        if state.locked || !state.mode.fixed() { return None; }
+        state.custom
     }
 
     /// 忘掉所有配对过的控制端（托盘菜单）：它们下次要重新输入配对码
@@ -152,6 +190,10 @@ impl Gate for DesktopGate {
 
     fn begin_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
         self.pairing.begin()
+    }
+
+    fn begin_custom_pairing(&self) -> Option<Box<dyn PairingAttempt + '_>> {
+        self.pairing.begin_custom()
     }
 
     fn is_known(&self, key: &PublicKey) -> bool {

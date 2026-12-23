@@ -653,6 +653,13 @@ test("local file offers isolate identical names across sessions and revoke late 
   assert.deepEqual(body(), []);
   request(a.provider, 4); await tick(); assert.deepEqual(body(), []);
   request(b.provider, 5); await tick(); assert.deepEqual(body(), [22]);
+  const revoked = await offer(1, 55, true);
+  request(revoked.provider, 7);
+  const revoke = h.link.command({ cmd: "clipboardCleared", sid: 1 });
+  h.text({ type: "reply", id: h.sent().at(-1).id, ok: null });
+  await revoke;
+  revoked.release(); await tick(); assert.deepEqual(body(), []);
+  request(b.provider, 8); await tick(); assert.deepEqual(body(), [22]);
   const stale = await offer(2, 44, true);
   request(stale.provider, 6);
   const count = h.posted.filter((x) => x.t === "binary").length;

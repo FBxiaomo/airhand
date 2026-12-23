@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="session_stats_format">Stats format</string>
+    <string name="session_stats_compact">Latency only</string>
+    <string name="session_stats_full">Full</string>
+    <string name="session_mod_once">Enabled once</string>
+    <string name="session_mod_locked">Locked</string>
+    <string name="session_mod_off">Off</string>
+    <string name="session_nav_hint">In the menu: Back, Home and Recents</string>
+    <string name="session_nav_guide">Navigation keys in the menu</string>
+    <string name="session_keys_basic">Essentials</string>
+    <string name="session_keys_navigation">Navigation</string>
+    <string name="session_keys_function">Function keys</string>
+    <string name="session_stats_hint">Show connection information over the remote screen</string>
+</resources>

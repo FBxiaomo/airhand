@@ -247,13 +247,13 @@ internal fun languageName(language: AppLanguage): String = stringResource(
 
 /**
  * 6 位控制码输入框：六个格子，只能输入数字，可以粘贴"123 456"这样的文本。
- * 输满 6 位时调用 [onComplete]。
+ * 仅在用户主动确认时调用 [onSubmit]。
  */
 @Composable
 fun CodeInput(
     value: String,
     onValueChange: (String) -> Unit,
-    onComplete: (String) -> Unit,
+    onSubmit: (String) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     isError: Boolean = false,
@@ -270,13 +270,12 @@ fun CodeInput(
             tfv = TextFieldValue(digits, TextRange(digits.length))
             if (digits != old) {
                 onValueChange(digits)
-                if (digits.length == 6) onComplete(digits)
             }
         },
         enabled = enabled,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { if (value.length == 6) onComplete(value) }),
+        keyboardActions = KeyboardActions(onGo = { if (value.length == 6) onSubmit(value) }),
         cursorBrush = SolidColor(Color.Transparent),
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.Transparent),
         modifier = modifier.focusRequester(focusRequester),
@@ -331,6 +330,8 @@ fun EditTextDialog(
     singleLine: Boolean = true,
     keyboardType: KeyboardType = KeyboardType.Text,
     confirmLabel: String = stringResource(R.string.save),
+    secret: Boolean = false,
+    reason: String? = null,
 ) {
     var text by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
     val error = validate(text.text)
@@ -340,14 +341,16 @@ fun EditTextDialog(
         title = { Text(title) },
         text = {
             Column {
+                if (reason != null) Text(reason, Modifier.padding(bottom = 10.dp), style = MaterialTheme.typography.bodyMedium)
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
                     label = label?.let { { Text(it) } },
                     placeholder = placeholder?.let { { Text(it) } },
                     singleLine = singleLine,
-                    isError = error != null,
-                    supportingText = (error ?: supporting)?.let { { Text(it) } },
+                    isError = error != null && text.text.isNotEmpty(),
+                    supportingText = (error?.takeIf { text.text.isNotEmpty() } ?: supporting)?.let { { Text(it) } },
+                    visualTransformation = if (secret) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { if (error == null) onSave(text.text) }),
                     modifier = Modifier.fillMaxWidth().focusRequester(focus),

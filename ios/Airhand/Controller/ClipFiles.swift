@@ -11,20 +11,16 @@ enum ClipFiles {
         return d
     }
 
-    static func received(key: Int64, items: [JSON]) {
-        Native.filesReady(key)
-        AppModel.shared.show(L.t("files_received", items.count), action: L.t("files_save")) {
-            save(key: key, items: items)
-        }
-    }
-
     static func save(key: Int64, items: [JSON]) {
         AppModel.shared.show(L.t("files_saving"))
         DispatchQueue.global(qos: .userInitiated).async {
             var failed: [String] = []
             for item in items {
                 let path = item.strings("path")
-                guard let name = path.last else { continue }
+                guard let name = path.last, !name.isEmpty, name != ".", name != "..",
+                      !name.contains("/"), !name.contains("\0") else {
+                    failed.append("—"); continue
+                }
                 do {
                     try saveEntry(key: key, path: path, kind: item.str("kind") ?? "file", size: item.int("size") ?? 0,
                                   mtime: item.int("mtime"), to: folder.appendingPathComponent(unique(name)))

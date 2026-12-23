@@ -634,7 +634,16 @@ impl SessionUi for ConsoleUi {
     }
 }
 
-type RemoteFiles = Arc<Mutex<HashMap<(u32, u32), Arc<tokio::sync::Mutex<RemoteFile>>>>>;
+// A renderer-assigned handle must never be re-used for another offer or file.
+struct RemoteReadBinding {
+    offer_key: u64,
+    path: Vec<String>,
+    size: u64,
+    mtime: Option<u64>,
+    file: Arc<tokio::sync::Mutex<RemoteFile>>,
+    canceled: tokio::sync::watch::Sender<bool>,
+}
+type RemoteFiles = Arc<Mutex<HashMap<(u32, u32), RemoteReadBinding>>>;
 
 struct Console {
     svc: Arc<ControllerService>,
@@ -919,7 +928,8 @@ impl Console {
                 let out = self.out.clone();
                 self.tasks.spawn(async move {
                     let (entries, error) = match offer.list(&path, recursive).await {
-                        Ok(e) => (e, None),
+                        Ok(e) if offer.is_current() => (e, None),
+                        Ok(_) => (Vec::new(), Some(FileError::Expired)),
                         Err(e) => (Vec::new(), Some(e)),
                     };
                     out.reply(
@@ -940,31 +950,57 @@ impl Console {
                 offset,
                 len,
             } => {
+                let offer = self.svc.remote_files(sid, clip);
                 let opened = {
                     let mut remote = self.remote.lock().unwrap();
-                    match remote.get(&(sid, file)) {
-                        Some(f) => Ok(f.clone()),
-                        None => self.svc.remote_files(sid, clip).map(|o| {
-                            let f = Arc::new(tokio::sync::Mutex::new(o.open(path, size, mtime)));
-                            remote.insert((sid, file), f.clone());
-                            f
-                        }),
+                    match &offer {
+                        Ok(o) => match remote.entry((sid, file)) {
+                            std::collections::hash_map::Entry::Occupied(entry) => {
+                                let old = entry.get();
+                                if old.offer_key != o.key() || old.path != path || old.size != size || old.mtime != mtime {
+                                    None
+                                } else {
+                                    Some((old.file.clone(), old.canceled.subscribe()))
+                                }
+                            }
+                            std::collections::hash_map::Entry::Vacant(entry) => {
+                                let (canceled, rx) = tokio::sync::watch::channel(false);
+                                let f = Arc::new(tokio::sync::Mutex::new(o.open(path.clone(), size, mtime)));
+                                entry.insert(RemoteReadBinding { offer_key: o.key(), path, size, mtime, file: f.clone(), canceled });
+                                Some((f, rx))
+                            }
+                        },
+                        Err(_) => {
+                            if let Some(old) = remote.remove(&(sid, file)) { old.canceled.send_replace(true); }
+                            None
+                        }
                     }
                 };
                 let out = self.out.clone();
                 self.tasks.spawn(async move {
-                    let Ok(f) = opened else {
+                    let (Ok(o), Some((f, mut canceled))) = (offer, opened) else {
                         let _ =
                             out.push(WsMessage::Binary(file_message(r, Err(FileError::Expired))));
                         return;
                     };
-                    let mut f = f.lock().await;
+                    let mut f = tokio::select! {
+                        guard = f.lock() => guard,
+                        _ = canceled.wait_for(|v| *v) => return,
+                    };
+                    if !o.is_current() || *canceled.borrow() {
+                        let _ = out.push(WsMessage::Binary(file_message(r, Err(FileError::Expired))));
+                        return;
+                    }
                     f.seek(offset);
                     let mut buf = vec![0u8; len.min(FILE_CHUNK) as usize];
                     let mut got = 0;
                     let mut error = None;
                     while got < buf.len() {
-                        match f.read(&mut buf[got..]).await {
+                        let read = tokio::select! {
+                            result = f.read(&mut buf[got..]) => result,
+                            _ = canceled.wait_for(|v| *v) => return,
+                        };
+                        match read {
                             Ok(0) => break,
                             Ok(n) => got += n,
                             Err(e) => {
@@ -973,7 +1009,9 @@ impl Console {
                             }
                         }
                     }
+                    if *canceled.borrow() { return; }
                     let msg = match error {
+                        _ if !o.is_current() => file_message(r, Err(FileError::Expired)),
                         Some(e) => file_message(r, Err(e)),
                         None => file_message(r, Ok(&buf[..got])),
                     };
@@ -982,7 +1020,9 @@ impl Console {
                 return;
             }
             Call::RemoteClose { sid, file } => {
-                self.remote.lock().unwrap().remove(&(sid, file));
+                if let Some(old) = self.remote.lock().unwrap().remove(&(sid, file)) {
+                    old.canceled.send_replace(true);
+                }
                 Ok(Value::Null)
             }
             Call::Session(c) => self.svc.command(c).map(|()| Value::Null),

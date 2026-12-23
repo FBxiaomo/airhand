@@ -55,6 +55,46 @@ class RelaysTest {
         assertEquals(old, removed.withTrust("[::1]:4433", b))
     }
 
+    @Test fun sharingServerLabelPersistsWithoutChangingSelectionTrustOrConnection() {
+        val old = Settings.parse(JSONObject().put("server", home).put("fingerprint", "")
+            .put("trustedServer", home).put("trustedFp", a))
+        assertEquals(home, old.primaryRelay.label)
+        val before = old.withRelay(null, work, "", "Work").withTrust(work, b)
+        val edited = before.withRelay(home, home, "", " Home office ")
+        assertEquals("Home office", edited.primaryRelay.label)
+        assertEquals(edited.primaryRelay, edited.relay(home))
+        assertEquals(before.selectedRelay, edited.selectedRelay)
+        assertEquals(before.primaryRelay.remembered, edited.primaryRelay.remembered)
+        assertEquals(a, edited.trustedFp)
+        assertFalse(before.primaryRelay.needsRestart(edited.primaryRelay))
+        assertEquals(edited, Settings.parse(edited.toJson()))
+        val selected = edited.selectRelay(home)
+        assertEquals("Home office", selected.selectedRelay.label)
+        assertEquals(edited, selected.selectRelay(work))
+        assertEquals(edited, edited.withRelay(home, home, ""))
+        val cleared = edited.withRelay(home, home, "", "")
+        assertEquals(home, cleared.primaryRelay.label)
+        assertFalse(edited.primaryRelay.needsRestart(cleared.primaryRelay))
+        assertEquals(before, cleared)
+    }
+
+    @Test fun labelOnlyEditPreservesLegacyPinnedFingerprintAndLatestLearnedTrust() {
+        val formatted = List(32) { "AB" }.joinToString(":")
+        val pinned = Settings(server = home, fingerprint = formatted)
+        val renamed = pinned.withRelay(home, home, formatted, " Home ")
+        assertEquals("Home", renamed.primaryRelay.label)
+        assertEquals(formatted, renamed.fingerprint)
+        assertFalse(pinned.primaryRelay.needsRestart(renamed.primaryRelay))
+        val pending = Settings(server = home, fingerprint = "")
+        val learned = pending.withTrust(home, a)
+        assertEquals(learned.copy(serverName = "Renamed"), learned.withRelay(home, home, "", "Renamed"))
+        val changed = renamed.withRelay(home, "new:4433", "", "New")
+        assertEquals("New", changed.primaryRelay.label)
+        assertEquals("new:4433", changed.server)
+        assertNull(changed.learnedFp)
+        assertTrue(renamed.primaryRelay.needsRestart(changed.primaryRelay))
+    }
+
     @Test fun rejectDuplicateInvalidAndDamagedServers() {
         val settings = Settings(server = home).withRelay(null, work, "")
         for (address in listOf(" HOME:4433", "Work:4433", "r:0", "r:+80", "a b:1", "2001:db8::1:123", "no-port")) {

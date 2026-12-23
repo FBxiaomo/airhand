@@ -66,6 +66,41 @@ struct SessionOverlay: View {
     }
 }
 
+/// Only real session measurements; missing RTT is an em dash, never 0.
+struct SessionHUD: View {
+    let session: RemoteSession
+    let app: AppModel
+
+    private var values: [String] {
+        let stats = session.stats
+        let ping = stats?.rttMs.map { "\(Int($0.rounded())) ms" } ?? "— ms"
+        if app.settings.compactHUD { return [ping] }
+        var values = [ping]
+        if let s = stats {
+            values.append("\(Int(s.fps.rounded())) fps")
+            values.append(String(format: "%.1f Mbps", s.kbps / 1000))
+            if s.width > 0 && s.height > 0 { values.append("\(s.width)×\(s.height)") }
+            values.append(L.t(s.direct ? "path_direct" : "path_relayed"))
+        }
+        if let codec = session.encoder?.codec.short { values.append(codec) }
+        return values
+    }
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            if app.settings.sessionHUD, session.phase == .live {
+                Text(values.joined(separator: " · "))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.black.opacity(0.58), in: RoundedRectangle(cornerRadius: 7))
+                    .accessibilityLabel(L.t("session_details") + ": " + values.joined(separator: ", "))
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .allowsHitTesting(false)
+    }
+}
+
 /// 画面顶上的提示：被控端的问题（缺权限、采集失败）、只能看、剪贴板来了这类短提示
 struct SessionBanner: View {
     let session: RemoteSession
@@ -92,8 +127,9 @@ struct SessionBanner: View {
                     Text(t.text).font(.footnote.weight(.medium)).foregroundStyle(.white)
                     if let a = t.action {
                         Button(a) {
-                            app.toastAction?()
+                            let action = app.toastAction
                             app.toast = nil
+                            action?()
                         }.font(.footnote.weight(.bold)).foregroundStyle(Theme.c3)
                     }
                 }
@@ -102,7 +138,7 @@ struct SessionBanner: View {
                 .transition(.move(edge: .top).combined(with: .opacity))
                 .task(id: t.id) {
                     try? await Task.sleep(for: .seconds(t.action == nil ? 2.4 : 6))
-                    if app.toast?.id == t.id { withAnimation { app.toast = nil } }
+                    if !Task.isCancelled, app.toast?.id == t.id { withAnimation { app.toast = nil } }
                 }
             }
             ForEach(lines, id: \.0) { k, text, color in
@@ -126,7 +162,7 @@ struct SessionBanner: View {
     }
 }
 
-/// 控制手机时画面下方的返回 / 主页 / 最近任务
+/// 控制手机时菜单中的返回 / 主页 / 最近任务
 struct NavKeysBar: View {
     let keys: [SystemAction]
     let action: (SystemAction) -> Void
@@ -144,8 +180,7 @@ struct NavKeysBar: View {
             }
         }
         .frame(height: 52)
-        .frame(maxHeight: .infinity, alignment: .top)
-        .background(Color.black)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func key(_ icon: String, _ a: SystemAction) -> some View {
@@ -192,6 +227,7 @@ struct KeyBar: View {
                                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                                     state.toggle(m)
                                 }
+                                .accessibilityValue(L.t(st == .locked ? "modifier_locked" : (st == .once ? "modifier_once" : "off")))
                             } else {
                                 keyButton(KeyMap.label(k, os: os), highlight: .off) {
                                     UIImpactFeedbackGenerator(style: .light).impactOccurred(intensity: 0.6)
@@ -211,7 +247,7 @@ struct KeyBar: View {
                 }
                 Button(action: hide) {
                     Image(systemName: "keyboard.chevron.compact.down").font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.white).frame(width: 46, height: 40)
+                        .foregroundStyle(.white).frame(width: 46, height: 44)
                 }
                 .accessibilityLabel(L.t("hide_keyboard"))
             }
@@ -224,7 +260,7 @@ struct KeyBar: View {
     private func keyButton(_ label: String, highlight: KeyboardState.Sticky, _ f: @escaping () -> Void) -> some View {
         Button(action: f) {
             Text(label).font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                .frame(minWidth: 42, minHeight: 36).padding(.horizontal, 6)
+                .frame(minWidth: 44, minHeight: 44).padding(.horizontal, 6)
                 .background(
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(highlight == .off ? Color.white.opacity(0.12) : (highlight == .locked ? Theme.c2 : Theme.c2.opacity(0.55)))
@@ -337,7 +373,7 @@ struct ShortcutInputPanel: View {
                         _ perform: @escaping () -> Void) -> some View {
         Button(action: perform) {
             Image(systemName: icon).font(.system(size: 15, weight: .medium))
-                .frame(width: 36, height: 40).contentShape(Rectangle())
+                .frame(width: 44, height: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)

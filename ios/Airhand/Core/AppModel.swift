@@ -56,6 +56,13 @@ final class AppModel {
     func terminal(onSelectedServer code: String) -> TerminalSession? {
         terminals.first { $0.server == controller.address && $0.code == code }
     }
+    struct SessionSwitch: Identifiable {
+        let id = UUID()
+        let from: String
+        let to: String
+        let accept: () -> Void
+    }
+    var pendingSwitch: SessionSwitch?
     var connectError: String?
     /// 对方要求配对码：弹出对话框
     var pairingFor: PairingRequest?
@@ -180,12 +187,22 @@ final class AppModel {
 
     /// 连接一台设备（首页输入的控制码、我的设备、配对码对话框）。连接过程留在首页，连上了才进入远程画面
     func connect(code: String, pairing: String? = nil, forgetKey: Bool = false, viewOnly: Bool? = nil,
-                 extensionSize: ExtensionResolution? = nil) {
+                 extensionSize: ExtensionResolution? = nil, replacing approved: RemoteSession? = nil) {
         let only = extensionSize == nil && (viewOnly ?? settings.preferViewOnly)
         if let s = session {
             if s.server == controller.address, s.code == code, s.requestedViewOnly == only, s.extensionSize == extensionSize,
                pairing == nil, s.phase.isActive {
                 if s.phase == .live { showingSession = true }
+                return
+            }
+            if s.phase.isActive && approved !== s {
+                let server = controller.address
+                pendingSwitch = SessionSwitch(from: s.hostName.isEmpty ? Code.format(s.code) : s.hostName,
+                                              to: Code.format(code)) { [weak self, weak s] in
+                    guard let self, let s, self.session === s, self.controller.address == server else { return }
+                    self.connect(code: code, pairing: pairing, forgetKey: forgetKey, viewOnly: viewOnly,
+                                 extensionSize: extensionSize, replacing: s)
+                }
                 return
             }
             s.close()

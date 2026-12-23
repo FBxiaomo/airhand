@@ -35,6 +35,8 @@ class SessionMenuTest {
         val desktop = sessionPages(Mode.CONTROL, OsKind.WINDOWS, displays = 2, gamepads = true)
         assertFalse(SessionTab.KEYS in desktop)
         assertEquals(listOf(SessionPage.GAME, SessionPage.GAMEPADS), desktop[SessionTab.GAME])
+        assertEquals(listOf(SessionPage.FILES), desktop[SessionTab.FILES])
+        assertFalse(SessionTab.FILES in sessionPages(Mode.TV, OsKind.WINDOWS, 1, false))
         assertTrue(SessionTab.HELP in desktop)
     }
 }

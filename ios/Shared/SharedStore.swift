@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// App 和屏幕广播扩展共用的存储：都在 App Group 的共享目录里（没有 App Group 时退回 App 自己的目录，
 /// 例如没签名的调试构建；那样扩展读不到，共享本机就用不了）。只有这台设备上 Airhand 自己的两个进程能读，
@@ -63,6 +64,8 @@ enum SharedStore {
 /// 设置（App 和扩展都读；只有 App 写）
 struct AppSettings: Codable, Equatable {
     var server: String = BuildDefaults.server
+    /// 共享本机所用连接的备注名；独立于地址、TLS 信任和控制码。
+    var serverName: String = ""
     var route: RoutePolicy = .auto
     var fingerprint: String = BuildDefaults.fingerprint
     /// 第一次连上服务器时记下的证书指纹（指纹留空时）
@@ -77,6 +80,8 @@ struct AppSettings: Codable, Equatable {
     var codec: String = ""
     /// auto / trackpad / touch
     var touchMode: String = "auto"
+    var sessionHUD = false
+    var compactHUD = false
     var followPhoneOrientation: Bool = false
     var audio: Bool = true
     var avSync: Bool = false
@@ -102,6 +107,7 @@ struct AppSettings: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = AppSettings()
         server = ((try? c.decode(String.self, forKey: .server)) ?? d.server).trimmingCharacters(in: .whitespacesAndNewlines)
+        serverName = Relay.normalizedName((try? c.decode(String.self, forKey: .serverName)) ?? d.serverName)
         route = (try? c.decode(RoutePolicy.self, forKey: .route)) ?? d.route
         fingerprint = (try? c.decode(String.self, forKey: .fingerprint)) ?? d.fingerprint
         trustServer = try? c.decode(String.self, forKey: .trustServer)
@@ -113,6 +119,8 @@ struct AppSettings: Codable, Equatable {
         preset = (try? c.decode(String.self, forKey: .preset)) ?? d.preset
         codec = (try? c.decode(String.self, forKey: .codec)) ?? d.codec
         touchMode = (try? c.decode(String.self, forKey: .touchMode)) ?? d.touchMode
+        sessionHUD = (try? c.decode(Bool.self, forKey: .sessionHUD)) ?? d.sessionHUD
+        compactHUD = (try? c.decode(Bool.self, forKey: .compactHUD)) ?? d.compactHUD
         followPhoneOrientation = (try? c.decode(Bool.self, forKey: .followPhoneOrientation)) ?? d.followPhoneOrientation
         audio = (try? c.decode(Bool.self, forKey: .audio)) ?? d.audio
         avSync = (try? c.decode(Bool.self, forKey: .avSync)) ?? d.avSync
@@ -194,6 +202,7 @@ struct HostLive: Codable, Equatable {
     var serverProblem: String? = nil
     var code: Int? = nil
     var pairingCode: String? = nil
+    var pairingMode: String? = nil
     var pairingLocked = false
     var pairedCount = 0
     var viewers: [Viewer] = []
@@ -220,20 +229,129 @@ struct HostCommand: Codable {
 }
 
 /// 配对状态（Rust 的 PairingState：`{code, locked, paired:[{key,name,since}]}`），原样存着
-enum PairingFile {
-    static func load() -> JSON? { SharedStore.readRaw(SharedStore.pairingFile) }
-    static func save(_ state: Any) { SharedStore.writeRaw(SharedStore.pairingFile, state) }
-    static var pairedCount: Int { (load()?.arr("paired") ?? []).count }
+enum PairingMode: String, CaseIterable, Identifiable {
+    case temporary, custom, both
+    var id: String { rawValue }
+    static func of(_ raw: String?) -> Self { Self(rawValue: raw ?? "") ?? .temporary }
+    var titleKey: String {
+        switch self {
+        case .temporary: "pairing_mode_temporary"
+        case .custom: "pairing_mode_custom"
+        case .both: "pairing_mode_both"
+        }
+    }
+}
 
-    /// 忘掉配对过的设备（没在共享时直接改文件）
-    static func forgetPaired() {
-        guard var s = load() else { return }
-        s["paired"] = [Any]()
-        save(s)
+/// The App Group is also an iOS Keychain access group, allowing the broadcast extension
+/// to use the fixed code without storing it in JSON or passing it via IPC files.
+/// Failure to access the configured group is an error, never a cleartext fallback.
+private enum FixedPairingSecret {
+    static var query: [String: Any] {
+        var q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "app.airhand.ios.fixed-pairing",
+            kSecAttrAccount as String: "v1",
+        ]
+        if SharedStore.hasGroup { q[kSecAttrAccessGroup as String] = SharedStore.group }
+        return q
+    }
+    static func load() -> String? {
+        var q = query
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+    static func set(_ value: String?) -> Bool {
+        guard let value else {
+            let status = SecItemDelete(query as CFDictionary)
+            return status == errSecSuccess || status == errSecItemNotFound
+        }
+        let data = Data(value.utf8)
+        let status = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return true }
+        guard status == errSecItemNotFound else { return false }
+        var q = query
+        q[kSecValueData as String] = data
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    }
+}
+
+enum PairingFile {
+    private static func metadata() -> JSON? { SharedStore.readRaw(SharedStore.pairingFile) }
+    static var mode: PairingMode { PairingMode.of(metadata()?.str("mode")) }
+    static var custom: String? { mode == .temporary ? nil : FixedPairingSecret.load().flatMap(Code.customPairing) }
+    static var usable: Bool { mode == .temporary || custom != nil }
+
+    /// Only for handing trusted local state to Rust in memory; never log this object.
+    static func load() -> JSON? {
+        guard var state = metadata() else { return nil }
+        state.removeValue(forKey: "custom")
+        if let value = custom { state["custom"] = value }
+        return state
+    }
+    @discardableResult
+    static func save(_ state: Any) -> Bool {
+        guard var s = state as? JSON else { return false }
+        let mode = PairingMode.of(s.str("mode"))
+        let previous = FixedPairingSecret.load()
+        let value = mode == .temporary ? nil : s.str("custom").flatMap(Code.customPairing)
+        guard mode == .temporary || value != nil else { return false }
+        if value != previous, !FixedPairingSecret.set(value) { return false }
+        s.removeValue(forKey: "custom")
+        guard writeMetadata(s) else {
+            if value != previous { _ = FixedPairingSecret.set(previous) }
+            return false
+        }
+        return true
+    }
+    private static func writeMetadata(_ state: JSON) -> Bool {
+        guard let data = try? JSONSerialization.data(withJSONObject: state) else { return false }
+        do {
+            let url = SharedStore.url(SharedStore.pairingFile)
+            try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            let handle = try FileHandle(forWritingTo: url)
+            defer { try? handle.close() }
+            try handle.synchronize()
+            return true
+        } catch { return false }
+    }
+    static var pairedCount: Int { (metadata()?.arr("paired") ?? []).count }
+
+    @discardableResult
+    static func setMode(_ next: PairingMode, replacement: String? = nil) -> Bool {
+        guard HostLive.load()?.isLive != true else { return false }
+        var state = load() ?? ["paired": [Any]()]
+        let value = next == .temporary ? nil : Code.customPairing(replacement ?? custom ?? "")
+        guard next == .temporary || value != nil else { return false }
+        state["mode"] = next.rawValue
+        state["code"] = String(format: "%06d", Int.random(in: 0..<1_000_000))
+        state["locked"] = false
+        state["spent"] = 0
+        state["custom"] = value
+        return save(state)
     }
 
-    /// 换一个配对码：下次开始共享时由 Rust 生成
-    static func reset() { SharedStore.remove(SharedStore.pairingFile) }
+    /// Forgetting peers does not require reading or changing the OS-protected secret.
+    static func forgetPaired() {
+        guard var s = metadata() else { return }
+        s["paired"] = [Any]()
+        _ = writeMetadata(s)
+    }
+
+    /// Reset the temporary code and trusted list, not the configured fixed-code policy.
+    static func reset() {
+        if var s = metadata() {
+            s["paired"] = [Any]()
+            s["code"] = String(format: "%06d", Int.random(in: 0..<1_000_000))
+            s["locked"] = false
+            s["spent"] = 0
+            _ = writeMetadata(s)
+        }
+    }
 }
 
 /// 进程之间的通知（Darwin notify）：只是“有变化了，去读文件”

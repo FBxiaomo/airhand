@@ -72,6 +72,8 @@ pub struct AgentStatus {
     #[serde(default)]
     pub server: Option<crate::config::ServerChoice>,
     #[serde(default)]
+    pub server_name: Option<String>,
+    #[serde(default)]
     pub relays: Vec<crate::config::relays::Relay>,
     /// 被控服务器选择（单独用哪台被控、控制和被控是否共用同一台）。托盘的控制台跟着它
     #[serde(default)]
@@ -82,7 +84,29 @@ pub struct AgentStatus {
 #[serde(untagged)]
 enum FromAgent {
     Status(Box<AgentStatus>),
+    // Pairing reply has a required field and must precede the optional Terminal reply
+    // in the untagged enum; otherwise serde could swallow a fixed-code response.
+    Pairing { pairing_reply: PairingReply },
     Terminal { output: Option<TerminalChunk> },
+}
+
+/// Fixed pairing credential is never included in Debug or status.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase")]
+pub enum PairingOperation {
+    Set { mode: crate::config::PairingMode, custom: Option<String> },
+    Reveal,
+}
+impl std::fmt::Debug for PairingOperation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self { Self::Set { .. } => "PairingOperation::Set([redacted])", Self::Reveal => "PairingOperation::Reveal" })
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct PairingReply {
+    pub ok: bool,
+    pub secret: Option<String>,
 }
 
 /// 托盘 → 被控端
@@ -101,6 +125,7 @@ pub enum ToAgent {
     },
     /// 换一个配对码（暂停了的配对随之恢复）
     NewPairingCode,
+    PairingPolicy { operation: PairingOperation },
     /// 忘掉所有配对过的控制端
     ForgetPaired,
     /// 控制台的身份（那个用户的 DPAPI 加密过，见 [`crate::config::controller_identity`]）写进 config.toml
@@ -129,6 +154,10 @@ pub enum ToAgent {
     },
     /// 托盘菜单里的"允许远程终端"（见 `crate::host::terminal`）：写进 config.toml，马上生效
     SetRemoteTerminal {
+        on: bool,
+    },
+    /// 设置 → 本机里的"允许控制端麦克风"（见 `crate::host::mic`）：写进 config.toml，马上生效
+    SetRemoteMic {
         on: bool,
     },
     SetViewOnly {
@@ -164,6 +193,8 @@ pub enum ToAgent {
     SetServer {
         server: String,
         fingerprint: String,
+        #[serde(default)]
+        name: Option<String>,
     },
     SaveRelays {
         relays: Vec<crate::config::relays::Relay>,
@@ -348,16 +379,23 @@ async fn serve_tray(pipe: NamedPipeServer, hub: StatusHub, agent: Agent) -> Resu
     let mut hub_rx = hub.subscribe();
     let mut auto_rx = agent.autostart.subscribe();
     let mut link_rx = crate::config::watch_link();
+    let mut label_rx = crate::config::watch_server_label();
     let mut relay_rx = crate::config::relays::watch();
     let mut host_rx = crate::config::watch_host();
     let mut last: Option<AgentStatus> = None;
     loop {
+        let server = crate::config::ServerChoice::of(&link_rx.borrow_and_update());
+        let label = label_rx.borrow_and_update().clone();
+        let server_name = if label.server.eq_ignore_ascii_case(&server.server) {
+            label.name
+        } else {
+            String::new()
+        };
         let status = AgentStatus {
             host: hub_rx.borrow_and_update().host.clone(),
             autostart: *auto_rx.borrow_and_update(),
-            server: Some(crate::config::ServerChoice::of(
-                &link_rx.borrow_and_update(),
-            )),
+            server: Some(server),
+            server_name: Some(server_name),
             relays: relay_rx.borrow_and_update().clone(),
             host_choice: host_rx.borrow_and_update().clone(),
         };
@@ -369,6 +407,7 @@ async fn serve_tray(pipe: NamedPipeServer, hub: StatusHub, agent: Agent) -> Resu
             r = hub_rx.changed() => r?,
             r = auto_rx.changed() => r?,
             r = link_rx.changed() => r?,
+            r = label_rx.changed() => r?,
             r = relay_rx.changed() => r?,
             r = host_rx.changed() => r?,
             line = lines.next_line() => {
@@ -398,6 +437,20 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
         ToAgent::NewPairingCode => {
             let gate = agent.gate.clone();
             let _ = tokio::task::spawn_blocking(move || gate.new_pairing_code()).await;
+        }
+        ToAgent::PairingPolicy { operation } => {
+            let gate = agent.gate.clone();
+            let reply = tokio::task::spawn_blocking(move || match operation {
+                PairingOperation::Set { mode, custom } => PairingReply {
+                    ok: gate.set_pairing_mode(mode, custom.as_deref()),
+                    secret: None,
+                },
+                PairingOperation::Reveal => {
+                    let secret = gate.reveal_custom_pairing();
+                    PairingReply { ok: secret.is_some(), secret }
+                }
+            }).await.unwrap_or(PairingReply { ok: false, secret: None });
+            return Some(FromAgent::Pairing { pairing_reply: reply });
         }
         ToAgent::ForgetPaired => {
             let gate = agent.gate.clone();
@@ -462,6 +515,11 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
                 tokio::task::spawn_blocking(move || crate::host::terminal::save_allowed(&hub, on))
                     .await;
         }
+        ToAgent::SetRemoteMic { on } => {
+            let hub = hub.clone();
+            let _ = tokio::task::spawn_blocking(move || crate::host::mic::save_allowed(&hub, on))
+                .await;
+        }
         ToAgent::ReadTerminal { number, offset } => {
             return Some(FromAgent::Terminal {
                 output: terminal::read(number, offset),
@@ -506,11 +564,13 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
         ToAgent::SetServer {
             server,
             fingerprint,
+            name,
         } => {
             // 写进配置文件、换好了之后，状态里的服务器设置跟着变（serve_tray 看着它），托盘随之换过去
             let r = tokio::task::spawn_blocking(move || {
                 let choice = crate::config::ServerChoice::new(&server, &fingerprint)?;
-                crate::config::set_server(&choice)
+                let label = crate::config::server_label_for_choice(&choice, name.as_deref())?;
+                crate::config::set_server(&choice, &label)
             })
             .await;
             match r {
@@ -588,6 +648,7 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
 pub struct AgentLink {
     tx: mpsc::UnboundedSender<ToAgent>,
     reads: mpsc::Sender<TerminalRead>,
+    pairing: mpsc::Sender<PairingRequest>,
     task: JoinHandle<()>,
 }
 
@@ -597,18 +658,30 @@ struct TerminalRead {
     reply: oneshot::Sender<Option<TerminalChunk>>,
 }
 
+struct PairingRequest {
+    operation: PairingOperation,
+    reply: oneshot::Sender<PairingReply>,
+}
+
 impl AgentLink {
     /// `on_stopped`：服务运行过、后来停止了（托盘"退出"、卸载、升级）时调用，托盘随之退出
     pub fn start(hub: StatusHub, on_stopped: impl FnOnce() + Send + 'static) -> Self {
         let (tx, rx) = mpsc::unbounded_channel();
         let (reads, requests) = mpsc::channel(2);
-        let task = tauri::async_runtime::spawn(run(hub, rx, requests, on_stopped));
-        Self { tx, reads, task }
+        let (pairing, pairing_requests) = mpsc::channel(1);
+        let task = tauri::async_runtime::spawn(run(hub, rx, requests, pairing_requests, on_stopped));
+        Self { tx, reads, pairing, task }
     }
 
     /// 发给被控端（没连上时丢弃）
     pub fn send(&self, msg: ToAgent) {
         let _ = self.tx.send(msg);
+    }
+
+    pub fn pairing_request(&self, operation: PairingOperation) -> oneshot::Receiver<PairingReply> {
+        let (reply, rx) = oneshot::channel();
+        let _ = self.pairing.try_send(PairingRequest { operation, reply });
+        rx
     }
 
     pub fn read_terminal(
@@ -636,6 +709,7 @@ async fn run(
     hub: StatusHub,
     mut rx: mpsc::UnboundedReceiver<ToAgent>,
     mut reads: mpsc::Receiver<TerminalRead>,
+    mut pairing_requests: mpsc::Receiver<PairingRequest>,
     on_stopped: impl FnOnce() + Send + 'static,
 ) {
     let name = pipe_name(my_session());
@@ -657,7 +731,7 @@ async fn run(
                     update.take(),
                 ];
                 if let Err(e) =
-                    talk(pipe, &hub, &mut rx, &mut reads, &mut seen_running, first).await
+                    talk(pipe, &hub, &mut rx, &mut reads, &mut pairing_requests, &mut seen_running, first).await
                 {
                     debug!("lost the connection to the host: {e:#}");
                 }
@@ -774,6 +848,7 @@ async fn talk(
     hub: &StatusHub,
     rx: &mut mpsc::UnboundedReceiver<ToAgent>,
     reads: &mut mpsc::Receiver<TerminalRead>,
+    pairing_requests: &mut mpsc::Receiver<PairingRequest>,
     seen_running: &mut bool,
     first: [Option<ToAgent>; 5],
 ) -> Result<()> {
@@ -784,12 +859,17 @@ async fn talk(
     }
     // 同时只发一个读取请求，断管时丢掉等待中的回复，不把输出混进全局状态。
     let mut pending: Option<oneshot::Sender<Option<TerminalChunk>>> = None;
+    let mut pending_pairing: Option<oneshot::Sender<PairingReply>> = None;
     loop {
         tokio::select! {
             line = lines.next_line() => {
                 let Some(line) = line? else { return Ok(()) };
                 let st = match serde_json::from_str::<FromAgent>(&line)? {
                     FromAgent::Status(st) => *st,
+                    FromAgent::Pairing { pairing_reply } => {
+                        if let Some(reply) = pending_pairing.take() { let _ = reply.send(pairing_reply); }
+                        continue;
+                    }
                     FromAgent::Terminal { output } => {
                         if let Some(reply) = pending.take() {
                             let _ = reply.send(output);
@@ -801,6 +881,11 @@ async fn talk(
                 // 控制台跟着被控端用同一个服务器（控制台里改了服务器设置时，被控端换好了才到这里）
                 if let Some(server) = &st.server {
                     crate::config::apply_server(server);
+                    if let Some(name) = st.server_name.as_deref() {
+                        if let Ok(label) = crate::config::server_label_for_choice(server, Some(name)) {
+                            crate::config::apply_server_label(&label);
+                        }
+                    }
                 }
                 crate::config::relays::apply(st.relays);
                 crate::config::apply_host(&st.host_choice);
@@ -817,6 +902,12 @@ async fn talk(
             msg = rx.recv() => {
                 let Some(msg) = msg else { return Ok(()) };
                 send_line(&mut w, &msg).await?;
+            }
+            Some(request) = pairing_requests.recv(), if pending_pairing.is_none() => {
+                if !request.reply.is_closed() {
+                    send_line(&mut w, &ToAgent::PairingPolicy { operation: request.operation }).await?;
+                    pending_pairing = Some(request.reply);
+                }
             }
             Some(read) = reads.recv(), if pending.is_none() => {
                 if !read.reply.is_closed() {
@@ -1070,12 +1161,14 @@ mod tests {
         // 不对的设置不换
         let current = || crate::config::ServerChoice::of(&crate::config::link());
         let before = current();
+        let before_label = crate::config::server_label();
         assert_eq!(first.server.as_ref(), Some(&before));
         send_line(
             &mut w,
             &ToAgent::SetServer {
                 server: "no port".into(),
                 fingerprint: String::new(),
+                name: None,
             },
         )
         .await
@@ -1085,15 +1178,35 @@ mod tests {
             &ToAgent::SetServer {
                 server: " relay.example.net:4433 ".into(),
                 fingerprint: "AB".repeat(32),
+                name: Some("Relay A".into()),
             },
         )
         .await
         .unwrap();
-        let changed = next().await.server.unwrap();
+        let renamed = next().await;
+        assert_eq!(renamed.server_name.as_deref(), Some("Relay A"));
+        let changed = renamed.server.unwrap();
         assert_eq!(changed.server, "relay.example.net:4433");
         assert_eq!(changed.fingerprint, "ab".repeat(32));
         assert_eq!(current(), changed);
+        // A rename-only IPC save is acknowledged without touching the link.
+        let link_before_rename = crate::config::watch_link();
+        send_line(
+            &mut w,
+            &ToAgent::SetServer {
+                server: changed.server.clone(),
+                fingerprint: changed.fingerprint.clone(),
+                name: Some("New label".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let renamed = next().await;
+        assert_eq!(renamed.server.as_ref(), Some(&changed));
+        assert_eq!(renamed.server_name.as_deref(), Some("New label"));
+        assert!(!link_before_rename.has_changed().unwrap());
         crate::config::apply_server(&before);
+        crate::config::apply_server_label(&before_label);
         assert_eq!(next().await.server.as_ref(), Some(&before));
 
         // 附加服务器只影响控制端，不能改变被控端的注册链接，也不能覆盖已记住的证书。
@@ -1150,11 +1263,13 @@ mod tests {
         let (_tx, mut rx) = mpsc::unbounded_channel();
         let (reads, mut requests) = mpsc::channel(1);
         let mut seen = false;
+        let (_pairing_tx, mut pairing_rx) = mpsc::channel(1);
         let link = talk(
             pipe,
             &tray,
             &mut rx,
             &mut requests,
+            &mut pairing_rx,
             &mut seen,
             Default::default(),
         );

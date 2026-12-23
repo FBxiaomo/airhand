@@ -17,7 +17,8 @@ import app.airhand.android.core.UpdateProxy
 @Composable
 internal fun updateProxyName(prefix: String): String = when (prefix) {
     "" -> stringResource(R.string.update_proxy_direct)
-    UpdateProxy.GH_PROXY -> "GH-Proxy"
+    UpdateProxy.GH_PROXY -> "gh-proxy.org"
+    UpdateProxy.GH_PROXY_COM -> "gh-proxy.com"
     else -> stringResource(R.string.update_proxy_custom)
 }
 
@@ -25,7 +26,7 @@ internal fun updateProxyName(prefix: String): String = when (prefix) {
 @Composable
 internal fun UpdateProxyDialog(current: String, onDismiss: () -> Unit) {
     var editing by remember { mutableStateOf(false) }
-    val selected = current.takeIf { it.isEmpty() || it == UpdateProxy.GH_PROXY }
+    val selected = current.takeIf { it.isEmpty() || it == UpdateProxy.GH_PROXY || it == UpdateProxy.GH_PROXY_COM }
     fun save(prefix: String) {
         onDismiss()
         AirhandApp.instance.updateSettings { it.copy(updateProxy = prefix) }
@@ -47,13 +48,13 @@ internal fun UpdateProxyDialog(current: String, onDismiss: () -> Unit) {
     }
     ChoiceDialog(
         title = stringResource(R.string.update_proxy),
-        options = listOf("", UpdateProxy.GH_PROXY, null),
+        options = listOf("", UpdateProxy.GH_PROXY, UpdateProxy.GH_PROXY_COM, null),
         selected = selected,
         label = { prefix ->
             Column {
                 Text(if (prefix == null) stringResource(R.string.update_proxy_custom) else updateProxyName(prefix))
                 val detail = when (prefix) {
-                    UpdateProxy.GH_PROXY -> "${UpdateProxy.GH_PROXY}\n${stringResource(R.string.update_proxy_hint)}"
+                    UpdateProxy.GH_PROXY, UpdateProxy.GH_PROXY_COM -> "$prefix\n${stringResource(R.string.update_proxy_hint)}"
                     null -> if (selected == null) current else stringResource(R.string.update_proxy_label)
                     else -> null
                 }

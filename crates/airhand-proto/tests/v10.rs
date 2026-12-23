@@ -408,6 +408,7 @@ fn session_messages_layout() {
         (MicState::Preparing, "820c8106"),
         (MicState::SetupFailed, "820c8107"),
         (MicState::NoDriver, "820c8108"),
+        (MicState::Disabled, "820c8109"),
     ] {
         golden(
             HostMsg::Mic {

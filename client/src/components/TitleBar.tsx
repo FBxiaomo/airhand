@@ -297,7 +297,7 @@ function ServerIndicator() {
   const relay = useStore(visibleRelay);
   const status = serverStatus(relay);
   const multi = useStore((s) => s.servers.length > 1);
-  const label = `${t("server.title")} · ${t(`server.${relay.status.state}`)} · ${relay.server}`;
+  const label = [t("server.title"), t(`server.${relay.status.state}`), relay.name, relay.server].filter(Boolean).join(" · ");
   return (
     <button
       className={`pill-btn server ${status} ${relay.status.state === "connecting" ? "trying" : ""}`}
@@ -307,7 +307,7 @@ function ServerIndicator() {
       onClick={() => store.openSettings("server")}
     >
       <span className="dot" />
-      {multi && <span className="relay-name ellipsis">{relay.name || relay.server}</span>}
+      {(multi || relay.name) && <span className="relay-name ellipsis">{relay.name || relay.server}</span>}
       <span className="pill-text">{t(`server.short.${status}`)}</span>
     </button>
   );

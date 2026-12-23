@@ -43,6 +43,15 @@ pub struct HostStatus {
     /// 配对码（6 位数字，见 `airhand_proto::handshake` 的"配对"）。`None`：还不知道（被控端还没启动、托盘还没连上服务里的被控端）
     #[serde(default)]
     pub pairing: Option<String>,
+    // Only non-secret policy metadata is broadcast to local status.
+    #[serde(default)]
+    pub pairing_mode: Option<airhand_link::host::PairingMode>,
+    #[serde(default)]
+    pub has_custom_pairing: bool,
+    #[serde(default)]
+    pub custom_pairing_supported: bool,
+    #[serde(default)]
+    pub pairing_storage_failed: bool,
     /// 有人多次输错配对码，配对暂停了：本机用户换一个配对码才恢复
     #[serde(default)]
     pub pairing_locked: bool,
@@ -61,6 +70,10 @@ pub struct HostStatus {
     /// 被控端、服务里的被控端是旧版本），托盘里不显示这一项
     #[serde(default)]
     pub remote_terminal: Option<bool>,
+    /// 允许控制端麦克风（设置 → 本机里切换，见 `host::mic`）。`None`：还不知道（被控端还没启动、
+    /// 托盘还没连上服务里的被控端、服务里的被控端是旧版本）
+    #[serde(default)]
+    pub remote_mic: Option<bool>,
     #[serde(default)]
     pub view_only: Option<bool>,
     /// 本机仍在运行的终端（包含没有控制端连着的）。不包含输出和接回凭证。
@@ -100,11 +113,16 @@ impl Default for HostStatus {
             code: None,
             controllers: Vec::new(),
             pairing: None,
+            pairing_mode: None,
+            has_custom_pairing: false,
+            custom_pairing_supported: false,
+            pairing_storage_failed: false,
             pairing_locked: false,
             paired: 0,
             lock_on_end: None,
             prevent_sleep: None,
             remote_terminal: None,
+            remote_mic: None,
             view_only: None,
             terminals: Vec::new(),
             usb_keyboard_mouse: None,
@@ -168,6 +186,10 @@ pub struct HostView {
     /// 控制码（6 位数字，连上服务器时才有）
     pub code: Option<String>,
     pub pairing: Option<String>,
+    pub pairing_mode: Option<airhand_link::host::PairingMode>,
+    pub has_custom_pairing: bool,
+    pub custom_pairing_supported: bool,
+    pub pairing_storage_failed: bool,
     pub pairing_locked: bool,
     pub paired: usize,
     pub controllers: Vec<ControllerView>,
@@ -175,6 +197,7 @@ pub struct HostView {
     pub autostart: Option<AutostartView>,
     pub lock_on_end: Option<bool>,
     pub remote_terminal: Option<bool>,
+    pub remote_mic: Option<bool>,
     pub view_only: Option<bool>,
     #[cfg(target_os = "linux")]
     pub wayland_mode: Option<crate::config::wayland::Mode>,
@@ -260,6 +283,10 @@ impl HostView {
             server: h.server.clone(),
             code,
             pairing: h.pairing.clone(),
+            pairing_mode: h.pairing_mode,
+            has_custom_pairing: h.has_custom_pairing,
+            custom_pairing_supported: h.custom_pairing_supported,
+            pairing_storage_failed: h.pairing_storage_failed,
             pairing_locked: h.pairing_locked,
             paired: h.paired,
             controllers: h
@@ -279,6 +306,7 @@ impl HostView {
             autostart: autostart(st),
             lock_on_end: h.lock_on_end,
             remote_terminal: h.remote_terminal,
+            remote_mic: h.remote_mic,
             view_only: h.view_only,
             #[cfg(target_os = "linux")]
             wayland_mode: (hosting && crate::host::wayland::active())

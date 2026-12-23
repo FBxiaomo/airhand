@@ -42,7 +42,6 @@ pub(super) fn verify(
     repo: &str,
     candidate: &Release,
     suffix: &str,
-    proxy: &str,
 ) -> Option<Release> {
     let envelope: Envelope = serde_json::from_str(text).ok()?;
     // Node / Android 用 X.509 SPKI，ring 接受其中的未压缩 SEC1 公钥。只认 id-ecPublicKey + prime256v1。
@@ -71,7 +70,7 @@ pub(super) fn verify(
     Some(Release {
         page: format!("{releases}/tag/v{version}"),
         asset: Asset {
-            url: format!("{proxy}{releases}/download/v{version}/{name}"),
+            url: format!("{releases}/download/v{version}/{name}"),
             name,
             size: file.size,
             sha256: Some(airhand_link::secure::unhex32(&file.sha256)?),

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_switch_title">切换远程画面？</string>
+    <string name="home_switch_body">连接 %1$s 前会先断开当前画面。新连接失败时不会自动恢复原画面，其他终端会话不受影响。</string>
+    <string name="home_switch_confirm">切换画面</string>
+    <string name="home_target_unavailable">目标设备或服务器离线，当前画面未断开。</string>
+    <string name="home_code_hint">6 位控制码</string>
+    <string name="home_pair_format">临时码为 6 位数字；固定码为 8–16 位大写字母和数字组合。</string>
+    <string name="home_options">连接方式：%1$s</string>
+    <string name="home_collapse">收起选项</string>
+    <string name="home_change">更改</string>
+    <string name="home_menu_connect">连接</string>
+    <string name="home_menu_prefs">连接偏好</string>
+    <string name="home_menu_power">远程操作</string>
+    <string name="home_menu_manage">设备管理</string>
+    <string name="home_audio">共享设备声音</string>
+    <string name="home_audio_hint">默认关闭。仅共享允许录制的应用声音。</string>
+    <string name="home_audio_disabled">被控端未共享设备声音。</string>
+    <string name="home_share_preview">分享连接信息</string>
+    <string name="home_share_temp">附带临时配对码</string>
+    <string name="home_share_temp_hint">仅在信任对方并允许配对时勾选。</string>
+    <string name="home_recent">最近连接</string>
+    <string name="home_more_devices">其他设备</string>
+    <string name="home_back">返回</string>
+</resources>

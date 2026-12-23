@@ -40,7 +40,7 @@ import java.security.MessageDigest
  *   自己构建、没有设置的不检查更新（发布的 APK 里编译进去的是发布者的中转服务器）；
  * * 通道：正式版（默认）只看正式发布的版本；预发布版也看 Pre-release（-rc.N），哪个新用哪个。只往新版本升级；
  * * 打开了"自动检查更新"（默认打开）时，打开 Airhand 时检查（最多 6 小时一次）；设置里也可以马上检查；
- * * 编入公钥时用签名清单校验，检查和下载都可走加速源。否则只直连，用 GitHub 的 SHA-256 或 SHA256SUMS.txt。
+ * * 元数据和签名清单始终直连；编入公钥时验证清单，否则使用直连 GitHub 的 SHA-256。仅有可信摘要和大小的 APK 可以走加速源；没有摘要则直连并校验 SHA256SUMS.txt。
  * * 找到了只提示，用户点了"更新"才下载、校验 APK，
  *   然后用 PackageInstaller 交给系统：系统会问用户（第一次还要允许 Airhand"安装未知应用"），装好之后 Airhand 被关掉，
  *   再打开就是新版本。新的 APK 必须和装着的是同一个签名，否则系统装不上（只能先卸载）；
@@ -113,7 +113,7 @@ data class UpdateRelease(
     val assetName: String,
     val url: String,
     val size: Long,
-    /** 签名清单里的 SHA-256。没有编入公钥时用 GitHub 的摘要或 [sums] */
+    /** 签名清单或直连 GitHub API 的 SHA-256。没有公钥和摘要时使用直连 [sums]。 */
     val sha256: String?,
     /** 同一个发布里的 SHA256SUMS.txt */
     val sums: String?,
@@ -172,6 +172,7 @@ object UpdateCheck {
 
     /** 从 GitHub API 回答的发布列表里挑出这个通道上比 [current] 新、有 APK 的最新版本。文件必须在 [repo] 的下载地址下面 */
     fun pick(releases: JSONArray, channel: UpdateChannel, current: AppVersion, repo: String, suffix: String = ASSET_SUFFIX): UpdateRelease? {
+        if (!validRepo(repo)) return null
         val download = "https://github.com/$repo/releases/download/"
         val pages = "https://github.com/$repo/releases/"
         var best: Pair<AppVersion, UpdateRelease>? = null
@@ -185,16 +186,16 @@ object UpdateCheck {
             if (best != null && v <= best.first) continue
             val name = "Airhand_${v}_$suffix"
             val assets = r.optJSONArray("assets") ?: JSONArray()
+            if (tag != "v$v") continue
             fun asset(n: String): JSONObject? = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-                .firstOrNull { it.optString("name") == n && it.optString("browser_download_url").startsWith(download) }
+                .firstOrNull { it.optString("name") == n && it.optString("browser_download_url") == "${download}v$v/$n" }
             val apk = asset(name) ?: continue
-            val html = r.optString("html_url")
             best = v to UpdateRelease(
                 version = v.toString(),
                 prerelease = pre,
-                page = if (html.startsWith(pages)) html else "https://github.com/$repo/releases/tag/$tag",
+                page = "${pages}tag/v$v",
                 assetName = name,
-                url = apk.optString("browser_download_url"),
+                url = "${download}v$v/$name",
                 size = apk.optLong("size"),
                 sha256 = digest(apk.optStringOrNull("digest")),
                 sums = asset("SHA256SUMS.txt")?.optString("browser_download_url"),
@@ -210,9 +211,10 @@ object UpdateCheck {
     }
 
     /** `owner/repo` */
-    fun validRepo(repo: String) = Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+""").matches(repo)
+    fun validRepo(repo: String) = Regex("""[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+""").matches(repo) && repo.split("/").none { it == "." || it == ".." }
 
-    /** API 仅用来发现候选版本。没有公钥只能直连；有公钥时即使直连也绝不回退到未签名的摘要。 */
+    /** 元数据和签名清单始终直连 GitHub。只加速具有可信摘要及大小的安装包。
+     * 编入公钥时无论选择何种下载源，都绝不回退到未签名的摘要。 */
     internal fun check(
         repo: String,
         channel: UpdateChannel,
@@ -221,17 +223,23 @@ object UpdateCheck {
         key: String,
         fetch: (url: String, api: Boolean) -> String,
     ): UpdateRelease? {
-        if (proxy.isNotEmpty() && (key.isEmpty() || UpdateProxy.normalize(proxy) != proxy)) throw InvalidManifest()
-        val api = "${proxy}https://api.github.com/repos/$repo/releases"
+        if (UpdateProxy.normalize(proxy) != proxy || !validRepo(repo)) throw InvalidManifest()
+        val api = "https://api.github.com/repos/$repo/releases"
         val releases = when (channel) {
             UpdateChannel.STABLE -> JSONArray().put(JSONObject(fetch("$api/latest", true)))
             UpdateChannel.PRERELEASE -> JSONArray(fetch("$api?per_page=30", true))
         }
         val candidate = pick(releases, channel, current, repo) ?: return null
-        if (key.isEmpty()) return candidate
-        val manifest = "${proxy}https://github.com/$repo/releases/download/v${candidate.version}/Airhand-update.json"
-        return UpdateManifest.verify(fetch(manifest, false), key, repo, candidate, proxy)
+        if (key.isEmpty()) return downloadSource(candidate, proxy)
+        val manifest = "https://github.com/$repo/releases/download/v${candidate.version}/Airhand-update.json"
+        return downloadSource(UpdateManifest.verify(fetch(manifest, false), key, repo, candidate), proxy)
     }
+
+    /** Only receives canonical releases produced by pick or signature verification. */
+    private fun downloadSource(release: UpdateRelease, proxy: String): UpdateRelease =
+        if (proxy.isNotEmpty() && release.sha256 != null && release.size in 1..Updater.MAX_SIZE) {
+            release.copy(url = "$proxy${release.url}", sums = null)
+        } else release
 }
 
 /**
@@ -265,7 +273,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
     /** 这个构建有更新源 */
     val enabled: Boolean get() = REPO != null
 
-    val supportsProxy: Boolean get() = BuildConfig.UPDATE_PUBLIC_KEY.isNotEmpty()
+    val supportsProxy: Boolean get() = enabled
 
     /** 能自己装新版本：发布版（调试版的包名多了 .debug，发布的 APK 是另一个应用） */
     val canInstall: Boolean get() = app.packageName == RELEASE_PACKAGE
@@ -383,11 +391,14 @@ class Updater(context: Context, private val settings: SettingsStore) {
 
     // ───────────── 网络 ─────────────
 
-    private fun open(url: String, accept: String? = null): HttpURLConnection {
+    private fun open(url: String, accept: String? = null, trusted: Boolean = false): HttpURLConnection {
         // GitHub 的发布文件会跳转到 CDN。也检查加速源返回的每一跳，旧版 Android 上同样不允许降级到 HTTP。
         var target = URL(url)
         repeat(8) {
-            if (target.protocol != "https" || target.userInfo != null) throw IOException("expected an HTTPS update URL")
+            val github = if (accept != null) target.host.equals("api.github.com", ignoreCase = true)
+                else target.host.lowercase() in setOf("github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com", "github-releases.githubusercontent.com")
+            if (target.protocol != "https" || target.userInfo != null || target.ref != null ||
+                (trusted && (!github || target.port !in listOf(-1, 443)))) throw IOException("invalid or untrusted update redirect")
             val c = target.openConnection() as HttpURLConnection
             c.connectTimeout = 20_000
             c.readTimeout = 60_000
@@ -423,13 +434,13 @@ class Updater(context: Context, private val settings: SettingsStore) {
 
     private fun findUpdate(repo: String, channel: UpdateChannel, proxy: String): UpdateRelease? {
         return UpdateCheck.check(repo, channel, CURRENT, proxy, BuildConfig.UPDATE_PUBLIC_KEY) { url, api ->
-            val c = open(url, if (api) "application/vnd.github+json" else null)
+            val c = open(url, if (api) "application/vnd.github+json" else null, trusted = true)
             try {
                 c.text(if (api) 8 shl 20 else 64 shl 10)
             } catch (e: HttpError) {
                 if (e.code != 404) throw e
                 if (!api) throw InvalidManifest()
-                if (channel == UpdateChannel.STABLE && proxy.isEmpty()) "{}" else throw e
+                if (channel == UpdateChannel.STABLE) "{}" else throw e
             } finally {
                 c.disconnect()
             }
@@ -439,7 +450,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
     /** 下载 APK，边下边算 SHA-256，对不上就不要 */
     private fun download(r: UpdateRelease): File {
         val expected = r.sha256 ?: r.sums?.let { url ->
-            val c = open(url)
+            val c = open(url, trusted = true)
             try {
                 UpdateCheck.sumOf(c.text(1 shl 20), r.assetName)
             } finally {

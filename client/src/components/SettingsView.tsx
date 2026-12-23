@@ -40,6 +40,7 @@ import {
 } from "./Icons";
 import { Logo } from "./Logo";
 import { PairingCode } from "./PairingCode";
+import { PairingPolicy } from "./PairingPolicy";
 import { ToolbarPositionPicker } from "./SessionToolbar";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
@@ -400,7 +401,7 @@ function HostPage({ host }: { host: HostState }) {
         </Group>
       )}
 
-      {(host.viewOnly != null || host.lockOnEnd !== null || host.remoteTerminal !== null || host.waylandMode || host.usbKeyboardMouse != null || host.virtualDisplayGpu != null || host.preventSleep !== null || awdl) && (
+      {(host.viewOnly != null || host.lockOnEnd !== null || host.remoteTerminal !== null || host.remoteMic !== null || host.waylandMode || host.usbKeyboardMouse != null || host.virtualDisplayGpu != null || host.preventSleep !== null || awdl) && (
         <Group title={t("settings.remote")}>
           {host.viewOnly != null && <AccessToggle viewOnly={host.viewOnly} />}
           {host.lockOnEnd !== null && (
@@ -418,6 +419,15 @@ function HostPage({ host }: { host: HostState }) {
               checked={!host.viewOnly && host.remoteTerminal}
               disabled={!!host.viewOnly}
               onChange={(on) => hostAction({ cmd: "setRemoteTerminal", on })}
+            />
+          )}
+          {host.remoteMic !== null && (
+            <ToggleRow
+              title={t("remoteMic.title")}
+              desc={t(host.viewOnly ? "remoteMic.viewOnly" : "remoteMic.hint")}
+              checked={!host.viewOnly && host.remoteMic}
+              disabled={!!host.viewOnly}
+              onChange={(on) => hostAction({ cmd: "setRemoteMic", on })}
             />
           )}
           {host.waylandMode && (
@@ -508,6 +518,8 @@ function HostPage({ host }: { host: HostState }) {
               {t("common.change")}
             </button>
           </Row>
+          {host.pairingStorageFailed && <p className="field-error" role="alert">{t("security.pairingStorageError")}</p>}
+          {host.customPairingSupported && <PairingPolicy host={host} />}
           <Row
             title={t("security.paired")}
             desc={host.paired > 0 ? t("security.pairedCount", { n: host.paired }) : t("security.pairedNone")}
@@ -828,9 +840,9 @@ function ServerPage() {
           const isHost = editable && r.server === hostServer;
           return (
             <Row key={r.server}
-              title={index === 0 && editable ? t("server.primary") : r.name || t("server.address")}
+              title={r.name || r.server}
               desc={<>
-                <span className="mono">{r.server}</span>
+                {r.name && <span className="mono">{r.server}</span>}
                 {!pinned && <span className="badge warn" title={t("server.unpinnedHint")}>{t("server.unpinned")}</span>}
                 {r.problem && <span className="block field-error">{problemText(r.problem)} · {t(r.status.state === "connecting" ? "server.retrying" : "server.retryLater")}</span>}
                 {editable && inUse && <span className="block">{t("server.inUse")}</span>}
@@ -846,7 +858,7 @@ function ServerPage() {
                 ? <span className="badge">{t("server.hostBadge")}</span>
                 : <button className="ghost-btn small" disabled={busy || editing !== null}
                     onClick={() => store.setHostServer(r.server)}>{t("server.setHost")}</button>)}
-              {editable && <button className="ghost-btn small" disabled={inUse || busy || editing !== null}
+              {editable && <button className="ghost-btn small" disabled={busy || editing !== null}
                 onClick={() => setEditing(r.server)}>{t("server.edit")}</button>}
             </Row>
           );
@@ -884,6 +896,7 @@ function ServerForm({ original, onCancel, onSaved }: {
   const [address, setAddress] = useState("");
   const [fingerprint, setFingerprint] = useState("");
   const busy = useStore((s) => s.savingServers);
+  const inUse = useStore((s) => !!original && s.sessions.some((session) => session.server === original));
   const [error, setError] = useState<Problem | null>(null);
   const addressId = useId();
   const fpId = useId();
@@ -900,7 +913,7 @@ function ServerForm({ original, onCancel, onSaved }: {
           return;
         }
         setCfg(c);
-        setName(existing?.name ?? "");
+        setName(original === c.server ? c.name ?? "" : existing?.name ?? "");
         setAddress(original);
         setFingerprint(existing?.fingerprint ?? (original === c.server ? c.fingerprint : ""));
       },
@@ -928,26 +941,27 @@ function ServerForm({ original, onCancel, onSaved }: {
   const primary = original === cfg.server;
   // 正在被控的附加服务器：不能改地址或移除（先去把被控服务器换成别的）
   const hostLocked = !primary && original !== "" && cfg.hostServer === original;
-  const previous = primary ? { ...cfg, name: "" } : cfg.relays.find((r) => r.server === original);
+  const previous = primary ? { ...cfg, name: cfg.name ?? "" } : cfg.relays.find((r) => r.server === original);
   const server = address.trim();
   const duplicate = [cfg, ...cfg.relays].some((r) => r.server !== original && r.server.toLowerCase() === server.toLowerCase());
   const addressOk = validServer(address) && !duplicate;
   const fp = normalizeFingerprint(fingerprint);
-  const changed = server !== original || fp !== previous?.fingerprint || name.trim() !== previous?.name;
+  const connectionChanged = server !== original || fp !== previous?.fingerprint;
+  const changed = connectionChanged || name.trim() !== previous?.name;
   const isDefault = server === cfg.defaultServer && fp === cfg.defaultFingerprint;
   // 没有固定指纹、还是这个服务器时，给看第一次连接时记住的证书（可以和服务器日志对一下，一键固定）
   const remembered = !fp && server === original ? previous?.remembered : null;
-  const canSave = addressOk && fp !== null && changed && !busy;
+  const canSave = addressOk && fp !== null && changed && !busy && (!inUse || !connectionChanged);
 
   const save = async (remove = false) => {
-    if (store.get().savingServers || (!remove && !canSave)) return;
+    if (store.get().savingServers || (remove && inUse) || (!remove && !canSave)) return;
     store.setSavingServers(true);
     setError(null);
     try {
       if (remove) {
         onSaved(await settings.setRelays(cfg.relays.filter((r) => r.server !== original)));
       } else if (fp !== null && primary) {
-        onSaved(await settings.set(server, fp));
+        onSaved(await settings.set(server, fp, name.trim()));
       } else if (fp !== null) {
         const entry: Relay = { server, name: name.trim(), fingerprint: fp };
         const list = original ? cfg.relays.map((r) => r.server === original ? entry : r) : [...cfg.relays, entry];
@@ -971,12 +985,12 @@ function ServerForm({ original, onCancel, onSaved }: {
         if (!removing) void save();
       }}
     >
-      <h3 className="row-title">{t(primary ? "server.primary" : original ? "server.editExtra" : "server.add")}</h3>
-      {!primary && <div className="field">
+      <h3 className="row-title">{t(original ? "server.editExtra" : "server.add")}</h3>
+      <div className="field">
         <label className="field-label" htmlFor={nameId}>{t("server.name")}</label>
         <input id={nameId} name="name" className="text-input" value={name} maxLength={60}
           autoComplete="off" autoFocus disabled={busy} onChange={(e) => setName(e.target.value)} />
-      </div>}
+      </div>
       <div className="field">
         <label className="field-label" htmlFor={addressId}>
           {t("server.address")}
@@ -994,8 +1008,7 @@ function ServerForm({ original, onCancel, onSaved }: {
           spellCheck={false}
           autoComplete="off"
           autoCapitalize="off"
-          autoFocus={primary}
-          disabled={busy || hostLocked}
+          disabled={busy || hostLocked || inUse}
           onChange={(e) => {
             const value = e.target.value;
             // Only the normal Add Server form can import a LAN line; edits to
@@ -1028,7 +1041,7 @@ function ServerForm({ original, onCancel, onSaved }: {
           spellCheck={false}
           autoComplete="off"
           autoCapitalize="off"
-          disabled={busy}
+          disabled={busy || inUse}
           onChange={(e) => setFingerprint(e.target.value)}
           // 指纹里没有换行：回车和地址栏一样是保存
           onKeyDown={(e) => {
@@ -1047,7 +1060,7 @@ function ServerForm({ original, onCancel, onSaved }: {
           <div className="remembered">
             <div className="remembered-head">
               <span>{t("server.remembered")}</span>
-              <button type="button" className="text-btn" disabled={busy} onClick={() => setFingerprint(remembered)}>
+              <button type="button" className="text-btn" disabled={busy || inUse} onClick={() => setFingerprint(remembered)}>
                 {t("server.pinRemembered")}
               </button>
             </div>
@@ -1056,7 +1069,8 @@ function ServerForm({ original, onCancel, onSaved }: {
         )}
       </div>
 
-      {primary && <div className="field-hint">{t(cfg.hostServer === cfg.server ? "server.applyHint" : "server.applyHintController")}</div>}
+      {inUse && <div className="field-hint">{t("server.inUse")}</div>}
+      {primary && connectionChanged && <div className="field-hint">{t(cfg.hostServer === cfg.server ? "server.applyHint" : "server.applyHintController")}</div>}
       {removing && <div className="alert warn" role="alert">{t("server.removeHint", { server: original })}</div>}
 
       {error && (
@@ -1072,7 +1086,7 @@ function ServerForm({ original, onCancel, onSaved }: {
             type="button"
             className="text-btn"
             title={t("server.useDefaultHint")}
-            disabled={busy}
+            disabled={busy || inUse}
             onClick={() => {
               setAddress(cfg.defaultServer);
               setFingerprint(cfg.defaultFingerprint);
@@ -1081,7 +1095,7 @@ function ServerForm({ original, onCancel, onSaved }: {
             {t("server.useDefault")}
           </button>
         )}
-        {!primary && original && !removing && !hostLocked && <button type="button" className="danger-ghost" disabled={busy}
+        {!primary && original && !removing && !hostLocked && !inUse && <button type="button" className="danger-ghost" disabled={busy}
           onClick={() => setRemoving(true)}>{t("server.remove")}</button>}
         <span className="spacer" />
         <button type="button" className="ghost-btn" disabled={busy} onClick={() => removing ? setRemoving(false) : onCancel()}>
@@ -1100,14 +1114,14 @@ function ServerForm({ original, onCancel, onSaved }: {
 // ───────────────────────── 更新 ─────────────────────────
 
 const CHANNELS: UpdateChannel[] = ["stable", "prerelease"];
-const GH_PROXY = "https://gh-proxy.org/";
+const GH_PROXIES = ["https://gh-proxy.org/", "https://gh-proxy.com/"];
 
 /** 自定义前缀保存后才生效。选中的按钮始终反映实际使用的来源，校验和规范化由 Rust 做。 */
 function UpdateProxy({ value, disabled }: { value: string; disabled: boolean }) {
   const t = useT();
   const id = useId();
   const input = useRef<HTMLInputElement>(null);
-  const custom = value !== "" && value !== GH_PROXY;
+  const custom = value !== "" && !GH_PROXIES.includes(value);
   const [editing, setEditing] = useState(false);
   const [invalid, setInvalid] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1132,10 +1146,10 @@ function UpdateProxy({ value, disabled }: { value: string; disabled: boolean }) 
     <Group foot={t("update.proxyHint")}>
       <Row title={t("update.proxy")} desc={value || undefined}>
         <div className="segmented wrap" role="group" aria-label={t("update.proxy")}>
-          {["", GH_PROXY].map((prefix) => (
+          {["", ...GH_PROXIES].map((prefix) => (
             <button key={prefix} type="button" disabled={busy} className={value === prefix ? "active" : ""}
               aria-pressed={value === prefix} onClick={() => void save(prefix)}>
-              {prefix ? "GH-Proxy" : t("update.direct")}
+              {prefix ? new URL(prefix).hostname : t("update.direct")}
             </button>
           ))}
           <button type="button" disabled={busy} className={custom ? "active" : ""} aria-pressed={custom}

@@ -303,7 +303,7 @@ RemoteDesktop v2 授予鼠标权限、每路流都有唯一 `mapping_id` 时，A
 
 | 环节 | 做法 |
 |---|---|
-| 状态 | 被控端在 `Hello` 之后说它能不能接（`HostMsg::Mic`：不支持 / 缺驱动 / 在准备 / 能接 / 别的控制端在用 / 出错了，带技术信息），之后有变化再说。控制台只在能接时显示麦克风按钮。用 Steam Streaming Microphone 的旧版本 Windows 被控端还可能说没有设备 / 没有 Steam / 驱动没装好 |
+| 状态 | 被控端在 `Hello` 之后说它能不能接（`HostMsg::Mic`：不支持 / 本机关掉了 / 缺驱动 / 在准备 / 能接 / 别的控制端在用 / 出错了，带技术信息），之后有变化再说。控制台只在能接时显示麦克风按钮。用 Steam Streaming Microphone 的旧版本 Windows 被控端还可能说没有设备 / 没有 Steam / 驱动没装好 |
 | 采集 | 只在用户打开、而且正在查看这个会话时：`getUserMedia`，打开浏览器的回声消除、降噪和自动增益（远程的声音从这台电脑的扬声器放出来，不会再被录回去）→ AudioWorklet 混成单声道、换成 48 kHz，每 20 ms 一块直接交给控制台的 Worker（`client/src/lib/mic.ts`、`mic-worklet.ts`） |
 | 编码 | Worker 里用 WebCodecs 或 libopus 编 Opus，48 kHz 单声道 32 kbps，每包 20 ms；和被控端的声音包同一个格式（`media.ts` 的 `audioPacket`），以二进制 WebSocket 消息 `2 \| sid \| 声音包` 交给控制端服务（`mic-encoder.ts`） |
 | 传输 | 控制端服务和被控端一样给每个数据报带上之前几包的副本、加密成声音数据报（控制端 → 被控端用自己的密钥），走被控端当前选用的媒体路径（直连或中转）。控制端服务、中转跟不上时丢包 |

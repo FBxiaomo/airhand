@@ -17,12 +17,15 @@ function publicKey(key) {
   return key.export({ format: "der", type: "spki" }).toString("base64");
 }
 
-export function manifest(repo, version, privateKey, readAsset) {
+export function manifest(repo, version, privateKey, readAsset, profile = "full") {
+  if (profile !== "core" && profile !== "full") throw new Error("Unknown release profile");
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(version)) {
     throw new Error("Invalid update repository or version");
   }
   const assets = {};
-  for (const platform of platforms) {
+  // Core deliberately omits Apple; all assets belonging to the selected profile remain mandatory.
+  const required = profile === "full" ? platforms : platforms.filter(p => !p.startsWith("macos-"));
+  for (const platform of required) {
     const name = `Airhand_${version}_${platform}`;
     const file = readAsset(name);
     if (!file.length || file.length > 512 * 1024 * 1024) throw new Error(`Invalid size: ${name}`);
@@ -39,7 +42,7 @@ export function manifest(repo, version, privateKey, readAsset) {
 }
 
 function main() {
-  const [command, path] = process.argv.slice(2);
+  const [command, path, profile = "full"] = process.argv.slice(2);
   if (command === "keygen" && path) {
     const pair = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
     writeFileSync(path, pair.privateKey.export({ format: "pem", type: "pkcs8" }), { flag: "wx", mode: 0o600 });
@@ -60,7 +63,7 @@ function main() {
   if (!pub || !pem) throw new Error("Set both AIRHAND_UPDATE_PUBLIC_KEY and AIRHAND_UPDATE_PRIVATE_KEY");
   const key = createPrivateKey(pem);
   if (publicKey(createPublicKey(key)) !== pub) throw new Error("Update signing keys do not match");
-  const signed = manifest(repo, VERSION, key, (name) => readFileSync(join(path, name)));
+  const signed = manifest(repo, VERSION, key, (name) => readFileSync(join(path, name)), profile);
   writeFileSync(join(path, "Airhand-update.json"), JSON.stringify(signed) + "\n", { flag: "wx" });
 }
 

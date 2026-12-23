@@ -54,7 +54,7 @@ use crate::wire::{read_msg, write_msg};
 pub use crate::secure::{Admission, Gate};
 pub use clock::InputClock;
 pub use cursor::CursorCache;
-pub use pairing::{Paired, Pairing, PairingState, PairingStore};
+pub use pairing::{Paired, Pairing, PairingMode, PairingState, PairingStore};
 pub use queue::{Encoded, Outbox, SendError};
 pub use session::{
     Acks, Either, Flows, MicSink, PEER_TIMEOUT, Platform, Request, Senders, Start, resolve_view,

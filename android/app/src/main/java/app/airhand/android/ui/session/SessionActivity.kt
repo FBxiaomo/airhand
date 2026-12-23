@@ -1,6 +1,15 @@
 package app.airhand.android.ui.session
 
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.graphics.Rect
+import android.util.Rational
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.media.AudioManager
@@ -50,6 +59,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -105,6 +115,116 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     /** 界面在前台（手柄的输入只在这时候来） */
     private val started = MutableStateFlow(false)
     private var resumed = false
+    private val pipState = PipSessionState()
+    private val compact = MutableStateFlow(false)
+    private var screenReceiverRegistered = false
+    private var pipRequested = false
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF && pipState.compact) exit()
+        }
+    }
+
+    private fun pipSupported(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+        !AirhandApp.isTv(this) && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
+
+    private fun systemInPip(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode
+
+    /** Explicitly requested, silent, view-only local monitoring; not a host access change. */
+    private fun syncPipState() {
+        val mini = pipState.compact
+        if (compact.value == mini) return
+        val s = session
+        if (mini) {
+            // Close the input gate before any transition animation or IME focus change.
+            val safe = s?.setMonitoring(true) == true
+            compact.value = true
+            if (!safe) {
+                exit()
+                return
+            }
+            keyboardOpen.value = false
+            if (::view.isInitialized) {
+                view.interactive = false
+                view.hideKeyboard()
+                view.setGame(null, null)
+                view.setKeyboardInset(0f)
+                view.fit()
+            }
+            gamepads?.paused = true
+            gamepads?.active = false
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            s?.setBackground(true) // existing 2-fps/no-audio policy, same video stream
+        } else {
+            s?.setBackground(!started.value)
+            s?.setMonitoring(false)
+            compact.value = false
+            gamepads?.paused = false
+            if (::view.isInitialized) view.interactive = s?.viewOnly == false
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            applyOrientation()
+        }
+        updateKeyCapture()
+    }
+
+    private fun restorePipIfExpanded() {
+        pipState.restoreIfExpanded(resumed, focused.value, systemInPip())
+        syncPipState()
+    }
+
+    // The Quick menu is a Dialog. Its close animation can temporarily keep the
+    // Activity unfocused, so wait for focus instead of trying PiP underneath it.
+    private fun requestPip() {
+        if (!pipSupported() || !resumed || !::view.isInitialized || pipState.compact) return
+        pipRequested = true
+        if (focused.value) enterPip()
+        view.postDelayed({
+            if (pipRequested) {
+                pipRequested = false
+                Toast.makeText(this, R.string.session_pip_failed, Toast.LENGTH_SHORT).show()
+            }
+        }, 1500)
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.O)
+    private fun enterPip() {
+        if (!pipRequested) return
+        pipRequested = false
+        val s = session ?: return
+        val size = s.videoSize.value ?: return
+        if (!pipSupported() || !resumed || !focused.value || app.session.value !== s ||
+            s.extension != null || s.mode == RemoteSession.Mode.TV || !s.frameReady.value || s.phase.value != RemoteSession.Phase.Live ||
+            s.access.value.pending || s.decoderFailure.value == s.quality.value.codec ||
+            getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true || !pipState.begin()) return
+
+        syncPipState()
+        if (isFinishing || isDestroyed) return
+        val (w, h) = pipRatio(size.first, size.second)
+        val builder = PictureInPictureParams.Builder().setAspectRatio(Rational(w, h))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) builder.setAutoEnterEnabled(false)
+        val rect = Rect()
+        if (::view.isInitialized && view.getGlobalVisibleRect(rect) && !rect.isEmpty) builder.setSourceRectHint(rect)
+        val accepted = runCatching { enterPictureInPictureMode(builder.build()) }.getOrDefault(false)
+        if (!accepted) {
+            pipState.rejected()
+            syncPipState()
+            Toast.makeText(this, R.string.session_pip_failed, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        pipState.modeChanged(isInPictureInPictureMode)
+        if (isInPictureInPictureMode) syncPipState()
+        else restorePipIfExpanded()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        // The session Activity is singleTask. A new explicit connection from Home must
+        // bind to the new session instead of reusing a stale PiP surface and input target.
+        if (app.session.value != null && app.session.value !== session) recreate()
+    }
 
     /**
      * 窗口有焦点：通知栏、对话框、分屏时别的窗口拿走了焦点，手柄的按键、摇杆（包括正按着的那几个的松开）就不来了，
@@ -116,7 +236,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     private val filteredKeys: (KeyEvent) -> Boolean = { event -> handleFilteredKey(event) }
 
     override fun canSendKeyboardInput(): Boolean =
-        started.value && resumed && focused.value && session?.let { app.session.value === it && it.canSendInput() } == true
+        !compact.value && started.value && resumed && focused.value && session?.let { app.session.value === it && it.canSendInput() } == true
 
     private fun releaseKeyboardCapture() {
         if (::view.isInitialized) view.releaseHardwareKeys() else keyboard.releaseKeys()
@@ -197,19 +317,45 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         // Losing control (including a view-only acknowledgement or reconnect) must
         // invalidate the keyboard state, even if the Activity has not lost focus.
         lifecycleScope.launch {
-            combine(s.phase, s.access, s.extensionDisplay, app.session) { _, _, _, _ -> Unit }.collect { updateKeyCapture() }
+            combine(s.phase, s.access, s.extensionDisplay, app.session, s.frameReady) { phase, _, _, current, _ -> phase to current }
+                .collect { (phase, current) ->
+                    if (compact.value && (phase != RemoteSession.Phase.Live || current !== s)) exit()
+                    else updateKeyCapture()
+                }
+        }
+        // If the decoder has exhausted its fallback, do not leave a frozen
+        // screenshot in a monitoring window that looks like a live session.
+        lifecycleScope.launch {
+            combine(s.decoderFailure, s.quality, compact) { failure, quality, mini ->
+                mini && failure != null && failure == quality.codec
+            }.collect { fatal -> if (fatal) exit() }
         }
         // 对方复制了文本：已经写进本机剪贴板，提示一下
         lifecycleScope.launch {
-            s.clipboardIn.collect { Toast.makeText(this@SessionActivity, R.string.clipboard_received, Toast.LENGTH_SHORT).show() }
+            s.clipboardIn.collect {
+                if (!compact.value) Toast.makeText(this@SessionActivity, R.string.clipboard_received, Toast.LENGTH_SHORT).show()
+            }
         }
         val pads = startGamepads(s)
+        if (pipSupported()) {
+            ContextCompat.registerReceiver(this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+            screenReceiverRegistered = true
+        }
+        if (systemInPip()) {
+            pipState.modeChanged(true)
+            syncPipState()
+        }
         setContent {
             AirhandTheme(dark = true) {
                 if (tv) {
                     TvSession(s, view, pads, onExit = ::exit)
                 } else {
-                    PhoneSession(s, view, keyboard, keyboardOpen, landscape.value, onRotate = ::rotate, onExit = ::exit)
+                    val mini by compact.collectAsState()
+                    PhoneSession(
+                        s, view, keyboard, keyboardOpen, landscape.value,
+                        onRotate = ::rotate, onExit = ::exit, compact = mini,
+                        onPip = if (pipSupported() && s.extension == null) ::requestPip else null,
+                    )
                 }
             }
         }
@@ -248,7 +394,8 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
             }
         }
         lifecycleScope.launch {
-            combine(s.phase, s.gamepadState, s.gamepadEnabled, started, focused) { phase, st, on, fg, focus ->
+            val controlFocus = combine(focused, compact) { focus, mini -> focus && !mini }
+            combine(s.phase, s.gamepadState, s.gamepadEnabled, started, controlFocus) { phase, st, on, fg, focus ->
                 Triple(phase == RemoteSession.Phase.Live && st != null && on && fg && focus, st, on)
             }.collect { (active, st, _) ->
                 pads.refuse = st?.usable != true
@@ -267,6 +414,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         video ?: displays.firstOrNull { it.index == current }?.let { it.width to it.height }
 
     private fun applyOrientation() {
+        if (pipState.compact || systemInPip()) return
         val size = session?.extension
         val manual = manualLandscape ?: size?.takeUnless { it.follow || it.width == it.height }?.landscape
         val local = localOrientation
@@ -316,7 +464,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
 
     override fun onStart() {
         super.onStart()
-        session?.setBackground(false)
+        session?.setBackground(pipState.compact || systemInPip())
         started.value = true
         updateKeyCapture()
     }
@@ -324,10 +472,12 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     override fun onResume() {
         super.onResume()
         resumed = true
+        restorePipIfExpanded()
         updateKeyCapture()
     }
 
     override fun onPause() {
+        pipRequested = false
         resumed = false
         updateKeyCapture()
         super.onPause()
@@ -337,12 +487,15 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         started.value = false
         updateKeyCapture()
         super.onStop()
-        session?.setBackground(true)
+        if (pipState.disconnectOnStop()) exit()
+        else session?.setBackground(true)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         focused.value = hasFocus
+        restorePipIfExpanded()
+        if (hasFocus && pipRequested) enterPip()
         updateKeyCapture()
     }
 
@@ -353,6 +506,11 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
      * 转屏等配置变化重建界面时不算
      */
     override fun onDestroy() {
+        pipRequested = false
+        if (screenReceiverRegistered) {
+            unregisterReceiver(screenOff)
+            screenReceiverRegistered = false
+        }
         InputService.clearKeyFilter(filteredKeys)
         releaseKeyboardCapture()
         val s = session
@@ -361,7 +519,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
             s.onRumble = null
             s.onReleaseAll = null
         }
-        if (s != null && isFinishing && !isChangingConfigurations && app.session.value === s) {
+        if (s != null && (isFinishing || pipState.compact) && !isChangingConfigurations && app.session.value === s) {
             android.util.Log.i("airhand", "the session screen went away (task removed), disconnecting")
             app.endSession(s)
         }
@@ -377,6 +535,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
      */
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (compact.value) return super.dispatchKeyEvent(event)
         // 手柄的按键先给手柄（对方能接时）：方向键不要变成键盘的方向键
         if (gamepads?.key(event) == true) return true
         if (::view.isInitialized && session?.phase?.value == RemoteSession.Phase.Live && view.hardwareKey(event)) return true
@@ -385,7 +544,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
 
     /** 手柄的摇杆、扳机（对方能接时）；别的（鼠标、触控板）照常给画面 */
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
-        if (gamepads?.motion(ev) == true) return true
+        if (!compact.value && gamepads?.motion(ev) == true) return true
         return super.dispatchGenericMotionEvent(ev)
     }
 
@@ -402,11 +561,11 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     }
 
     override fun onToggleKeyboard() {
-        keyboardOpen.value = !keyboardOpen.value
+        if (!compact.value) keyboardOpen.value = !keyboardOpen.value
     }
 
     override fun onScreenPad(state: PadState?, rumble: Boolean) {
-        gamepads?.screen(state, rumble)
+        if (!compact.value) gamepads?.screen(state, rumble)
     }
 
     override fun onMouseMoved(mouse: VirtualMouse) {
@@ -422,7 +581,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
 fun SessionStatus(session: RemoteSession, big: Boolean, onExit: () -> Unit): Boolean {
     val ctx = LocalContext.current
     val phase by session.phase.collectAsState()
-    val video by session.videoSize.collectAsState()
+    val frameReady by session.frameReady.collectAsState()
     val name by session.hostName.collectAsState()
     val extension = session.extensionDisplay.collectAsState().value?.state
     val who = name.ifBlank { Code.format(session.code) }
@@ -443,7 +602,7 @@ fun SessionStatus(session: RemoteSession, big: Boolean, onExit: () -> Unit): Boo
                 val starting = hint == R.string.extension_starting
                 St(starting, ctx.getString(R.string.extension_mode), ctx.getString(hint), false, !starting, true)
             }
-            video == null -> St(true, ctx.getString(R.string.session_waiting_video), null, false, false, false)
+            !frameReady -> St(true, ctx.getString(R.string.session_waiting_video), null, false, false, false)
             else -> null
         }
         is RemoteSession.Phase.Reconnecting -> St(true, ctx.getString(R.string.session_reconnecting), Messages.problem(ctx, p.reason), false, false, true)

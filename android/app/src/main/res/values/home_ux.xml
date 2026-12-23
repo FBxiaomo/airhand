@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_switch_title">Switch remote screen?</string>
+    <string name="home_switch_body">Connecting to %1$s will close the current screen first. If the new connection fails, the old one will not reopen automatically. Other terminal sessions stay open.</string>
+    <string name="home_switch_confirm">Switch screen</string>
+    <string name="home_target_unavailable">Target or relay is offline. Your current screen is still connected.</string>
+    <string name="home_code_hint">6-digit control code</string>
+    <string name="home_pair_format">6 temporary digits, or a custom code of 8–16 uppercase letters and digits.</string>
+    <string name="home_options">Connection mode: %1$s</string>
+    <string name="home_collapse">Hide options</string>
+    <string name="home_change">Change</string>
+    <string name="home_menu_connect">Connect</string>
+    <string name="home_menu_prefs">Connection preferences</string>
+    <string name="home_menu_power">Remote actions</string>
+    <string name="home_menu_manage">Manage device</string>
+    <string name="home_audio">Share device audio</string>
+    <string name="home_audio_hint">Off by default. This only shares audio from apps that permit capture.</string>
+    <string name="home_audio_disabled">Device audio was not shared by the host.</string>
+    <string name="home_share_preview">Share connection details</string>
+    <string name="home_share_temp">Include temporary pairing code</string>
+    <string name="home_share_temp_hint">Only include this for someone you trust to pair.</string>
+    <string name="home_recent">Recent device</string>
+    <string name="home_more_devices">Other devices</string>
+    <string name="home_back">Back</string>
+</resources>

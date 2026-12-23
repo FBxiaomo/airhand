@@ -54,8 +54,19 @@ test("控制码首位不能为 0，配对码保留前导零", () => {
   }
 });
 
+test("自定义配对码要求8–16位大写字母和数字，临时码仍可使用", () => {
+  assert.equal(validPairing("ABCD1234"), true);
+  assert.equal(validPairing("A123456789012345"), true);
+  assert.equal(validPairing("012 345"), true);
+  for (const bad of ["abcdef12", "12345678", "ABCDEFGH", "ABCD 1234", "ABCD123", "A1234567890123456"]) {
+    assert.equal(validPairing(bad), false);
+  }
+});
+
 test("粘贴控制码和配对码；换目标时不沿用旧配对码", () => {
   assert.deepEqual(pasteCodes("123 456\n001 234", "789123", 2, 4), { code: "123456", pairing: "001234" });
+  assert.deepEqual(pasteCodes("123 456\nAB123456", "789123", 2, 4), { code: "123456", pairing: "AB123456" });
+  assert.equal(pasteCodes("123456 AB123456", "789123", 0, 6), null);
   assert.deepEqual(pasteCodes("４５６ ７８９", "123456", 4, 4), { code: "456789", pairing: "" });
   assert.deepEqual(pasteCodes("89", "123456", 1, 3), { code: "189456", pairing: "" });
   assert.deepEqual(pasteCodes("34", "12", 2, 2), { code: "1234", pairing: "" });

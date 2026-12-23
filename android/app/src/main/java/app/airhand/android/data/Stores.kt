@@ -86,8 +86,9 @@ enum class WheelMode(val id: String) {
 }
 
 data class Settings(
-    /** 主服务器 host:port，共享本机始终用它。 */
+    /** 兼容现有设置与共享本机的服务器地址。备注名不参与连接身份。 */
     val server: String = BuildConfig.DEFAULT_SERVER.trim(),
+    val serverName: String = "",
     val route: RoutePolicy = RoutePolicy.AUTO,
     /** 服务器证书指纹，空字符串表示第一次连上时记下服务器的证书（[trustedFp]），之后只认它 */
     val fingerprint: String = BuildConfig.DEFAULT_SERVER_FP,
@@ -118,6 +119,7 @@ data class Settings(
     val navKeys: Boolean = true,
     /** 远程画面上方显示状态信息（走的路、编码格式、帧率、分辨率、码率、解码器、解码耗时、延迟、抖动、卡顿帧） */
     val showStats: Boolean = false,
+    val compactStats: Boolean = false,
     /** 手机上的远程画面跟着手机的方向（重力感应）横 / 竖；关掉时跟着对方的画面走。菜单里都可以手动换 */
     val autoRotate: Boolean = true,
     /** 双击侧边线直接呼出或收起虚拟键盘（单击仍打开菜单） */
@@ -177,6 +179,7 @@ data class Settings(
 
     fun toJson(): JSONObject = JSONObject()
         .put("server", server)
+        .put("serverName", serverName)
         .put("route", route.wire)
         .put("fingerprint", fingerprint)
         .put("trustedServer", trustedServer)
@@ -197,6 +200,7 @@ data class Settings(
         .put("tvScale", tvScale.id)
         .put("navKeys", navKeys)
         .put("showStats", showStats)
+        .put("compactStats", compactStats)
         .put("autoRotate", autoRotate)
         .put("doubleTapKeyboard", doubleTapKeyboard)
         .put("localCursor", localCursor)
@@ -242,6 +246,7 @@ data class Settings(
             val relays = Relay.parseList(o.optJSONArray("relays"), primary)
             return Settings(
                 server = primary,
+                serverName = Relay.normalizeName(o.opt("serverName") as? String ?: ""),
                 relays = relays,
                 selectedServer = relays.firstOrNull { it.server == o.optString("selectedServer") }?.server.orEmpty(),
                 route = RoutePolicy.of(o.optStringOrNull("route")),
@@ -261,6 +266,7 @@ data class Settings(
                 tvScale = ScaleMode.of(o.optStringOrNull("tvScale")),
                 navKeys = o.optBoolean("navKeys", d.navKeys),
                 showStats = o.optBoolean("showStats", d.showStats),
+                compactStats = o.optBoolean("compactStats", d.compactStats),
                 autoRotate = o.optBoolean("autoRotate", d.autoRotate),
                 doubleTapKeyboard = o.optBoolean("doubleTapKeyboard", d.doubleTapKeyboard),
                 localCursor = o.optBoolean("localCursor", d.localCursor),
@@ -521,10 +527,31 @@ data class PairedDevice(val key: String, val name: String, val since: Long)
  * 本机作为被控端的配对状态：配对码、有人多次输错之后暂停了没有、配对过的控制端。
  * JSON 的格式和 Rust 的 `airhand_link::host::PairingState` 一样：规则都在 Rust 那边，这里只保存和显示
  */
-data class Pairing(val code: String, val locked: Boolean, val paired: List<PairedDevice>) {
+enum class PairingMode(val wire: String) {
+    TEMPORARY("temporary"), CUSTOM("custom"), BOTH("both");
+    companion object {
+        fun parse(value: String) = entries.firstOrNull { it.wire == value } ?: TEMPORARY
+    }
+}
+
+data class Pairing(
+    val code: String,
+    val locked: Boolean,
+    val paired: List<PairedDevice>,
+    val mode: PairingMode = PairingMode.TEMPORARY,
+    val custom: String? = null,
+    val spent: Int = 0,
+) {
+    val temporaryEnabled get() = mode != PairingMode.CUSTOM
+    val usable get() = mode == PairingMode.TEMPORARY || app.airhand.android.core.Code.customPairing(custom.orEmpty()) != null
+    override fun toString() = "Pairing(redacted)"
+
     fun toJson(): JSONObject = JSONObject()
         .put("code", code)
         .put("locked", locked)
+        .put("mode", mode.wire)
+        .put("custom", custom ?: JSONObject.NULL)
+        .put("spent", spent)
         .put("paired", JSONArray(paired.map { JSONObject().put("key", it.key).put("name", it.name).put("since", it.since) }))
 
     companion object {
@@ -533,6 +560,9 @@ data class Pairing(val code: String, val locked: Boolean, val paired: List<Paire
             return Pairing(
                 code = o.optString("code"),
                 locked = o.optBoolean("locked"),
+                mode = PairingMode.parse(o.optString("mode")),
+                custom = o.optStringOrNull("custom"),
+                spent = o.optInt("spent", 0).coerceIn(0, 5),
                 paired = (0 until list.length()).mapNotNull { i ->
                     list.optJSONObject(i)?.let { PairedDevice(it.optString("key"), it.optString("name"), it.optLong("since")) }
                 },
@@ -551,14 +581,61 @@ class PairingStore(context: Context) {
     val flow: StateFlow<Pairing?> = _flow.asStateFlow()
     val value: Pairing? get() = _flow.value
 
-    private fun load(): Pairing? = JsonFile.read(file)?.let { runCatching { Pairing.parse(JSONObject(it)) }.getOrNull() }
+    private fun load(): Pairing? = JsonFile.read(file)?.let {
+        runCatching {
+            val o = JSONObject(it)
+            o.remove("custom")
+            val custom = o.optStringOrNull("customCipher")?.let(PairingSecret::open)
+            Pairing.parse(o.put("custom", custom ?: JSONObject.NULL))
+        }.getOrNull()
+    }
+
+    /** Only while the screen-sharing service is stopped. Keep previously paired controllers. */
+    @Synchronized
+    fun setMode(mode: PairingMode, custom: String?): Boolean {
+        val previous = value ?: Pairing("", false, emptyList())
+        val next = if (mode == PairingMode.TEMPORARY) null
+            else app.airhand.android.core.Code.customPairing(custom ?: previous.custom.orEmpty()) ?: return false
+        return save(previous.copy(
+            mode = mode, custom = next, locked = false, spent = 0,
+            code = java.security.SecureRandom().nextInt(1000000).toString().padStart(6, '0'),
+        ))
+    }
 
     /** `null`：全部重来（下次开始共享时生成新的配对码，配对过的都忘掉） */
     @Synchronized
-    fun save(p: Pairing?) {
-        if (p == null) AtomicFile(file).delete() else JsonFile.write(file, p.toJson().toString())
+    fun save(p: Pairing?): Boolean {
+        if (p == null) {
+            AtomicFile(file).delete()
+        } else {
+            if (!p.usable) return false
+            val o = p.toJson()
+            o.remove("custom")
+            if (p.mode != PairingMode.TEMPORARY) {
+                val sealed = PairingSecret.seal(p.custom ?: return false) ?: return false
+                o.put("customCipher", sealed)
+            }
+            val atomic = AtomicFile(file)
+            val out = runCatching { atomic.startWrite() }.getOrNull() ?: return false
+            try {
+                out.write(o.toString().toByteArray(Charsets.UTF_8))
+                out.fd.sync()
+                atomic.finishWrite(out)
+            } catch (_: Exception) {
+                atomic.failWrite(out)
+                return false
+            }
+        }
         _flow.value = p
+        return true
     }
+
+    /** Explicit control-code reset retains the policy and fixed code but forgets peers. */
+    @Synchronized
+    fun reset(): Boolean = value?.let {
+        save(it.copy(code = java.security.SecureRandom().nextInt(1000000).toString().padStart(6, '0'),
+            locked = false, spent = 0, paired = emptyList()))
+    } ?: true
 
     /** 忘掉配对过的控制端（配对码不变） */
     @Synchronized

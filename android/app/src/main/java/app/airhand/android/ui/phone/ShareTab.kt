@@ -62,6 +62,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import app.airhand.android.ui.ToggleRow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -80,6 +82,11 @@ import app.airhand.android.AirhandApp
 import app.airhand.android.R
 import app.airhand.android.core.Code
 import app.airhand.android.core.ServerState
+import app.airhand.android.data.primaryRelay
+import app.airhand.android.data.Pairing
+import app.airhand.android.data.PairingMode
+import app.airhand.android.ui.ChoiceDialog
+import app.airhand.android.ui.EditTextDialog
 import app.airhand.android.host.HostService
 import app.airhand.android.host.HostState
 import app.airhand.android.host.InputService
@@ -113,11 +120,13 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
     val pairing by app.pairing.flow.collectAsState()
     var showA11yGuide by remember { mutableStateOf(false) }
     val perms = rememberPermissions()
+    var shareAudio by rememberSaveable(st.running) { mutableStateOf(false) }
+    var previewCode by remember { mutableStateOf<String?>(null) }
 
     val projection = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         val data = r.data
         if (r.resultCode == Activity.RESULT_OK && data != null) {
-            HostService.start(ctx, r.resultCode, data)
+            HostService.start(ctx, r.resultCode, data, shareAudio && ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED)
         } else {
             scope.launch { snackbar.showSnackbar(ctx.getString(R.string.share_cancelled)) }
         }
@@ -136,10 +145,14 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
         perms.refresh()
     }
     fun start() {
+        if (app.pairing.value?.usable == false) {
+            scope.launch { snackbar.showSnackbar(ctx.getString(R.string.pairing_secure_failed)) }
+            return
+        }
         HostState.update { it.copy(stoppedReason = null) }
         val needed = buildList {
             if (Build.VERSION.SDK_INT >= 33 && !perms.notifications) add(Manifest.permission.POST_NOTIFICATIONS)
-            if (Build.VERSION.SDK_INT >= 29 && !perms.audio) add(Manifest.permission.RECORD_AUDIO)
+            if (shareAudio && Build.VERSION.SDK_INT >= 29 && !perms.audio) add(Manifest.permission.RECORD_AUDIO)
         }
         if (needed.isNotEmpty()) startPermissions.launch(needed.toTypedArray()) else askProjection()
     }
@@ -147,10 +160,8 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
     SharePage(modifier, running = st.running, onStop = {
         if (st.viewers.isEmpty()) HostService.stop(ctx) else confirmStop = true
     }) {
-        if (settings.relays.isNotEmpty()) {
-            Text("${stringResource(R.string.server_primary)} · ${settings.server}", Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+        Text(stringResource(R.string.server_sharing_via, settings.primaryRelay.label), Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (!st.running) {
             Card(
                 Modifier
@@ -183,6 +194,10 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                         Spacer(Modifier.height(12.dp))
                         Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                     }
+                    if (Build.VERSION.SDK_INT >= 29) ToggleRow(
+                        title = stringResource(R.string.home_audio), desc = stringResource(R.string.home_audio_hint),
+                        checked = shareAudio, horizontalPadding = 0.dp, onChange = { shareAudio = it },
+                    )
                     Spacer(Modifier.height(16.dp))
                     Button(onClick = { start() }, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) {
                         Text(stringResource(R.string.share_start), style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
@@ -198,28 +213,16 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                     st.code?.let { app.clipboard.write(Code.format(it)) }
                     scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
                 },
-                onShare = {
-                    st.code?.let { c ->
-                        // 配对码也一起发：对方第一次连接时要用（之后只要控制码）
-                        val p = pairing?.takeIf { !it.locked }?.code
-                        val text = if (p != null) {
-                            ctx.getString(R.string.share_codes_message, Code.format(c), Code.format(p))
-                        } else {
-                            ctx.getString(R.string.share_code_message, Code.format(c))
-                        }
-                        ctx.startActivity(
-                            Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null),
-                        )
-                    }
-                },
+                onShare = { previewCode = st.code },
             )
 
             PairingCard(
-                code = pairing?.code,
+                code = pairing?.takeIf { it.temporaryEnabled }?.code,
                 locked = pairing?.locked == true,
+                fixedOnly = pairing?.mode == PairingMode.CUSTOM,
                 paired = pairing?.paired?.size ?: 0,
                 onCopy = {
-                    pairing?.code?.let { app.clipboard.write(Code.format(it)) }
+                    pairing?.takeIf { it.temporaryEnabled }?.code?.let { app.clipboard.write(Code.format(it)) }
                     scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
                 },
                 onNewCode = { HostService.newPairingCode() },
@@ -282,6 +285,12 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
                 app.updateSettings { it.copy(hostViewOnly = on) }
             }
         }
+        PairingPolicyCard(pairing, st.running) { mode, secret ->
+            val ok = !HostState.value.running && app.pairing.setMode(mode, secret)
+            if (!ok) scope.launch { snackbar.showSnackbar(ctx.getString(R.string.pairing_secure_failed)) }
+            ok
+        }
+
         SectionTitle(stringResource(R.string.permissions))
         Card(
             Modifier
@@ -332,6 +341,37 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
         }
     }
 
+    previewCode?.takeIf { st.running && st.code == it }?.let { c ->
+        val temporary = pairing?.takeIf { it.usable && !it.locked && it.temporaryEnabled }?.code
+        var includeTemporary by remember(c, temporary) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { previewCode = null },
+            title = { Text(stringResource(R.string.home_share_preview)) },
+            text = {
+                Column {
+                    Text(stringResource(R.string.share_code_message, Code.format(c)))
+                    if (temporary != null) ToggleRow(title = stringResource(R.string.home_share_temp),
+                        desc = stringResource(R.string.home_share_temp_hint), checked = includeTemporary,
+                        horizontalPadding = 0.dp, onChange = { includeTemporary = it })
+                }
+            },
+            dismissButton = { TextButton(onClick = { previewCode = null }) { Text(stringResource(R.string.cancel)) } },
+            confirmButton = { TextButton(onClick = {
+                previewCode = null
+                val host = HostState.flow.value
+                if (host.running && host.code == c) {
+                    val p = app.pairing.value?.takeIf { it.usable && !it.locked && it.temporaryEnabled }?.code
+                    val shareable = sharedTemporaryCode(includeTemporary, temporary, p)
+                    val text = if (shareable != null)
+                        ctx.getString(R.string.share_codes_message, Code.format(c), Code.format(shareable))
+                    else ctx.getString(R.string.share_code_message, Code.format(c))
+                    ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                        .putExtra(Intent.EXTRA_TEXT, text), null))
+                }
+            }) { Text(stringResource(R.string.share)) } },
+        )
+    }
+    LaunchedEffect(st.running, st.code) { if (!st.running || st.code != previewCode) previewCode = null }
     if (confirmStop) {
         ConfirmDialog(
             title = stringResource(R.string.share_stop_title),
@@ -415,6 +455,7 @@ private fun SharePage(modifier: Modifier, running: Boolean, onStop: () -> Unit, 
 private fun PairingCard(
     code: String?,
     locked: Boolean,
+    fixedOnly: Boolean,
     paired: Int,
     onCopy: () -> Unit,
     onNewCode: () -> Unit,
@@ -432,7 +473,7 @@ private fun PairingCard(
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.share_pairing), style = MaterialTheme.typography.labelLarge)
                     Text(
-                        code?.let { Code.format(it) } ?: "––– –––",
+                        if (fixedOnly) "••••••••" else code?.let { Code.format(it) } ?: "––– –––",
                         style = MaterialTheme.typography.headlineSmall,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (locked || code == null) 0.45f else 1f),
                     )
@@ -452,8 +493,8 @@ private fun PairingCard(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onNewCode, enabled = code != null) {
-                    Text(stringResource(R.string.share_pairing_new))
+                TextButton(onClick = onNewCode, enabled = code != null || fixedOnly) {
+                    Text(stringResource(if (fixedOnly) R.string.pairing_unlock else R.string.share_pairing_new))
                 }
                 Spacer(Modifier.weight(1f))
                 if (paired > 0) {
@@ -463,6 +504,79 @@ private fun PairingCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun pairingModeText(m: PairingMode): String = stringResource(when (m) {
+    PairingMode.TEMPORARY -> R.string.pairing_mode_temporary
+    PairingMode.CUSTOM -> R.string.pairing_mode_custom
+    PairingMode.BOTH -> R.string.pairing_mode_both
+})
+
+@Composable
+private fun PairingPolicyCard(pairing: Pairing?, running: Boolean, onSave: (PairingMode, String?) -> Boolean) {
+    val mode = pairing?.mode ?: PairingMode.TEMPORARY
+    var choose by remember { mutableStateOf(false) }
+    var edit by remember { mutableStateOf<PairingMode?>(null) }
+    var reveal by remember(running, pairing?.custom) { mutableStateOf(false) }
+    val owner = LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) { reveal = false; choose = false; edit = null }
+        }
+        owner.lifecycle.addObserver(observer)
+        onDispose { owner.lifecycle.removeObserver(observer) }
+    }
+    Card(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.padding(16.dp)) {
+            Text(stringResource(R.string.pairing_mode_title), style = MaterialTheme.typography.titleSmall)
+            Text(pairingModeText(mode), style = MaterialTheme.typography.bodyMedium)
+            if (mode != PairingMode.TEMPORARY) {
+                Text(if (!running && reveal) pairing?.custom ?: "••••••••" else "••••••••")
+                if (pairing?.usable == false) Text(stringResource(R.string.pairing_secure_failed), color = MaterialTheme.colorScheme.error)
+            }
+            if (running) {
+                Text(stringResource(R.string.pairing_stop_to_edit), style = MaterialTheme.typography.bodySmall)
+            } else {
+                Row {
+                    TextButton(onClick = { choose = true }) { Text(stringResource(R.string.pairing_mode_change)) }
+                    if (mode != PairingMode.TEMPORARY) {
+                        TextButton(onClick = { edit = mode }) { Text(stringResource(R.string.pairing_mode_custom)) }
+                        TextButton(onClick = { reveal = !reveal }, enabled = pairing?.custom != null) {
+                            Text(stringResource(if (reveal) R.string.pairing_hide else R.string.pairing_reveal))
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (!running && choose) ChoiceDialog(
+        title = stringResource(R.string.pairing_mode_title),
+        options = PairingMode.entries, selected = mode,
+        label = { Text(pairingModeText(it)) },
+        onDismiss = { choose = false },
+        onSelect = { next ->
+            choose = false; reveal = false
+            if (next == PairingMode.TEMPORARY) onSave(next, null)
+            else if (pairing?.usable == true && pairing?.custom != null) onSave(next, null)
+            else edit = next
+        },
+    )
+    if (!running) edit?.let { next ->
+        val hint = stringResource(R.string.pairing_custom_rule)
+        EditTextDialog(
+            title = stringResource(R.string.pairing_mode_custom),
+            initial = "", label = stringResource(R.string.pairing_label),
+            supporting = hint, keyboardType = androidx.compose.ui.text.input.KeyboardType.Password, secret = true,
+            validate = { if (Code.customPairing(it) != null) null else hint },
+            onDismiss = { edit = null },
+            onSave = { if (onSave(next, Code.customPairing(it))) { edit = null; reveal = false } },
+        )
     }
 }
 

@@ -183,6 +183,8 @@ export interface Relay {
 /** 中转服务器的设置（桌面版，与 Rust 的 config::ServerConfig 对应） */
 export interface ServerConfig {
   relays: Relay[];
+  /** Display name; older configurations may omit it. */
+  name?: string;
   /** 主服务器的地址 host:port（编译进程序的默认服务器） */
   server: string;
   /** 固定的证书指纹（64 位小写十六进制）；"" = 不固定，第一次连接时记住服务器的证书 */
@@ -243,6 +245,10 @@ export interface HostState {
   /** 控制码（6 位数字，连上服务器时才有） */
   code: string | null;
   pairing: string | null;
+  pairingMode?: PairingMode | null;
+  hasCustomPairing?: boolean;
+  customPairingSupported?: boolean;
+  pairingStorageFailed?: boolean;
   /** 有人多次输错配对码，配对暂停了：换一个配对码才恢复 */
   pairingLocked: boolean;
   /** 配对过的控制端有几个 */
@@ -252,6 +258,8 @@ export interface HostState {
   autostart: { on: boolean; enabled: boolean; note: "notInstalled" | "needsApproval" | null } | null;
   lockOnEnd: boolean | null;
   remoteTerminal: boolean | null;
+  /** 允许控制端麦克风；旧版服务未提供此设置。 */
+  remoteMic: boolean | null;
   /** 本机强制仅观看；旧版服务未提供此设置。 */
   viewOnly: boolean | null;
   waylandMode?: "portal" | "remember" | "wlr" | null;
@@ -291,6 +299,7 @@ export type HostAction =
   | { cmd: "forgetPaired" }
   | { cmd: "setLockOnEnd"; on: boolean }
   | { cmd: "setRemoteTerminal"; on: boolean }
+  | { cmd: "setRemoteMic"; on: boolean }
   | { cmd: "setViewOnly"; on: boolean }
   | { cmd: "setWaylandMode"; mode: NonNullable<HostState["waylandMode"]> }
   | { cmd: "endTerminal"; number: number }
@@ -308,7 +317,10 @@ export type HostAction =
   | { cmd: "quit" };
 
 /** 桌面版：本机的被控端（见 src-tauri/src/status.rs 的 HostView） */
+export type PairingMode = "temporary" | "custom" | "both";
 export interface LocalHost {
+  setPairingPolicy(mode: PairingMode, custom: string | null): Promise<void>;
+  revealCustomPairing(): Promise<string | null>;
   state(): Promise<HostState>;
   readTerminal(number: number, offset: number): Promise<TerminalChunk | null>;
   virtualDisplayGpus(): Promise<string[]>;
@@ -321,10 +333,10 @@ export interface LocalHost {
 export interface ServerSettings {
   get(): Promise<ServerConfig>;
   /**
-   * 保存（写进 config.toml），本机的被控端和控制台马上用新的设置重新连接：和控制台之间的连接会断开一下，
+   * 保存（写进 config.toml），仅地址或指纹变化时本机被控端和控制台重新连接；备注名变化不会断开连接。
    * 会话自己重试。返回换好之后的设置
    */
-  set(server: string, fingerprint: string): Promise<ServerConfig>;
+  set(server: string, fingerprint: string, name: string): Promise<ServerConfig>;
   setRelays(relays: Relay[]): Promise<ServerConfig>;
   /**
    * 选一台服务器做被控服务器（服务器列表里任一项；主服务器地址或空字符串表示主服务器），
@@ -360,7 +372,7 @@ export type UpdateStatus = {
   enabled: boolean;
   current: string;
   channel: UpdateChannel;
-  /** null：未内置更新公钥；空串：直连；否则是加速源的 HTTPS 前缀。 */
+  /** null：没有更新仓库；空串：直连；否则是安装包加速源的 HTTPS 前缀。 */
   proxy: string | null;
   autoCheck: boolean;
   /** 能自己装新版本；不能的话"更新"打开发布页面 */
@@ -550,7 +562,7 @@ export type Platform = "windows" | "mac" | "linux" | "android" | "ios";
 
 /**
  * 被控端能不能接本机的麦克风（airhand_proto::session::MicState）：unsupported = 那个平台还不支持；
- * noDriver = Windows 缺驱动 usbip-win2，preparing = 正在准备设备。
+ * disabled = 被控端关掉了"允许控制端麦克风"；noDriver = Windows 缺驱动 usbip-win2，preparing = 正在准备设备。
  * 用 Steam Streaming Microphone 的旧版本 Windows 被控端还会发：noDevice = 打开转发时可安装驱动，
  * steamMissing = 需要先安装 Steam，setupFailed = 驱动未就绪。
  */
@@ -563,7 +575,8 @@ export type MicState =
   | "steamMissing"
   | "preparing"
   | "setupFailed"
-  | "noDriver";
+  | "noDriver"
+  | "disabled";
 
 /**
  * 被控端的防窥模式（airhand_proto::session::PrivacyState）：unavailable = 对方的防窥方式不可用，

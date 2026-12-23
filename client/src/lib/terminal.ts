@@ -396,7 +396,8 @@ export class TerminalSession {
 
   /** 带着用户输入的配对码重新连（见 session.ts 的 pairWith） */
   pairWith(pairing: string) {
-    this.pairing = pairing.replace(/\D/g, "");
+    const compact = pairing.replace(/[\s-]/g, "");
+    this.pairing = /^\d{6}$/.test(compact) ? compact : pairing.trim();
     this.reconnect();
   }
 

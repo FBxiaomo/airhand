@@ -7,6 +7,8 @@
 //!   插上，关掉时不拔（选了它的程序不会换成别的麦克风），打开过它的会话都结束了才拔掉（[`ended`]）；
 //! * macOS 14.2+ 和 Linux/PipeWire：在打开转发期间发布（见 `native`）。
 //!
+//! * 本机用户可以在设置 → 本机里关掉"允许控制端麦克风"（config.toml 的 `remote_mic`，默认开着）：
+//!   之后 [`probe`] 和 [`open`] 都给出 [`MicState::Disabled`]，开着的会话收到通知后放开麦克风；
 //! * 同一时刻只给一个会话（[`open`]）：别的会话这时看到的是 `Busy`，空出来之后告诉它们（[`owner_changed`]）；
 //! * 控制端打开麦克风时才打开设备、开始播放线程，关掉或者会话结束时（丢掉 [`MicLease`]）停止；
 //! * 声音包在会话的读任务里交给 [`MicInput`]（不能等），经有界队列交给播放线程：解码 Opus（丢了的包用 Opus 的
@@ -38,6 +40,9 @@ use airhand_proto::session::MicState;
 use anyhow::Result;
 use tokio::sync::watch;
 use tracing::{debug, info, warn};
+
+use crate::config;
+use crate::status::StatusHub;
 
 /// 每包的采样数（48 kHz 单声道 20 ms = 960）
 const FRAME: usize = (AUDIO_SAMPLE_RATE / 1000 * AUDIO_FRAME_MS) as usize;
@@ -76,6 +81,40 @@ impl MicSink for MicInput {
             let _ = tx.try_send(packet);
         }
     }
+}
+
+/// 允许控制端麦克风：启动时按 config.toml 的 `remote_mic`，设置里切换的马上生效（[`set_allowed`]）。
+/// 会话看着它：关掉时放开麦克风并告诉控制端
+static ALLOWED: LazyLock<watch::Sender<bool>> =
+    LazyLock::new(|| watch::Sender::new(config::settings().remote_mic));
+
+/// 现在允不允许控制端把麦克风接到本机
+pub fn allowed() -> bool {
+    *ALLOWED.borrow()
+}
+
+/// 允许 / 不允许控制端麦克风（保存进 config.toml 的是调用的一方，见 [`save_allowed`]）
+pub fn set_allowed(on: bool) {
+    ALLOWED.send_replace(on);
+}
+
+/// 允许控制端麦克风变了（会话据此放开或重新提供麦克风）
+pub fn allowed_changed() -> watch::Receiver<bool> {
+    ALLOWED.subscribe()
+}
+
+/// 设置里切换"允许控制端麦克风"：写进 config.toml，马上生效，界面跟着变。
+/// 写不进去就不改（不然重新启动之后又变回去）。要写文件：不在主线程、异步任务里调用
+pub(crate) fn save_allowed(hub: &StatusHub, on: bool) {
+    match config::save_remote_mic(on) {
+        Ok(()) => {
+            set_allowed(on);
+            info!(on, "controller microphones: changed");
+        }
+        Err(e) => warn!("can't change whether controller microphones are allowed: {e:#}"),
+    }
+    let on = allowed();
+    hub.send_modify(|s| s.host.remote_mic = Some(on));
 }
 
 /// 现在是哪个会话在用麦克风
@@ -150,6 +189,9 @@ pub fn owner_changed() -> watch::Receiver<Option<u64>> {
 /// 会话 `session_id` 现在能不能用麦克风（不打开设备）：会话开始时、空出来之后告诉控制端。
 /// 要列举声音设备，放在阻塞线程里
 pub async fn probe(session_id: u64) -> Status {
+    if !allowed() {
+        return (MicState::Disabled, None);
+    }
     if OWNER.borrow().is_some_and(|o| o != session_id) {
         return (MicState::Busy, None);
     }
@@ -231,6 +273,9 @@ fn open_with(
     let mut workers = WORKERS.lock().unwrap();
     if !supported() || workers.stopping {
         return Err(MicState::Unsupported);
+    }
+    if !allowed() {
+        return Err(MicState::Disabled);
     }
     let mut mine = false;
     OWNER.send_if_modified(|o| match *o {
@@ -962,12 +1007,44 @@ pub(crate) mod tests {
         }
     }
 
+    /// 改全局"允许控制端麦克风"的测试串行跑，别影响同时运行的会话测试
+    static ALLOWED_TESTS: Mutex<()> = Mutex::new(());
+
+    struct AllowOnDrop;
+    impl Drop for AllowOnDrop {
+        fn drop(&mut self) {
+            set_allowed(true);
+        }
+    }
+
+    /// 关掉"允许控制端麦克风"后打不开，会话收到通知；重新允许后又能用
+    #[test]
+    fn disabling_blocks_new_leases_and_notifies_sessions() {
+        if !supported() {
+            return;
+        }
+        let _lock = ALLOWED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+        let input = Arc::new(MicInput::default());
+        let mut changed = allowed_changed();
+        changed.mark_unchanged();
+        let _restore = AllowOnDrop;
+        set_allowed(false);
+        let open = |id, input: &Arc<_>| open_with(id, input, (MicState::Ready, None), |_, _, _| {});
+        assert_eq!(open(301, &input).err(), Some(MicState::Disabled));
+        assert!(changed.has_changed().unwrap());
+        changed.borrow_and_update();
+        set_allowed(true);
+        assert!(changed.has_changed().unwrap());
+        drop(open(302, &input).unwrap());
+    }
+
     /// 同一时刻只给一个会话；放开之后别的会话能用，等着的会话收到通知
     #[test]
     fn one_session_at_a_time() {
         if !supported() {
             return;
         }
+        let _lock = ALLOWED_TESTS.lock().unwrap_or_else(|e| e.into_inner());
         let mut changed = owner_changed();
         changed.mark_unchanged();
         let input = Arc::new(MicInput::default());

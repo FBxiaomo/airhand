@@ -195,10 +195,9 @@ function HostAlerts({ host }: { host: HostState }) {
 function Codes({ host }: { host: HostState }) {
   const t = useT();
   // 控制码只在当前被控服务器上有效：多个服务器时在控制码旁边标出是哪一台
-  const hostServer = useStore((st) => {
-    if (st.servers.length <= 1) return null;
+  const hostRelay = useStore((st) => {
     const r = st.servers.find((x) => x.server === st.hostServer) ?? st.servers[0];
-    return [r.name, r.server].filter(Boolean).join(" · ");
+    return st.servers.length > 1 || r?.name ? r : null;
   });
   const { code, pairing } = host;
   const [copied, setCopied] = useState<"code" | "pairing" | "failed" | null>(null);
@@ -222,7 +221,7 @@ function Codes({ host }: { host: HostState }) {
       <div className="code-main">
         <div className="code-label">
           <span>{t("host.code")}</span>
-          {hostServer && <span className="field-hint ellipsis" title={hostServer}>{hostServer}</span>}
+          {hostRelay && <span className="field-hint ellipsis" title={[hostRelay.name, hostRelay.server].filter(Boolean).join(" · ")}>{hostRelay.name || hostRelay.server}</span>}
           <button className="icon-btn" title={t("host.newCode")} aria-label={t("host.newCode")} disabled={!code}
             onClick={() => store.setConfirm({ kind: "newCode" })}><IconRefresh size={20} /></button>
         </div>
@@ -235,6 +234,7 @@ function Codes({ host }: { host: HostState }) {
         </button>
         {!code && host.server.state === "disconnected" && <p className="field-error">{problemText(host.server.reason)}</p>}
       </div>
+      {host.pairingStorageFailed && <p className="field-error" role="alert">{t("security.pairingStorageError")}</p>}
       {host.pairingLocked ? (
         <div className="alert warn" role="alert">
           <IconWarn size={16} />
@@ -258,6 +258,7 @@ function Codes({ host }: { host: HostState }) {
           </div>
         </div>
       )}
+      {host.hasCustomPairing && !host.pairingLocked && <div className="field-hint">{t("security.fixedEnabled")}</div>}
       <span role="status" className={copied === "failed" ? "field-error" : "visually-hidden"}>
         {copied && t(copied === "failed" ? "common.copyFailed" : "common.copied")}
       </span>

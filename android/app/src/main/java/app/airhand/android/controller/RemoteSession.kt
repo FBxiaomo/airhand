@@ -142,6 +142,8 @@ class RemoteSession(
     val encoder = MutableStateFlow<EncoderInfo?>(null)
     val stats = MutableStateFlow<Stats?>(null)
     val decoderStats = MutableStateFlow<DecoderStats?>(null)
+    private val _frameReady = MutableStateFlow(false)
+    internal val frameReady = _frameReady.asStateFlow()
 
     /** 被控端的提示，按类别（capture / audio / permissions / other）各保留一条 */
     val notices = MutableStateFlow<Map<String, Notice>>(emptyMap())
@@ -231,6 +233,18 @@ class RemoteSession(
     val safety = MutableStateFlow<String?>(null)
 
     private val fileOffers = FileOfferBinding()
+    private val incomingRevision = java.util.concurrent.atomic.AtomicLong()
+    private val _incomingFiles = MutableStateFlow<IncomingFileOffer?>(null)
+    internal val incomingFiles = _incomingFiles.asStateFlow()
+
+    /** Old offers never survive disconnection, access revocation, or monitoring mode. */
+    private fun invalidateIncomingFiles() = synchronized(incomingRevision) {
+        incomingRevision.incrementAndGet()
+        _incomingFiles.value = null
+    }
+
+    internal fun isIncomingFileOffer(offer: IncomingFileOffer): Boolean =
+        incomingFiles.value === offer && isFileOfferTarget(offer.target)
 
     @Volatile
     private var handle = 0L
@@ -243,6 +257,10 @@ class RemoteSession(
 
     @Volatile
     private var background = false
+    // Local PiP monitoring is not a change of the negotiated host access.
+    @Volatile private var monitoring = false
+    private val monitorInputLock = Any()
+    @Volatile private var inputEpoch = 0L
     private var connectedOnce = false
 
     /** 被控端按槽位缓存的光标形状（动画光标反复用到的那几帧只传一次，见 [Media]）。只在一个会话里有效，只在会话线程上用 */
@@ -255,6 +273,7 @@ class RemoteSession(
         sync,
         requestKeyframe = { command { Commands.keyframe(it) } },
         onError = ::onDecoderError,
+        onSurfaceReady = ::setFrameReady,
         rejected = { selection.rejected(it) },
         onTooLarge = { c, w, h -> onTooLarge(c, w, h) },
         onStats = {
@@ -284,7 +303,11 @@ class RemoteSession(
     private var sentAudio = false
     @Volatile private var audio: AudioPlayer? = null
     private var audioToken = 0L
-    private val sender = InputSender { events -> if (!viewOnly) command { Commands.input(it, events) } }
+    private val sender = InputSender({ inputEpoch }) { events, epoch ->
+        synchronized(monitorInputLock) {
+            if (!viewOnly && !monitoring && epoch == inputEpoch) command { Commands.input(it, events) }
+        }
+    }
 
     fun start() {
         // 等的被控端上线了 / 与服务器重新连上了：叫醒等待中的连接线程
@@ -349,6 +372,7 @@ class RemoteSession(
                     onConnected(h, ok)
                     val end = pump(h, ok.getInt("sid")) ?: break
                     fileOffers.disconnected()
+                    invalidateIncomingFiles()
                     sid = -1
                     hostMute.value = null
                     extensionDisplay.update { it?.let { display -> ExtensionDisplay(display.size) } }
@@ -405,6 +429,7 @@ class RemoteSession(
             _phase.value = Phase.Failed(Problem("failed", e.toString()))
         } finally {
             fileOffers.disconnected()
+            invalidateIncomingFiles()
             stopAudio()
             client.release()
             if (closed) _phase.value = Phase.Closed
@@ -437,6 +462,7 @@ class RemoteSession(
     private fun onConnected(h: Long, ok: JSONObject) {
         handle = h
         sid = ok.getInt("sid")
+        invalidateIncomingFiles()
         fileOffers.connected(h, sid)
         _access.value = Access(viewOnly)
         // 光标的槽位是被控端为一个会话分配的：新的会话从头开始
@@ -618,11 +644,11 @@ class RemoteSession(
                 notices.value = m
             }
             "clipboard" -> {
-                if (viewOnly) return
+                if (viewOnly || monitoring) return
                 val text = e.optString("text")
                 if (text.isNotEmpty()) {
                     scope.launch {
-                        if (viewOnly) return@launch
+                        if (viewOnly || monitoring) return@launch
                         app.clipboard.write(text)
                         _clipboard.tryEmit(text)
                     }
@@ -630,15 +656,34 @@ class RemoteSession(
             }
             // 对方复制了文件：换一个 key，放进手机的剪贴板（别的应用读的时候才取），通知里可以保存到下载
             "clipboardFiles" -> {
-                if (viewOnly) return
-                val h = handle
-                val s = sid
+                if (viewOnly || monitoring) return
+                val target = captureFileOfferTarget() ?: return
                 val items = e.optJSONArray("items") ?: return
-                if (h == 0L || s < 0) return
+                val revision = synchronized(incomingRevision) {
+                    _incomingFiles.value = null
+                    incomingRevision.incrementAndGet()
+                }
+                val clip = e.optInt("clip")
                 scope.launch(Dispatchers.IO) {
-                    val cmd = JSONObject().put("cmd", "remoteFiles").put("sid", s).put("clip", e.optInt("clip"))
-                    val r = runCatching { JSONObject(Native.ctlCall(h, cmd.toString())) }.getOrNull() ?: return@launch
-                    if (!viewOnly && r.has("ok")) ClipFiles.apply(app, r.getLong("ok"), items)
+                    val cmd = JSONObject().put("cmd", "remoteFiles").put("sid", target.sid).put("clip", clip)
+                    val r = runCatching { JSONObject(Native.ctlCall(target.handle, cmd.toString())) }.getOrNull() ?: return@launch
+                    if (!r.has("ok") || !isFileOfferTarget(target) || incomingRevision.get() != revision) return@launch
+                    val key = r.getLong("ok")
+                    val entries = runCatching { MobileFileTransfers.entries(items) }.getOrNull()
+                    if (entries.isNullOrEmpty()) {
+                        Native.filesReady(key)
+                        return@launch
+                    }
+                    val accepted = synchronized(incomingRevision) {
+                        if (!isFileOfferTarget(target) || incomingRevision.get() != revision) false
+                        else {
+                            _incomingFiles.value = IncomingFileOffer(key, target, entries)
+                            true
+                        }
+                    }
+                    if (accepted && isFileOfferTarget(target) && incomingRevision.get() == revision) {
+                        ClipFiles.apply(app, key, items)
+                    }
                 }
             }
             "fileError" -> Log.w(TAG, "a clipboard file couldn't be transferred: ${e.optString("name")} (${e.optString("error")})")
@@ -687,7 +732,7 @@ class RemoteSession(
                 gamepadDetail.value = e.optStringOrNull("detail")
                 gamepadState.value = GamepadSupport.fromWire(e.optStringOrNull("state"))
             }
-            "rumble" -> if (!viewOnly) onRumble?.invoke(e.optInt("pad"), e.optInt("large"), e.optInt("small"))
+            "rumble" -> if (!viewOnly && !monitoring) onRumble?.invoke(e.optInt("pad"), e.optInt("large"), e.optInt("small"))
         }
     }
 
@@ -699,16 +744,22 @@ class RemoteSession(
 
     /** 这里的手柄的输入（[Gamepads] 拼好的）：电视也发；`now=false` 的和后面的合并 */
     fun gamepad(events: List<Any>, now: Boolean) {
-        if (!viewOnly && _phase.value == Phase.Live && gamepadEnabled.value) sender.send(events, now)
+        synchronized(monitorInputLock) {
+            if (viewOnly || monitoring || _phase.value != Phase.Live || !gamepadEnabled.value) return
+            val allowed = if (frameReady.value) events else events.filter(::isInputRelease)
+            if (allowed.isNotEmpty()) sender.send(allowed, now)
+        }
     }
 
     /** 把这里的手柄插到对方电脑上（开关）：关掉时对方拔掉它们 */
     fun setGamepadEnabled(on: Boolean) {
-        if (viewOnly || gamepadEnabled.value == on) return
-        if (!on && _phase.value == Phase.Live && gamepadState.value != null) {
-            sender.send((0 until Gamepads.MAX_PADS).map { Input.gamepadRemoved(it) }, true)
+        synchronized(monitorInputLock) {
+            if (viewOnly || monitoring || gamepadEnabled.value == on) return
+            if (!on && _phase.value == Phase.Live && gamepadState.value != null) {
+                sender.send((0 until Gamepads.MAX_PADS).map { Input.gamepadRemoved(it) }, true)
+            }
+            gamepadEnabled.value = on
         }
-        gamepadEnabled.value = on
     }
 
     /** 新的会话、会话断了：对方还没说它的防窥模式（不显示开关）。要不要开着（[privacyWanted]）留着，重连时告诉对方 */
@@ -720,10 +771,10 @@ class RemoteSession(
     }
 
     /** 现在能不能把手机上的文件放进对方的剪贴板（连着） */
-    fun canOfferFiles() = !viewOnly && handle != 0L && sid >= 0 && !closed && _phase.value == Phase.Live
+    fun canOfferFiles() = !viewOnly && !monitoring && handle != 0L && sid >= 0 && !closed && _phase.value == Phase.Live
 
     private fun eligibleFileOfferTarget(target: FileOfferBinding.Target) =
-        app.session.value === this && canOfferFiles() && canSendInput() && !access.value.pending &&
+        app.session.value === this && canOfferFiles() && controlGranted() && !access.value.pending &&
             handle == target.handle && sid == target.sid && client.handle() == target.handle
 
     /** Capture exactly the connection the user chose before opening the document picker. */
@@ -733,28 +784,28 @@ class RemoteSession(
         fileOffers.accepts(target, ::eligibleFileOfferTarget)
 
     /** Always hand off to the captured native handle/session ID, never a later session or host. */
-    internal fun offerFiles(files: JSONArray, target: FileOfferBinding.Target): Boolean {
+    internal fun offerFiles(files: JSONArray, target: FileOfferBinding.Target): Boolean = synchronized(monitorInputLock) {
         if (!isFileOfferTarget(target)) {
             ClipFiles.closeFds(files)
-            return false
+            return@synchronized false
         }
         val cmd = JSONObject().put("cmd", "offerFiles").put("sid", target.sid).put("files", files)
-        return !Native.ctlCall(target.handle, cmd.toString()).contains("\"err\"")
+        !Native.ctlCall(target.handle, cmd.toString()).contains("\"err\"")
     }
 
     /**
      * 手机上分享给 Airhand 的文件（[ClipFiles.offer]）：放进对方的剪贴板。文件描述符不管成不成都归这里：
      * 交给 Rust 就由 Rust 关（出错时也是），没连着时在这里关。没放成返回 false
      */
-    fun offerFiles(files: JSONArray): Boolean {
+    fun offerFiles(files: JSONArray): Boolean = synchronized(monitorInputLock) {
         val h = handle
         val s = sid
-        if (viewOnly || h == 0L || s < 0 || closed) {
+        if (viewOnly || monitoring || h == 0L || s < 0 || closed) {
             ClipFiles.closeFds(files)
-            return false
+            return@synchronized false
         }
         val cmd = JSONObject().put("cmd", "offerFiles").put("sid", s).put("files", files)
-        return !Native.ctlCall(h, cmd.toString()).contains("\"err\"")
+        !Native.ctlCall(h, cmd.toString()).contains("\"err\"")
     }
 
     private fun currentSettings(): Quality {
@@ -811,18 +862,38 @@ class RemoteSession(
         if (r.contains("\"err\"")) Log.w(TAG, "${cmd.optString("cmd")} failed: $r")
     }
 
+    private fun setFrameReady(ready: Boolean) {
+        synchronized(monitorInputLock) {
+            if (_frameReady.value == ready) return
+            _frameReady.value = ready
+            if (!ready) {
+                inputEpoch++
+                sender.clear()
+                if (controlGranted() && sid >= 0 && !closed) sender.send(Input.releaseAll())
+            }
+        }
+    }
+
     fun setSurface(surface: Surface?) = decoder.setSurface(surface)
 
     internal val surfaceFrames get() = decoder.surfaceFrames
 
     /** 是否可发送输入；与 Android 控制端的无障碍捕获使用同一个条件。 */
-    fun canSendInput(): Boolean = !viewOnly && _phase.value == Phase.Live &&
+    fun canSendInput(): Boolean = controlGranted() && frameReady.value
+
+    private fun controlGranted(): Boolean = !viewOnly && !monitoring && _phase.value == Phase.Live &&
         (mode == Mode.CONTROL || (mode == Mode.EXTENSION && extensionDisplay.value?.state == ExtensionState.ON))
 
     /** 输入事件（触控、键盘）。`now=false` 的会和后面的鼠标移动合并 */
     fun input(events: List<Any>, now: Boolean = true) {
-        if (!canSendInput()) return
-        sender.send(events, now)
+        synchronized(monitorInputLock) {
+            if (!controlGranted()) return
+            // On a codec/surface transition no new presses or past gestures are queued. Releases must
+            // still reach the host; in particular a held hardware modifier must never get stranded.
+            val allowed = if (frameReady.value) events else events.filter(::isInputRelease)
+            if (allowed.isEmpty()) return
+            sender.send(allowed, now)
+        }
         if (events.any { (it as? JSONObject)?.optString("type") == "releaseAll" }) onReleaseAll?.invoke()
     }
 
@@ -865,7 +936,7 @@ class RemoteSession(
 
     @Synchronized
     private fun onDecoderError(codec: Codec, why: String) {
-        if (closed || background || sid < 0 || selection.rejected(codec)) return
+        if (closed || (background && !monitoring) || sid < 0 || selection.rejected(codec)) return
         // 旧流的回调不能覆盖刚选的格式。对方也可能自行降为 H.264。
         if (codec != quality.value.codec && codec != Codec.H264) return
         val next = selection.reject(codec, hello.value?.codecs ?: Codec.PRIORITY)
@@ -932,6 +1003,7 @@ class RemoteSession(
     @Synchronized
     private fun applyAccess(next: Access) {
         _access.value = next
+        if (next.viewOnly || next.pending) invalidateIncomingFiles()
         if (next.viewOnly) {
             sender.clear()
             mouseLock.value = false
@@ -1013,7 +1085,9 @@ class RemoteSession(
     }
 
     fun sendClipboard(text: String) {
-        if (!viewOnly && text.isNotEmpty()) command { Commands.clipboard(it, text) }
+        synchronized(monitorInputLock) {
+            if (!viewOnly && !monitoring && text.isNotEmpty()) command { Commands.clipboard(it, text) }
+        }
     }
 
     /** 以键盘输入的方式把文本打到对方当前的输入框里 */
@@ -1025,6 +1099,32 @@ class RemoteSession(
     fun retryNow() = signal()
 
     /** 画面不在屏幕上（应用切到后台）：降到很低的帧率，回来时恢复并要一个关键帧 */
+    /** Block stale input/clipboard requests first, then explicitly neutralize remote devices.
+     * A failed release submission aborts PiP rather than risking a stuck input on the host.
+     */
+    fun setMonitoring(on: Boolean): Boolean {
+        val released = synchronized(monitorInputLock) {
+            if (monitoring == on) return true
+            inputEpoch++
+            sender.clear()
+            monitoring = on
+            fileOffers.disconnected()
+            val h = handle
+            val s = sid
+            if (!on) {
+                if (h != 0L && s >= 0 && !closed && _phase.value == Phase.Live) fileOffers.connected(h, s)
+                true
+            } else {
+                h != 0L && s >= 0 && !closed && _phase.value == Phase.Live && (viewOnly || runCatching {
+                    val cmd = Commands.input(s, JSONArray().put(Input.releaseAll()))
+                    JSONObject(Native.ctlCall(h, cmd.toString())).has("ok")
+                }.getOrDefault(false))
+            }
+        }
+        if (on) invalidateIncomingFiles()
+        return released
+    }
+
     fun setBackground(bg: Boolean) {
         if (background == bg) return
         background = bg
@@ -1040,6 +1140,7 @@ class RemoteSession(
         if (closed) return
         closed = true
         fileOffers.disconnected()
+        invalidateIncomingFiles()
         signal()
         val (h, s) = handle to sid
         sender.release()

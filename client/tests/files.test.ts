@@ -133,3 +133,40 @@ test("multiple file download uses a fresh folder and leaves preexisting files un
     else Reflect.deleteProperty(globalThis, "window");
   }
 });
+
+test("transient IO failure reopens at the last written chunk, never duplicates data", async () => {
+  const before = Object.getOwnPropertyDescriptor(globalThis,"window");
+  const chunks: number[] = [], offsets: number[] = [], closed: number[] = [];
+  let tries=0, commits=0, aborts=0;
+  Object.defineProperty(globalThis,"window",{configurable:true,value:{
+    showSaveFilePicker: async (options:any) => {
+      assert.equal(options.suggestedName,"one.bin");
+      return {createWritable:async()=>({write:async(c:Uint8Array)=>chunks.push(...c),close:async()=>{commits++},abort:async()=>{aborts++}})};
+    },
+  }});
+  const api={
+    remoteRead: async (_sid:number,_clip:number,_file:number,_path:string[],_size:number,_mtime:number,offset:number)=>{
+      offsets.push(offset); tries++;
+      if(tries===2)throw "io"; return new Uint8Array(offset===0?[1,2]:[3,4]);
+    },remoteClose:(_sid:number,id:number)=>closed.push(id),
+  } as any;
+  try{
+    assert.equal(await download(api,1,8,[{path:["folder","one.bin"],kind:"file",size:4,mtime:null}],()=>{}),true);
+    assert.deepEqual(offsets,[0,2,2]);assert.deepEqual(chunks,[1,2,3,4]);
+    assert.equal(new Set(closed).size,2);assert.deepEqual([commits,aborts],[1,0]);
+  }finally{if(before)Object.defineProperty(globalThis,"window",before);else Reflect.deleteProperty(globalThis,"window");}
+});
+test("revoked or oversized replies never retry or commit a partial download", async () => {
+  const before=Object.getOwnPropertyDescriptor(globalThis,"window");
+  let writes=0,commits=0,aborts=0,reads=0;
+  Object.defineProperty(globalThis,"window",{configurable:true,value:{showSaveFilePicker:async()=>({createWritable:async()=>({write:async()=>{writes++},close:async()=>{commits++},abort:async()=>{aborts++}})})}});
+  const item={path:["one.bin"],kind:"file" as const,size:1,mtime:null};
+  try{
+    const api={remoteRead:async()=>{reads++;throw "expired"},remoteClose(){}} as any;
+    await assert.rejects(download(api,1,1,[item],()=>{}),e=>e==="expired");
+    assert.equal(reads,1);
+    api.remoteRead=async()=>{reads++;return new Uint8Array([1,2])};
+    await assert.rejects(download(api,1,1,[item],()=>{}),e=>e==="io");
+    assert.deepEqual([writes,commits,aborts,reads],[0,0,2,2]);
+  }finally{if(before)Object.defineProperty(globalThis,"window",before);else Reflect.deleteProperty(globalThis,"window");}
+});

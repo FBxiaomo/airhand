@@ -20,6 +20,19 @@ class CodeTest {
     }
 
     @Test
+    fun pairingSupportsLegacyAndFixedWithoutConfusingControlCodes() {
+        assertEquals("012345", Code.parsePairing("012 345"))
+        assertEquals("012345", Code.parsePairing("012-345"))
+        assertEquals("ABCD1234", Code.parsePairing(" ABCD1234 "))
+        assertEquals("ABCDEFGH12345678", Code.parsePairing("ABCDEFGH12345678"))
+        for (invalid in listOf("abcd1234", "ABC 12345", "ABCDEFGH", "12345678", "ABC1234", "ABCDEFGHI12345678", "ABCD１２３４", "12a3456")) {
+            assertNull(Code.parsePairing(invalid))
+        }
+        assertNull(Code.parse("ABCD1234"))
+        assertNull(Code.customPairing("012345"))
+    }
+
+    @Test
     fun findInPastedText() {
         assertEquals("123456", Code.find("控制码：123 456"))
         assertEquals("987654", Code.find("Connect with code 987-654 please"))

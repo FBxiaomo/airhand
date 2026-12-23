@@ -289,6 +289,20 @@ struct Stats: Equatable {
 }
 
 enum Code {
+    static func customPairing(_ input: String) -> String? {
+        let s = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bytes = Array(s.utf8)
+        guard (8...16).contains(bytes.count), bytes.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) }),
+              bytes.contains(where: { (48...57).contains($0) }), bytes.contains(where: { (65...90).contains($0) }) else { return nil }
+        return s
+    }
+
+    static func parsePairing(_ input: String) -> String? {
+        let digits = input.filter { !$0.isWhitespace && $0 != "-" }
+        if digits.count == 6, digits.allSatisfy({ $0.isASCII && $0.isNumber }) { return digits }
+        return customPairing(input)
+    }
+
     /// 用户输入的控制码 → 6 位数字（允许空格 / 短横线），不合法返回 nil。规则与 `airhand_proto::parse_code` 相同
     static func parse(_ input: String) -> String? {
         let digits = input.filter { !$0.isWhitespace && $0 != "-" }

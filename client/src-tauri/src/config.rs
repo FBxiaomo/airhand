@@ -12,7 +12,7 @@
 //!   马上生效：被控端和控制台用新的设置重新连接，见 [`watch_link`]）；还保存着服务器分配的控制码
 //!   （固定不变，见 `airhand_proto::signal` 的"固定控制码"）、控制台的"我的设备"（见 [`crate::devices`]），
 //!   Windows 上还有开机自动启动（macOS 上是登录时自动启动的记录，见 [`autostart_default_pending`]），
-//!   托盘菜单、控制台里选的界面语言（`language`，见 [`crate::i18n`]），托盘菜单里切换的结束远程后锁屏（`lock_on_end`）、允许远程终端（`remote_terminal`）、不自动睡眠（`prevent_sleep`，macOS）、远程控制时暂停隔空投送（`pause_awdl`，macOS），
+//!   托盘菜单、控制台里选的界面语言（`language`，见 [`crate::i18n`]），托盘菜单里切换的结束远程后锁屏（`lock_on_end`）、允许远程终端（`remote_terminal`）、允许控制端麦克风（`remote_mic`）、不自动睡眠（`prevent_sleep`，macOS）、远程控制时暂停隔空投送（`pause_awdl`，macOS），
 //!   更新通道、加速源和自动检查（`update_channel`、`update_proxy`、`check_updates`，见 [`crate::update`]）。主窗口大小、主页背景和防窥图片另存。配置文件位置（见 [`path`]）：
 //!   * Windows：程序所在目录（安装目录）。为所有用户安装时文件由系统服务里的被控端维护（见 [`crate::winsvc`]），
 //!     托盘进程没有写权限，控制台保存设备时经命名管道交给它写；仅为当前用户安装时（见 `crate::winsvc::user`）
@@ -201,9 +201,12 @@ pub struct Settings {
     /// 远程控制结束后锁屏（`lock_on_end`，被控端，见 `host::ending`）。模板里没有它：在设置 → 本机里切换时写入
     /// （[`save_lock_on_end`]，马上生效，不用重新启动）
     pub lock_on_end: bool,
-    /// 允许远程终端（`remote_terminal`，被控端，见 `host::terminal`）。模板里没有它：在托盘菜单里切换时写入
+    /// 允许远程终端（`remote_terminal`，被控端，见 `host::terminal`）。模板里没有它：在设置 → 本机里切换时写入
     /// （[`save_remote_terminal`]，马上生效）
     pub remote_terminal: bool,
+    /// 允许控制端麦克风（`remote_mic`，被控端，见 `host::mic`）。模板里没有它：在设置 → 本机里切换时写入
+    /// （[`save_remote_mic`]，马上生效）
+    pub remote_mic: bool,
     /// 本机仅允许观看。优先于远程终端等单项授权。
     pub host_view_only: bool,
     /// 远程终端里跑什么 shell（`terminal_shell`，模板里没有它）：Windows 是一整条命令行（例如
@@ -261,6 +264,7 @@ impl Default for Settings {
             virtual_display_gpu: None,
             lock_on_end: false,
             remote_terminal: true,
+            remote_mic: true,
             host_view_only: false,
             terminal_shell: None,
             prevent_sleep: false,
@@ -431,6 +435,9 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("remote_terminal").and_then(|v| v.as_bool()) {
         s.remote_terminal = v;
+    }
+    if let Some(v) = doc.get("remote_mic").and_then(|v| v.as_bool()) {
+        s.remote_mic = v;
     }
     if let Some(v) = doc.get("host_view_only").and_then(Item::as_bool) {
         s.host_view_only = v;
@@ -803,12 +810,107 @@ fn check_server(s: &str) -> Result<()> {
     Ok(())
 }
 
+/// Display-only metadata for the compatibility/default connection. Its address
+/// binds the label to that relay, never to a newly compiled default or TLS identity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerLabel {
+    pub server: String,
+    pub name: String,
+}
+
+fn normalize_server_name(name: &str) -> Result<String> {
+    let name = name.trim();
+    anyhow::ensure!(
+        name.chars().count() <= 60 && !name.chars().any(char::is_control),
+        "invalid server name"
+    );
+    Ok(name.to_owned())
+}
+
+fn read_server_label(doc: &DocumentMut) -> ServerLabel {
+    let server = configured_server(doc).to_owned();
+    let name = doc
+        .get("server_label")
+        .and_then(|item| item.as_table_like())
+        .filter(|table| {
+            table
+                .get("server")
+                .and_then(Item::as_str)
+                .is_some_and(|address| server.eq_ignore_ascii_case(address))
+        })
+        .and_then(|table| table.get("name").and_then(Item::as_str))
+        .and_then(|name| normalize_server_name(name).ok())
+        .unwrap_or_default();
+    ServerLabel { server, name }
+}
+
+fn put_server_label(doc: &mut DocumentMut, label: &ServerLabel) {
+    if label.name.is_empty() {
+        doc.remove("server_label");
+    } else {
+        let mut table = toml_edit::Table::new();
+        table["server"] = toml_edit::value(&label.server);
+        table["name"] = toml_edit::value(&label.name);
+        doc["server_label"] = Item::Table(table);
+    }
+}
+
+static SERVER_LABEL: LazyLock<watch::Sender<ServerLabel>> = LazyLock::new(|| {
+    let label = read_text()
+        .and_then(|text| text.parse::<DocumentMut>().ok())
+        .map(|doc| read_server_label(&doc))
+        .unwrap_or_else(|| ServerLabel {
+            server: settings().server.clone(),
+            name: String::new(),
+        });
+    watch::Sender::new(label)
+});
+
+pub fn server_label() -> ServerLabel {
+    SERVER_LABEL.borrow().clone()
+}
+
+#[cfg(windows)]
+pub fn watch_server_label() -> watch::Receiver<ServerLabel> {
+    SERVER_LABEL.subscribe()
+}
+
+pub fn server_label_for_choice(c: &ServerChoice, name: Option<&str>) -> Result<ServerLabel> {
+    let name = match name {
+        Some(name) => normalize_server_name(name)?,
+        None => {
+            let old = server_label();
+            if old.server.eq_ignore_ascii_case(&c.server) {
+                old.name
+            } else {
+                String::new()
+            }
+        }
+    };
+    Ok(ServerLabel {
+        server: c.server.clone(),
+        name,
+    })
+}
+
+pub fn apply_server_label(label: &ServerLabel) {
+    SERVER_LABEL.send_if_modified(|old| {
+        if *old == *label {
+            return false;
+        }
+        *old = label.clone();
+        true
+    });
+}
+
 /// 控制台的服务器设置里显示的
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServerConfig {
     /// 服务器列表里的附加服务器（主服务器以外的）。被控或者控制都可能用到
     pub relays: Vec<relays::Relay>,
+    /// Display-only name of the compatibility/default connection.
+    pub name: String,
     /// 主服务器的地址（默认服务器）
     pub server: String,
     /// 固定的证书指纹（64 位小写十六进制），空字符串：没有固定
@@ -833,8 +935,15 @@ pub fn server_config() -> ServerConfig {
         Trust::Pinned(_) => None,
     };
     let host = host_choice();
+    let label = server_label();
+    let name = if label.server.eq_ignore_ascii_case(&now.server) {
+        label.name
+    } else {
+        String::new()
+    };
     ServerConfig {
         relays: relays::current(),
+        name,
         server: now.server,
         fingerprint: now.fingerprint,
         remembered,
@@ -856,7 +965,11 @@ fn default_fingerprint() -> String {
 
 /// 换中转服务器的设置（控制台里改的）：先写进配置文件，写进去了再换（写不进去就不换，不然重新启动之后又变回去），
 /// 本进程里的被控端和控制台随之用新的设置重新连接（见 [`watch_link`]）。要写文件：不在主线程、异步任务里调用
-pub fn set_server(c: &ServerChoice) -> Result<()> {
+pub fn set_server(c: &ServerChoice, label: &ServerLabel) -> Result<()> {
+    anyhow::ensure!(
+        label.server == c.server && normalize_server_name(&label.name)? == label.name,
+        "invalid relay label"
+    );
     if relays::contains(&relays::current(), &c.server) {
         bail!("duplicate relay server");
     }
@@ -872,10 +985,15 @@ pub fn set_server(c: &ServerChoice) -> Result<()> {
                 }
             }
         }
-        put_server(doc, c);
+        // A rename must neither overwrite connection settings nor notify LINK.
+        if ServerChoice::of(&previous) != *c {
+            put_server(doc, c);
+        }
+        put_server_label(doc, label);
         Ok(())
     })?;
     apply_server(c);
+    apply_server_label(label);
     Ok(())
 }
 
@@ -1223,6 +1341,7 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     if let Some(v) = old.get("server_fp").and_then(Item::as_str) {
         put_setting(&mut doc, "server_fp", toml_edit::value(v), server_fp_note);
     }
+    put_server_label(&mut doc, &read_server_label(&old));
     put_host(
         &mut doc,
         &HostChoice {
@@ -1273,6 +1392,9 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     }
     if let Some(on) = old.get("remote_terminal").and_then(Item::as_bool) {
         put_remote_terminal(&mut doc, on);
+    }
+    if let Some(on) = old.get("remote_mic").and_then(Item::as_bool) {
+        put_remote_mic(&mut doc, on);
     }
     if let Some(on) = old.get("host_view_only").and_then(Item::as_bool) {
         put_host_view_only(&mut doc, on);
@@ -1864,6 +1986,27 @@ fn remote_terminal_note() -> String {
     )
 }
 
+/// 保存"允许控制端麦克风"（主窗口的设置里切换的）
+pub fn save_remote_mic(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_remote_mic(doc, on);
+        Ok(())
+    })
+}
+
+/// 写入 `remote_mic`（模板里没有：默认允许。加上时带一段说明）
+fn put_remote_mic(doc: &mut DocumentMut, on: bool) {
+    put_setting(doc, "remote_mic", toml_edit::value(on), remote_mic_note);
+}
+
+/// `remote_mic` 前面的说明
+fn remote_mic_note() -> String {
+    tr!(
+        "# 允许控制端麦克风：配对过的控制端可以把它们的麦克风接到这台电脑，作为 Airhand Microphone 供程序录音。在主窗口的设置 → 本机里切换时记下\n",
+        "# Allow controller microphone: paired controllers can send their microphone to this computer as Airhand Microphone for apps to record. Saved when you switch it in the main window's Settings → This device\n"
+    )
+}
+
 /// 保存"不自动睡眠"（菜单栏图标的菜单里切换的，macOS）
 pub fn save_prevent_sleep(on: bool) -> Result<()> {
     edit(|doc| {
@@ -1933,8 +2076,8 @@ pub fn save_update(
 fn put_update_proxy(doc: &mut DocumentMut, proxy: &str) {
     put_setting(doc, "update_proxy", toml_edit::value(proxy), || {
         tr!(
-            "# 更新加速：空串直连 GitHub，或填受信任的 HTTPS 前缀。只在内置了更新公钥时生效\n",
-            "# Update proxy: leave empty for GitHub or enter a trusted HTTPS prefix. Requires a built-in update public key\n"
+            "# 更新加速：空串直连 GitHub，或填受信任的 HTTPS 前缀。仅加速具有可信摘要和大小的安装包，元数据始终直连\n",
+            "# Update proxy: leave empty for GitHub, or enter a trusted HTTPS prefix. Only verified installer assets are accelerated; metadata stays direct\n"
         )
     });
 }
@@ -2128,7 +2271,7 @@ fn put_devices(doc: &mut DocumentMut, list: &[crate::devices::Device]) {
 
 // ───────────────────────────── 端到端加密的身份和配对 ─────────────────────────────
 
-pub use airhand_link::host::{Paired, PairingState};
+pub use airhand_link::host::{Paired, PairingMode, PairingState};
 
 /// 本机作为被控端的端到端状态（`[host]` 和 `[[paired]]`）
 #[derive(Debug, Default)]
@@ -2178,8 +2321,15 @@ fn host_security_in(doc: &DocumentMut) -> HostSecurity {
         s.key = open("key", secret::Kind::HostKey).and_then(|b| <[u8; 32]>::try_from(b).ok());
         s.pairing.code = open("pairing", secret::Kind::Pairing)
             .and_then(|b| String::from_utf8(b).ok())
-            .and_then(|p| airhand_proto::parse_pairing(&p))
+            .and_then(|p| airhand_proto::parse_temporary_pairing(&p))
             .unwrap_or_default();
+        s.pairing.mode = t.get("pairing_mode").and_then(Item::as_str)
+            .and_then(PairingMode::parse).unwrap_or_default();
+        s.pairing.custom = open("custom_pairing", secret::Kind::CustomPairing)
+            .and_then(|b| String::from_utf8(b).ok())
+            .and_then(|p| airhand_proto::parse_custom_pairing(&p));
+        s.pairing.spent = t.get("pairing_spent").and_then(Item::as_integer)
+            .and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
         s.pairing.locked = t
             .get("pairing_locked")
             .and_then(Item::as_bool)
@@ -2225,9 +2375,17 @@ pub fn save_host_key(key: &[u8; 32]) -> Result<()> {
 /// 保存配对状态：配对码和它有没有暂停（`[host]`），配对过的控制端（`[[paired]]`，整个换掉）
 pub fn save_pairing_state(s: &PairingState) -> Result<()> {
     let sealed = secret::seal_bytes(s.code.as_bytes(), secret::Kind::Pairing)?;
+    let custom = s.custom.as_ref().map(|c| secret::seal_bytes(c.as_bytes(), secret::Kind::CustomPairing)).transpose()?;
     edit(|doc| {
         let t = host_table(doc)?;
         t["pairing"] = toml_edit::value(sealed);
+        if let Some(custom) = custom {
+            t["custom_pairing"] = toml_edit::value(custom);
+        } else {
+            t.remove("custom_pairing");
+        }
+        t["pairing_mode"] = toml_edit::value(s.mode.as_str());
+        t["pairing_spent"] = toml_edit::value(i64::from(s.spent));
         t["pairing_locked"] = toml_edit::value(s.locked);
         put_paired(doc, &s.paired);
         Ok(())
@@ -2364,6 +2522,8 @@ pub(crate) mod secret {
         HostKey,
         /// 配对码（同上）
         Pairing,
+        /// Persistent custom pairing credential; only stored with OS cryptography.
+        CustomPairing,
         /// 控制台的身份密钥（Windows：用户的 DPAPI）
         ControllerKey,
     }
@@ -2373,6 +2533,7 @@ pub(crate) mod secret {
         match kind {
             Kind::HostKey => b"airhand host identity v1",
             Kind::Pairing => b"airhand pairing code v1",
+            Kind::CustomPairing => b"airhand custom pairing code v1",
             Kind::ControllerKey => b"airhand console identity v1",
         }
     }
@@ -2385,7 +2546,9 @@ pub(crate) mod secret {
         }
         #[cfg(not(windows))]
         {
-            let _ = kind;
+            if matches!(kind, Kind::CustomPairing) {
+                bail!("secure custom pairing storage is not available on this platform");
+            }
             Ok(STANDARD.encode(data))
         }
     }
@@ -2395,7 +2558,9 @@ pub(crate) mod secret {
         #[cfg(windows)]
         let raw = dpapi(&raw, entropy(kind), false)?;
         #[cfg(not(windows))]
-        let _ = kind;
+        if matches!(kind, Kind::CustomPairing) {
+            bail!("secure custom pairing storage is not available on this platform");
+        }
         Ok(raw)
     }
 
@@ -2766,6 +2931,29 @@ mod tests {
         );
     }
 
+    /// 控制端麦克风默认允许（模板里没有这一项）；在设置里关掉时记下，带一段说明；文件被删掉重新生成时接着用
+    #[test]
+    fn remote_mic_is_saved() {
+        let tpl = template();
+        assert!(!tpl.contains("remote_mic"));
+        assert!(parse(&tpl).unwrap().remote_mic);
+
+        let mut doc: DocumentMut = tpl.parse().unwrap();
+        put_remote_mic(&mut doc, false);
+        let text = doc.to_string();
+        let note = remote_mic_note();
+        let note = note.lines().next().unwrap();
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("missing {s:?}"));
+        assert!(at(note) < at("remote_mic = false"));
+        assert!(!parse(&text).unwrap().remote_mic);
+        put_remote_mic(&mut doc, true);
+        assert_eq!(doc.to_string().matches("remote_mic = ").count(), 1);
+
+        put_remote_mic(&mut doc, false);
+        let again = regenerate(Some(&doc.to_string())).unwrap().to_string();
+        assert!(!parse(&again).unwrap().remote_mic);
+    }
+
     /// 不自动睡眠默认关（模板里没有这一项）；在菜单里打开时记下，带一段说明，之后只改值；
     /// 文件被删掉重新生成时接着用
     #[test]
@@ -2865,6 +3053,12 @@ mod tests {
             (Channel::Prerelease, false)
         );
 
+        put_update_proxy(&mut doc, "https://gh-proxy.com/");
+        let mirrored = parse(&regenerate(Some(&doc.to_string())).unwrap().to_string()).unwrap();
+        assert_eq!(mirrored.update_proxy, "https://gh-proxy.com/");
+        put_update_proxy(&mut doc, "");
+        assert!(parse(&doc.to_string()).unwrap().update_proxy.is_empty());
+
         let odd = parse(&format!(
             "update_channel = \"beta\"\nupdate_proxy = \"http://example.org\"\n{tpl}"
         ))
@@ -2922,6 +3116,7 @@ mod tests {
             code: "482913".into(),
             locked: true,
             paired: paired.clone(),
+            ..PairingState::default()
         };
         assert_eq!(s.pairing, state);
         // 设置不受影响
@@ -2938,6 +3133,7 @@ mod tests {
             code: "731205".into(),
             locked: false,
             paired: Vec::new(),
+            ..PairingState::default()
         };
         let sealed = secret::seal_bytes(next.code.as_bytes(), secret::Kind::Pairing).unwrap();
         let t = host_table(&mut doc).unwrap();
@@ -2948,6 +3144,27 @@ mod tests {
         assert!(!text.contains("[[paired]]"));
         let s = host_security_in(&text.parse().unwrap());
         assert_eq!((s.key, s.pairing), (Some(key), next));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn fixed_code_is_domain_separated_dpapi_ciphertext() {
+        let code = "ABCD1234";
+        let mut doc: DocumentMut = template().parse().unwrap();
+        let t = host_table(&mut doc).unwrap();
+        t["pairing"] = toml_edit::value(secret::seal_bytes(b"482913", secret::Kind::Pairing).unwrap());
+        let sealed = secret::seal_bytes(code.as_bytes(), secret::Kind::CustomPairing).unwrap();
+        assert!(!sealed.contains(code));
+        assert!(secret::open_bytes(&sealed, secret::Kind::Pairing).is_err());
+        t["custom_pairing"] = toml_edit::value(sealed);
+        t["pairing_mode"] = toml_edit::value("both");
+        t["pairing_spent"] = toml_edit::value(3);
+        let again = regenerate(Some(&doc.to_string())).unwrap();
+        let state = host_security_in(&again).pairing;
+        assert_eq!(state.custom.as_deref(), Some(code));
+        assert_eq!(state.mode, PairingMode::Both);
+        assert_eq!(state.spent, 3);
+        assert!(!format!("{state:?}").contains(code));
     }
 
     /// 选过的界面语言：写在设置后面、带一段说明，再选只改值；文件被删掉重新生成时接着用；没写、写错了就跟随系统语言
@@ -3366,6 +3583,35 @@ mod tests {
 
     /// 控制台里改的服务器设置：写在开头的设置里、带说明，读得回来；再改只改值；改回编译进程序的就去掉这一项，
     /// 文件开头的说明和模板里原有的说明一行都不少
+    #[test]
+    fn server_label_is_display_only_persisted_and_bound_to_address() {
+        let mut doc: DocumentMut = template().parse().unwrap();
+        let choice = ServerChoice::new("relay.example.net:4433", &"cd".repeat(32)).unwrap();
+        put_server(&mut doc, &choice);
+        let before = doc.to_string();
+        let label = server_label_for_choice(&choice, Some("  家里中转  ")).unwrap();
+        assert_eq!(label.name, "家里中转");
+        put_server_label(&mut doc, &label);
+        assert_eq!(read_server_label(&doc), label);
+        assert_eq!(parse(&doc.to_string()).unwrap(), parse(&before).unwrap());
+        assert_eq!(
+            read_server_label(&regenerate(Some(&doc.to_string())).unwrap()),
+            label
+        );
+        assert!(server_label_for_choice(&choice, Some("bad\nname")).is_err());
+        assert!(server_label_for_choice(&choice, Some(&"a".repeat(61))).is_err());
+        put_server(&mut doc, &ServerChoice::new("another:4433", "").unwrap());
+        assert!(read_server_label(&doc).name.is_empty());
+        put_server_label(
+            &mut doc,
+            &ServerLabel {
+                server: "another:4433".into(),
+                name: String::new(),
+            },
+        );
+        assert!(!doc.contains_key("server_label"));
+    }
+
     #[test]
     fn server_settings_are_saved() {
         let tpl = template();

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Dashboard
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.Smartphone
 import androidx.compose.material.icons.outlined.SportsEsports
@@ -177,6 +178,7 @@ internal enum class SessionTab(val title: Int, val icon: ImageVector) {
     QUICK(R.string.menu_quick, Icons.Outlined.Dashboard),
     MEDIA(R.string.settings_media, Icons.Outlined.VideoSettings),
     INPUT(R.string.settings_input, Icons.Outlined.Mouse),
+    FILES(R.string.transfer_center_tab, Icons.Outlined.Folder),
     GAME(R.string.menu_gaming, Icons.Outlined.SportsEsports),
     KEYS(R.string.menu_keys, Icons.Outlined.Smartphone),
     HELP(R.string.menu_gestures, Icons.AutoMirrored.Outlined.HelpOutline),
@@ -190,6 +192,7 @@ internal enum class SessionPage(val tab: SessionTab, val title: Int) {
     MOUSE_TOUCH(SessionTab.INPUT, R.string.menu_pointer),
     KEYBOARD(SessionTab.INPUT, R.string.menu_keyboard),
     CLIPBOARD(SessionTab.INPUT, R.string.menu_clipboard),
+    FILES(SessionTab.FILES, R.string.transfer_center_title),
     GAME(SessionTab.GAME, R.string.game_tips_title),
     GAMEPADS(SessionTab.GAME, R.string.gamepads),
     NAVIGATION(SessionTab.KEYS, R.string.cat_on_screen_keys),
@@ -206,6 +209,7 @@ internal fun sessionPages(mode: RemoteSession.Mode, os: OsKind, displays: Int, g
         add(SessionPage.MOUSE_TOUCH)
         add(SessionPage.KEYBOARD)
         add(SessionPage.CLIPBOARD)
+        if (mode == RemoteSession.Mode.CONTROL || mode == RemoteSession.Mode.EXTENSION) add(SessionPage.FILES)
         if (os == OsKind.ANDROID || os == OsKind.IOS) {
             add(SessionPage.NAVIGATION)
         } else {
@@ -238,9 +242,18 @@ internal fun SessionMenu(
 
     GlassSidePanel(onDismiss, atEnd) { compact ->
         BackHandler(enabled = tab != SessionTab.QUICK) { selected = SessionTab.QUICK }
+        val right = atEnd == (LocalLayoutDirection.current == LayoutDirection.Ltr)
+        val dismiss by rememberUpdatedState(onDismiss)
         val rail = @Composable {
             Column(
-                Modifier.fillMaxHeight().width(64.dp).background(Color.White.copy(alpha = 0.055f)).padding(4.dp),
+                Modifier.fillMaxHeight().width(64.dp).background(Color.White.copy(alpha = 0.055f))
+                    .pointerInput(right) {
+                        var outward = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { outward = 0f },
+                            onDragEnd = { if (outward > 40.dp.toPx()) dismiss() },
+                        ) { _, dx -> outward += if (right) dx else -dx }
+                    }.padding(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 IconButton(onClick = onDismiss) { Icon(Icons.Outlined.Close, stringResource(R.string.close)) }
@@ -285,7 +298,7 @@ private fun RailTab(tab: SessionTab, selected: Boolean, marked: Boolean, compact
         .border(1.dp, Color.White.copy(alpha = 0.22f), shape) else Modifier
     val tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
-        Modifier.fillMaxWidth().clip(shape).then(highlight)
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).then(highlight)
             .selectable(selected, role = Role.Tab, onClick = onClick)
             .padding(vertical = if (compact) 3.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -365,7 +378,6 @@ internal fun GlassSidePanel(
             outline = Color(0x66D6E5FF), outlineVariant = Color(0x2ED6E5FF),
             error = Color(0xFFFF9EA6),
         )
-        val dismiss by rememberUpdatedState(onDismiss)
         BoxWithConstraints {
             val shape = RoundedCornerShape(radius)
             val height = (maxHeight - 16.dp).coerceIn(0.dp, 552.dp)
@@ -373,14 +385,7 @@ internal fun GlassSidePanel(
                 Modifier.size((maxWidth - 36.dp).coerceIn(0.dp, 440.dp), height)
                     .clip(shape)
                     .background(Brush.linearGradient(listOf(Color(0xDA27324B), Color(0xCF0E1525), Color(0xD21B2041))))
-                    .border(1.dp, Brush.linearGradient(listOf(Color(0x7FFFFFFF), Color(0x22FFFFFF), Color(0x55ACCFFF))), shape)
-                    .pointerInput(right) {
-                        var outward = 0f
-                        detectHorizontalDragGestures(
-                            onDragStart = { outward = 0f },
-                            onDragEnd = { if (outward > 40.dp.toPx()) dismiss() },
-                        ) { _, dx -> outward += if (right) dx else -dx }
-                    },
+                    .border(1.dp, Brush.linearGradient(listOf(Color(0x7FFFFFFF), Color(0x22FFFFFF), Color(0x55ACCFFF))), shape),
             ) {
                 MaterialTheme(colorScheme = colors) {
                     CompositionLocalProvider(LocalContentColor provides colors.onSurface, LocalPanelAtEnd provides atEnd) {

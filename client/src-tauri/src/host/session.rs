@@ -397,6 +397,8 @@ struct Mic {
     sent: Option<mic::Status>,
     /// 用麦克风的会话变了（别的会话放开了）
     owner: watch::Receiver<Option<u64>>,
+    /// 本机用户关掉了"允许控制端麦克风"：放开麦克风并告诉控制端
+    allowed: watch::Receiver<bool>,
     /// 没有设备、打不开时定时再看看
     tick: Interval,
     /// 丢掉时（会话结束）这个会话不再占着虚拟麦克风：都不占着了就收起来（见 [`MicSession`]）
@@ -406,7 +408,7 @@ struct Mic {
 impl Mic {
     /// 没在用、现在也用不了：要等别的会话放开、设备出现
     fn waiting(&self) -> bool {
-        mic::supported() && self.lease.is_none()
+        mic::supported() && mic::allowed() && self.lease.is_none()
     }
 
     /// 现在用不了是因为设备（缺驱动、打不开）：定时再找
@@ -430,6 +432,8 @@ enum Tick {
     Camera(CameraState),
     /// 别的会话放开了麦克风，或者该再找一次设备了
     MicCheck,
+    /// 本机用户切换了"允许控制端麦克风"
+    MicAllowed,
     /// 防窥模式的状态变了
     Privacy,
     /// 该看看是不是走 Wi-Fi、AWDL 开着了（macOS）
@@ -491,6 +495,7 @@ impl Desktop {
                 lease: None,
                 sent: None,
                 owner: mic::owner_changed(),
+                allowed: mic::allowed_changed(),
                 tick: ticker(MIC_CHECK),
                 _session: MicSession::new(session_id),
             },
@@ -1308,7 +1313,10 @@ impl Platform for Desktop {
             Request::Terminal(_) | Request::Application(_) | Request::ResizeApplication { .. } => {}
             Request::Mic(enabled) => {
                 self.mic.wanted = enabled;
-                if enabled && self.mic.lease.is_none() {
+                if !mic::allowed() {
+                    self.mic.lease = None;
+                    self.send_mic((MicState::Disabled, None))?;
+                } else if enabled && self.mic.lease.is_none() {
                     self.open_mic()?;
                 } else if !enabled {
                     // 放开设备，别的会话就能用了
@@ -1341,6 +1349,7 @@ impl Platform for Desktop {
             state = camera::changed(&mut self.camera) => Tick::Camera(state),
             // 只关心别的会话放开了麦克风：自己打开、放开的时候不在等
             _ = self.mic.owner.changed(), if !self.view_only && self.mic.waiting() => Tick::MicCheck,
+            _ = self.mic.allowed.changed(), if !self.view_only => Tick::MicAllowed,
             _ = self.mic.tick.tick(), if self.mic.missing() => Tick::MicCheck,
             _ = self.privacy_changes.changed(), if self.identity.is_none() && !self.view_only && self.extension.is_none() => Tick::Privacy,
             // 虚拟显示器改了显示设置：马上重新列出显示器，不等定时检查
@@ -1487,6 +1496,18 @@ impl Platform for Desktop {
             // 能用了的话：控制端一直想开着就打开，不然告诉它现在能开了
             Tick::MicCheck => {
                 if self.mic.wanted {
+                    self.open_mic()?;
+                } else {
+                    let status = mic::probe(self.session_id).await;
+                    self.send_mic(status)?;
+                }
+            }
+            // 本机用户切换了"允许控制端麦克风"：关掉时放开设备并告诉控制端，打开时按控制端的意愿恢复
+            Tick::MicAllowed => {
+                if !mic::allowed() {
+                    self.mic.lease = None;
+                    self.send_mic((MicState::Disabled, None))?;
+                } else if self.mic.wanted {
                     self.open_mic()?;
                 } else {
                     let status = mic::probe(self.session_id).await;

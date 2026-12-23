@@ -233,6 +233,18 @@ final class ProtocolTests: XCTestCase {
         XCTAssertEqual(Code.format("482913"), "482 913")
     }
 
+    func testPairingCodes() {
+        XCTAssertEqual(Code.parsePairing("012 345"), "012345")
+        XCTAssertEqual(Code.parsePairing("012-345"), "012345")
+        XCTAssertEqual(Code.parsePairing(" ABCD1234 "), "ABCD1234")
+        XCTAssertEqual(Code.parsePairing("ABCDEFGH12345678"), "ABCDEFGH12345678")
+        for invalid in ["abcd1234", "ABC 12345", "ABCDEFGH", "12345678", "ABC1234", "ABCDEFGHI12345678", "ABCD１２３４", "12a3456"] {
+            XCTAssertNil(Code.parsePairing(invalid))
+        }
+        XCTAssertNil(Code.parse("ABCD1234"))
+        XCTAssertNil(Code.customPairing("012345"))
+    }
+
     func testKeyMap() {
         XCTAssertEqual(KeyMap.code(hid: 0x04), "KeyA")
         XCTAssertEqual(KeyMap.code(hid: 0x27), "Digit0")

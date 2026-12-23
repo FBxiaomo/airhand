@@ -132,16 +132,22 @@ open_enum! {
         First = 1 => "first",
         /// 带着配对码：SPAKE2 + `Noise_XXpsk3`
         Pairing = 2 => "pairing",
+        /// Fixed custom code uses its own authenticated pattern; old temporary code is unchanged.
+        PairingCustom = 3 => "pairingCustom",
     }
 }
 
 impl Pattern {
+    pub fn is_pairing(self) -> bool {
+        matches!(self, Self::Pairing | Self::PairingCustom)
+    }
+
     /// Noise 的协议名；不认识的模式没有
     pub fn noise(self) -> Option<&'static str> {
         match self {
             Pattern::Known => Some(NOISE_KNOWN),
             Pattern::First => Some(NOISE_FIRST),
-            Pattern::Pairing => Some(NOISE_PAIRING),
+            Pattern::Pairing | Pattern::PairingCustom => Some(NOISE_PAIRING),
             Pattern::Unknown(_) => None,
         }
     }

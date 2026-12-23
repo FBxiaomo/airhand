@@ -54,6 +54,7 @@ import {
   type FileError,
 } from "./api";
 import { download as downloadFiles, LocalFiles } from "./files";
+import { FileOfferScope, type RemoteFileOffer } from "./file-center.ts";
 import * as media from "./media";
 import { AudioOutput } from "./audio";
 import { MicCapture, type MicError } from "./mic";
@@ -271,7 +272,13 @@ export class RemoteSession implements GamepadTarget {
   /** 把本机的手柄插到对方电脑上（用户开关，默认开；实际只在正在操作的会话上） */
   gamepadEnabled = true;
   /** 对方复制的文件（网页版：等用户点下载，见 files.ts）；没有时为 null */
-  remoteFiles: { clip: number; items: FileEntry[] } | null = null;
+  remoteFiles: RemoteFileOffer | null = null;
+  private fileOfferScope: FileOfferScope | null = null;
+  private fileListRequest = 0;
+  localFileOffer: { names: string[]; count: number } | null = null;
+  private localOfferEpoch = 0;
+  private localOffersPending = 0;
+  fileTransferResult: { state: "complete" | "failed" | "canceled"; names: string[]; count: number } | null = null;
   /** 正在把对方复制的文件取下来：已经取了多少、一共多少（字节） */
   download: { done: number; total: number; canceling?: boolean } | null = null;
   private downloadAbort: AbortController | null = null;
@@ -789,7 +796,8 @@ export class RemoteSession implements GamepadTarget {
    * 身份变了不能不验证就换成新的：hostKeyChanged 服务器也伪造得出来（见 airhand_proto::handshake 的"身份"）
    */
   pairWith(pairing: string) {
-    this.pairing = pairing.replace(/\D/g, "");
+    const compact = pairing.replace(/[\s-]/g, "");
+    this.pairing = /^\d{6}$/.test(compact) ? compact : pairing.trim();
     this.reconnect();
   }
 
@@ -978,6 +986,8 @@ export class RemoteSession implements GamepadTarget {
         return;
       case "clipboardFiles":
         if (this.viewOnly || !this.clipboardSync || this.mode !== "desktop") return;
+        // Replacing or withdrawing an offer revokes its outstanding reads immediately.
+        this.revokeRemoteOffer();
         this.remoteFiles = ev.items.length ? { clip: ev.clip, items: ev.items } : null;
         break;
       case "fileError":
@@ -2393,32 +2403,95 @@ export class RemoteSession implements GamepadTarget {
   async offerSelectedFiles(files: LocalFiles): Promise<boolean> {
     const sid = this.sid;
     const epoch = this.fileTransferEpoch;
+    const offerEpoch = this.localOfferEpoch;
     if (!this.canTransferFiles || sid === null) return false;
+    this.localOffersPending = (this.localOffersPending || 0) + 1;
     try {
       await this.link.offerFiles(sid, files);
-      return this.canTransferFiles && this.sid === sid && this.fileTransferEpoch === epoch;
+      if (!this.canTransferFiles || this.sid !== sid || this.fileTransferEpoch !== epoch || this.localOfferEpoch !== offerEpoch) return false;
+      const items = files.items();
+      this.localFileOffer = { names: items.slice(0, 8).map((item) => item.path.join("/")), count: items.length };
+      this.emit();
+      return true;
     } catch (e) {
-      if (this.sid === sid && this.canTransferFiles && this.fileTransferEpoch === epoch) {
+      if (this.sid === sid && this.canTransferFiles && this.fileTransferEpoch === epoch && this.localOfferEpoch === offerEpoch) {
         this.notice = { kind: "filesUnsupported" };
         this.emit();
       }
       console.warn("can't offer the files", e);
       return false;
+    } finally {
+      this.localOffersPending = Math.max(0, this.localOffersPending - 1);
     }
   }
 
-  /** 把对方复制的文件（remoteFiles）取下来 */
-  async downloadRemoteFiles() {
+  /** Withdraw every renderer-owned offer in this session (including older batches). */
+  async revokeProvidedFiles(): Promise<boolean> {
+    const sid = this.sid;
+    const epoch = this.fileTransferEpoch;
+    if (!this.canTransferFiles || sid === null) return false;
+    // Mark outstanding acknowledgements stale before dropping the providers.
+    this.localOfferEpoch = (this.localOfferEpoch || 0) + 1;
+    // ConsoleLink drops its providers synchronously before sending the withdrawal.
+    this.localFileOffer = null;
+    this.emit();
+    try {
+      await this.link.command({ cmd: "clipboardCleared", sid });
+      return this.sid === sid && this.fileTransferEpoch === epoch && this.canTransferFiles;
+    } catch { return false; }
+  }
+
+  /** Closing the workspace revokes local offers and cancels active downloads. */
+  closeFileTransferCenter() {
+    this.fileListRequest++;
+    this.fileOfferScope = null;
+    this.cancelDownload();
+    if (this.localFileOffer || this.localOffersPending > 0) void this.revokeProvidedFiles();
+  }
+
+  private scopeFor(offer: RemoteFileOffer): FileOfferScope {
+    if (!this.canTransferFiles || this.remoteFiles !== offer) throw "expired";
+    if (this.fileOfferScope?.offer !== offer) this.fileOfferScope = new FileOfferScope(offer);
+    return this.fileOfferScope;
+  }
+
+  /** Only the current offer's advertised directories may be listed. */
+  async listOfferedFolder(offer: RemoteFileOffer, path: string[]): Promise<FileEntry[]> {
+    const scope = this.scopeFor(offer);
+    const request = ++this.fileListRequest;
+    const sid = this.sid;
+    const epoch = this.fileTransferEpoch;
+    if (!path.length) return scope.roots();
+    if (sid === null) throw "closed";
+    const dir = scope.directory(path);
+    const entries = await this.link.remoteList(sid, offer.clip, dir.path, false);
+    if (!this.canTransferFiles || this.sid !== sid || epoch !== this.fileTransferEpoch
+      || offer !== this.remoteFiles || scope !== this.fileOfferScope || request !== this.fileListRequest) throw "expired";
+    return scope.children(dir.path, entries);
+  }
+
+  /** Download the whole offer (legacy) or an explicit subset from a scoped listing. */
+  async downloadRemoteFiles(paths?: string[][], expectedOffer?: RemoteFileOffer) {
     const offer = this.remoteFiles;
     const sid = this.sid;
-    if (!this.canTransferFiles || !offer || sid === null || this.download) return false;
+    if (!this.canTransferFiles || !offer || sid === null || this.download || (paths && expectedOffer !== offer)) return false;
+    let items: FileEntry[];
+    try {
+      const scope = this.scopeFor(offer);
+      items = paths ? scope.select(paths) : scope.roots();
+      if (!items.length) return false;
+    } catch {
+      return false;
+    }
+    const names = items.slice(0, 8).map((item) => item.path.join("/"));
+    this.fileTransferResult = null;
     const controller = new AbortController();
     this.downloadAbort = controller;
     this.download = { done: 0, total: 0 };
     this.emit();
     let last = 0;
     try {
-      const saved = await downloadFiles(this.link, sid, offer.clip, offer.items, (done, total) => {
+      const saved = await downloadFiles(this.link, sid, offer.clip, items, (done, total) => {
         if (this.downloadAbort !== controller || controller.signal.aborted) return;
         this.download = { done, total };
         // 进度条不用每一块都刷新
@@ -2428,13 +2501,20 @@ export class RemoteSession implements GamepadTarget {
           this.emit();
         }
       }, controller.signal);
-      if (!controller.signal.aborted && saved && this.downloadAbort === controller && this.remoteFiles === offer) this.remoteFiles = null;
+      if (this.downloadAbort === controller && this.remoteFiles === offer) {
+        this.fileTransferResult = { state: saved && !controller.signal.aborted ? "complete" : "canceled", names, count: items.length };
+        if (saved && !controller.signal.aborted && !paths) {
+          this.remoteFiles = null;
+          this.fileOfferScope = null;
+        }
+      }
       return saved && !controller.signal.aborted && this.downloadAbort === controller;
     } catch (e) {
       if (!controller.signal.aborted && this.downloadAbort === controller) {
         const error = typeof e === "string" ? (e as FileError) : "io";
-        const name = offer.items.length === 1 ? offer.items[0].path[0] : String(offer.items.length);
+        const name = items.length === 1 ? items[0].path.join("/") : String(items.length);
         this.notice = { kind: "fileError", name, error };
+        this.fileTransferResult = { state: "failed", names, count: items.length };
       }
       return false;
     } finally {
@@ -2456,15 +2536,24 @@ export class RemoteSession implements GamepadTarget {
   /** A lost or revoked session must not keep a pending file picker or download alive. */
   private clearFileTransfers() {
     this.fileTransferEpoch++;
+    this.localOfferEpoch = (this.localOfferEpoch || 0) + 1;
+    this.localFileOffer = null;
+    this.revokeRemoteOffer();
+  }
+
+  private revokeRemoteOffer() {
+    this.fileListRequest++;
     this.downloadAbort?.abort();
     this.downloadAbort = null;
     this.download = null;
     this.remoteFiles = null;
+    this.fileOfferScope = null;
+    this.fileTransferResult = null;
   }
 
   /** 不要对方复制的文件了（关掉下载的提示） */
   dismissRemoteFiles() {
-    this.remoteFiles = null;
+    this.revokeRemoteOffer();
     this.emit();
   }
 
