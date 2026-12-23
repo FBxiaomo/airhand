@@ -66,6 +66,9 @@ jobs:
           cargo install cargo-ndk --locked
           for h in "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" "$sdk"; do echo "$h" >> "$GITHUB_PATH"; done
 
+      - name: Generate isolated debug-only QA observer
+        run: python3 .github/scripts/android-qa-bootstrap.py
+
       - name: Build this checkout's debug APK for the test relay only
         id: debug_apk
         working-directory: android

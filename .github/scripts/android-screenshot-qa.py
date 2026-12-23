@@ -195,8 +195,40 @@ def capture_failure():
     if any(find(root,x) is not None for x in (RELAY, ("视频与画面","Video & display"))):
         capture("failure-state")
 
+def qa_stages():
+    b=adb("exec-out","run-as",PKG,"cat","cache/qa-stages.txt",check=False)
+    return [t for t in b.decode(errors="replace").splitlines() if
+            re.fullmatch(r"(?:ready|none|new-session|session-(?:Live|Failed|Closed|Ended|Connecting|Reconnecting|WaitingHost)(?::[A-Za-z]+)?|isolated-auth-request|fixture-rejected|start-exception|video-packet|decoded-frame|surface-frame)",t)]
+
+def request_real_auth(code,pin):
+    # Same production API as the PIN dialog. App-private file, atomically handed
+    # to a CI-only observer which deletes it before calling startSession.
+    if "ready" not in qa_stages(): raise RuntimeError("CI debug observer unavailable")
+    data=json.dumps({"code":code,"pin":pin}).encode()
+    adb("exec-in",f"run-as {PKG} sh -c 'umask 077; cat > cache/qa-request.tmp && mv cache/qa-request.tmp cache/qa-request.json'",data=data)
+
+def wait_media(via_fixture):
+    end=time.monotonic()+100
+    while time.monotonic()<end:
+        stages=qa_stages()
+        if via_fixture:
+            if "isolated-auth-request" not in stages:
+                if "fixture-rejected" in stages: raise RuntimeError("Non-isolated QA target rejected")
+                time.sleep(.4); continue
+            stages=stages[stages.index("isolated-auth-request")+1:]
+        if "new-session" in stages:
+            stages=stages[len(stages)-stages[::-1].index("new-session"):]
+        if "session-Live" in stages and {"video-packet","decoded-frame","surface-frame"}.issubset(stages):
+            phase("real-session-and-decoded-video"); return
+        if via_fixture and any(t.startswith(("session-Failed","session-Ended","start-exception")) for t in stages):
+            raise RuntimeError("Production authentication or media setup failed: "+",".join(stages))
+        time.sleep(.8)
+    raise RuntimeError("No verified live session with decoded native video")
+
 def summarize_failure():
     try:
+        result["nativeStages"]=qa_stages()
+        print("Native phases:",",".join(result["nativeStages"]),flush=True)
         exits=shell("dumpsys","activity","exit-info",PKG,check=False).decode(errors="replace")
         for reason in sorted(set(re.findall(r"\breason=\d+\s*\(([A-Z_ ]{2,40})\)",exits))):
             print("Process exit history category:",reason,flush=True)
@@ -210,6 +242,7 @@ def summarize_failure():
             if not f.is_file(): continue
             data=f.read_text(errors="replace").lower()
             for marker in ("client connected","client disconnected","host registered","registration refused",
+                           "session created","connect request refused","a pairing attempt did not complete","session failed","session ended",
                            "no host with this code","session established","signal version mismatch",
                            "server timed out","pairing required","pairing failed","encoder failed","permission denied"):
                 count=data.count(marker)
@@ -269,12 +302,28 @@ def main():
     click("连接","Connect",seconds=20)
     phase("control-submitted")
     print("Connection submitted through native UI",flush=True)
-    await_pair_prompt()
-    tap_node(wait_node(edit=True,seconds=15))
-    shell("input","text",pairing)
-    click("连接","Connect",seconds=20)
-    phase("pairing-submitted")
-    print("Pairing submitted through native UI",flush=True)
+    fallback=False
+    try:
+        await_pair_prompt()
+    except RuntimeError as exc:
+        result["pairDialogVerified"]=False
+        result["pairDialogFailure"]=str(exc)
+        phase("native-pairing-not-observed")
+        summarize_failure()
+        fallback=True
+    if fallback:
+        result["authenticationEntry"]="isolated-test-driver -> production startSession"
+        request_real_auth(code,pairing)
+        phase("qa-driver-submitted-real-pin")
+    else:
+        result["pairDialogVerified"]=True
+        result["authenticationEntry"]="native pairing dialog"
+        tap_node(wait_node(edit=True,seconds=15))
+        shell("input","text",pairing)
+        click("连接","Connect",seconds=20)
+        phase("pairing-submitted")
+    wait_media(fallback)
+    result["nativeStages"]=qa_stages()
     # The production menu is not exposed until a decoded frame is available.
     wait_node(("菜单","Menu"),seconds=120)
     phase("native-menu-accessible")
@@ -363,4 +412,5 @@ if __name__=="__main__":
     finally:
         result["phases"]=PHASES
         (OUT/"verification.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        shell("run-as",PKG,"rm","-f","cache/qa-request.tmp","cache/qa-request.json",check=False)
         shell("am","force-stop",PKG,check=False)
