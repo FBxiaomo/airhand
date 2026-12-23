@@ -1,0 +1,84 @@
+name: Publish rc.3 existing assets
+on:
+  push:
+    branches: [release/rc3-existing-assets]
+    paths: [.github/workflows/publish-rc3-assets.yml]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'FBxiaomo/airhand'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: FBxiaomo/airhand
+    steps:
+      - name: Verify and retrieve original cloud artifacts
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, hashlib, subprocess, pathlib, zipfile, io
+          repo='repos/FBxiaomo/airhand'
+          run=51240637711
+          sha='79fc3e95cd34818291e74e856970c37ebad4829f'
+          def api(p): return subprocess.check_output(['gh','api',p])
+          assert json.loads(api(repo+'/actions/runs/'+str(run)))['head_sha']==sha
+          assert json.loads(api(repo+'/git/ref/tags/v0.5.8-rc.3'))['object']['sha']==sha
+          expected={
+            17624646820:('windows-x64','Airhand_0.5.8-rc.3_windows-x64-setup.exe','4e83acda3308d923211ca899bc45bbc18e141e033ae82c56cb658ba9df88e9f0'),
+            17623913753:('android','Airhand_0.5.8-rc.3_android.apk','49276577b5ee4a0bc247a3a5bed3f69a71d601aab3b88b10058f27aa7c3c2429'),
+            17625161606:('linux-x64','Airhand_0.5.8-rc.3_linux-x64.deb','e96236cb7eb00793b2107c929d45f92fc5321890466df3613461517d7fae3dde'),
+            17624298960:('linux-arm64','Airhand_0.5.8-rc.3_linux-arm64.deb','ee636f7914aec785b3af597d7f4fe6712665ce3da60e051829c334b4e69ba481'),
+            17623184276:('server-linux-x64','airhand-server_0.5.8-rc.3_linux-x64.tar.gz','7c1a26781e6e73b111b69af54262dc22c685d424f1e9997404a3681e4f1eee4f'),
+            17624671590:('server-linux-arm64','airhand-server_0.5.8-rc.3_linux-arm64.tar.gz','a132a551694ed1da9f02855581b3c7c9b07b9d4f3e0a819fac07e040dcc6be3b'),
+            17623947363:('server-windows-x64','airhand-server_0.5.8-rc.3_windows-x64.zip','f1e9e9145da5c0aac4632d7366ad071ec08afc1f99be7ba068bdb8d6a14d67cf')
+          }
+          a={x['id']:x for x in json.loads(api(repo+'/actions/runs/'+str(run)+'/artifacts'))['artifacts']}
+          dist=pathlib.Path('dist');dist.mkdir()
+          for id,(name,file,digest) in expected.items():
+            m=a[id]
+            assert m['name']==name and not m['expired'] and m['digest']=='sha256:'+digest
+            raw=api(repo+'/actions/artifacts/'+str(id)+'/zip')
+            assert hashlib.sha256(raw).hexdigest()==digest,name
+            with zipfile.ZipFile(io.BytesIO(raw)) as z:
+              assert z.namelist()==[file],z.namelist()
+              data=z.read(file)
+              assert data
+              (dist/file).write_bytes(data)
+              print(file,len(data),hashlib.sha256(data).hexdigest(),flush=True)
+          PY
+      - name: Verify APK signature and expected public certificate
+        shell: bash
+        run: |
+          set -euo pipefail
+          signer="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}/build-tools" -type f -name apksigner | sort -V | tail -1)"
+          test -x "$signer"
+          "$signer" verify --print-certs dist/Airhand_0.5.8-rc.3_android.apk | tee apk-verify.txt
+          grep -iFx 'Signer #1 certificate SHA-256 digest: 142392a7ca13eca2fafa3bd0efa968ce04fd45ce20ef26e3316957c50426d3fa' apk-verify.txt
+      - name: Publish verified packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist; sha256sum * > SHA256SUMS.txt)
+          cat > notes.md <<'EOF'
+          ## Airhand v0.5.8-rc.3 (pre-release)
+
+          Windows x64, Android, Linux x64/arm64 and relay server for Linux x64/arm64 and Windows x64.
+
+          - Improved Android keyboard/mouse capture, shortcut profiles and file transfer.
+          - LAN relay and persistent pairing per relay, plus desktop quality controls.
+          - Android APK signed with the permanent release certificate; the previous temporary-signature APK requires a one-time uninstall before installing this release.
+          - macOS and iOS are pending because hosted runners were unavailable. Docker version tags are not included in this partial release.
+          - SHA256SUMS.txt contains checksums for the seven packages. Packages are from the original GitHub Actions build, not a new local build. Device testing is not implied.
+          EOF
+          if gh release view v0.5.8-rc.3 >/dev/null 2>&1; then
+            echo 'Release already exists; refusing to overwrite it'
+            exit 1
+          fi
+          gh release create v0.5.8-rc.3 --draft --verify-tag --prerelease --title 'Airhand v0.5.8-rc.3' --notes-file notes.md
+          gh release upload v0.5.8-rc.3 dist/*
+          gh release view v0.5.8-rc.3 --json assets --jq '.assets | length' | grep -x 8
+          gh release edit v0.5.8-rc.3 --draft=false --prerelease=true --latest=false
+          gh release view v0.5.8-rc.3 --json url,isDraft,isPrerelease,assets --jq '{url,isDraft,isPrerelease,assets:[.assets[].name]}'
