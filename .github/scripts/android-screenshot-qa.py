@@ -159,15 +159,20 @@ def main():
     shell("cmd","uimode","night","no",check=False)
     shell("am","start","-W","-n",ACTIVITY)
     wait_node(("连接到设备","Connect to a device"),seconds=60)
+    wait_node(("已连接","Online"),seconds=90)
     capture("01-home-light")
+    shell("logcat","-c",check=False)
+    print("Relay is connected; entering control code",flush=True)
     # Enter through the production connection form, not an internal session override.
     tap_node(wait_node(("连接到设备","Connect to a device"),seconds=20))
     shell("input","text",code)
     click("连接","Connect",seconds=20)
-    wait_node(("输入配对码","Enter the pairing code"),seconds=45)
+    print("Connection submitted through native UI",flush=True)
+    wait_node(("输入配对码","Enter the pairing code"),seconds=75)
     tap_node(wait_node(edit=True,seconds=15))
     shell("input","text",pairing)
     click("连接","Connect",seconds=20)
+    print("Pairing submitted through native UI",flush=True)
     # The production menu is not exposed until a decoded frame is available.
     wait_node(("菜单","Menu"),seconds=120)
     capture("02-live-session")
@@ -230,6 +235,24 @@ if __name__=="__main__":
     except Exception as e:
         # Errors report stage/label only; no XML, no test pairing values.
         result["error"]=str(e)
+        try:
+            # Only the isolated emulator has run this app. Print diagnostic categories, never UI text or secrets.
+            logs=adb("logcat","-d","-s","AndroidRuntime:E","airhand:I",check=False).decode(errors="replace")
+            for line in logs.splitlines():
+                if "FATAL EXCEPTION" in line:
+                    print("Android fatal exception detected",flush=True)
+                elif "AndroidRuntime" in line:
+                    m=re.search(r"(?:[\w.$]+(?:Exception|Error))(?=:|$)",line)
+                    f=re.search(r"\bat (app\.airhand\.[\w.$]+\([^)]*\))",line)
+                    if m: print("Crash type:",m.group(0),flush=True)
+                    if f: print("Crash frame:",f.group(1),flush=True)
+                elif "airhand" in line:
+                    for marker in ("connecting to ","connected to ","session thread failed","failed","serverTimeout","pairingRequired","pairingRejected"):
+                        if marker in line:
+                            print("Airhand event:",marker.strip(),flush=True)
+                            break
+            print("App process alive:",bool(shell("pidof",PKG,check=False).strip()),flush=True)
+        except Exception: pass
         try: capture("failure-state")
         except Exception: pass
         raise
