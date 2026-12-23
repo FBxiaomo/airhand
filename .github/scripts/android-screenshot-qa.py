@@ -1,0 +1,238 @@
+#!/usr/bin/env python3
+"""Capture the real Android UI in an isolated, authenticated test session.
+
+Inputs: QA_DIR, QA_HOST_CONFIG, QA_APK; all generated inside the GitHub runner.
+No device credentials, production relay, private desktop or release signing keys.
+Never prints ephemeral control/pairing numbers or complete UI hierarchy.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import os
+import re
+import struct
+import subprocess
+import time
+import tomllib
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+QA = Path(os.environ["QA_DIR"])
+OUT = QA / "screenshots"
+OUT.mkdir(parents=True, exist_ok=True)
+APK = Path(os.environ["QA_APK"])
+CONFIG = Path(os.environ["QA_HOST_CONFIG"])
+PKG = "app.airhand.android.debug"
+ACTIVITY = PKG + "/app.airhand.android.ui.MainActivity"
+DUMP = "/sdcard/airhand-qa-window.xml"
+SHOTS: list[dict] = []
+
+def adb(*args, data=None, timeout=35, check=True):
+    proc = subprocess.run(["adb", *map(str, args)], input=data, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=timeout)
+    if check and proc.returncode:
+        raise RuntimeError(f"adb {args[0]} failed ({proc.returncode})")
+    return proc.stdout
+
+def shell(*args, check=True):
+    return adb("shell", *args, check=check)
+
+def dump():
+    for _ in range(3):
+        try:
+            shell("uiautomator", "dump", "--compressed", DUMP)
+            return ET.fromstring(adb("exec-out", "cat", DUMP))
+        except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired):
+            time.sleep(0.6)
+    return ET.Element("hierarchy")
+
+def bounds(node):
+    values = list(map(int, re.findall(r"\d+", node.get("bounds", ""))))
+    return values if len(values) == 4 else [0, 0, 0, 0]
+
+def labels(node):
+    return (node.get("text", "").strip(), node.get("content-desc", "").strip())
+
+def find(root, names=(), edit=False):
+    hits = []
+    for n in root.iter("node"):
+        x1,y1,x2,y2 = bounds(n)
+        if x2 <= x1 or y2 <= y1 or n.get("enabled") == "false":
+            continue
+        strings = labels(n)
+        # Compose nodes sometimes merge label and content in one semantic node.
+        if edit and n.get("class", "").endswith("EditText"):
+            hits.append((0 if any(v in s for s in strings for v in names) else 1, n))
+        elif not edit:
+            if any(s == v for s in strings for v in names):
+                hits.append((0, n))
+            elif any(s.startswith(v + ",") or s.startswith(v + "，") for s in strings for v in names):
+                hits.append((1, n))
+    if hits:
+        return min(hits, key=lambda row: row[0])[1]
+    return None
+
+def wait_node(names=(), *, edit=False, seconds=30):
+    end = time.monotonic()+seconds
+    while time.monotonic()<end:
+        n = find(dump(), names, edit)
+        if n is not None:
+            return n
+        time.sleep(0.4)
+    raise RuntimeError("UI element not found: " + " / ".join(names or ("editable field",)))
+
+def tap_node(n):
+    x1,y1,x2,y2 = bounds(n)
+    shell("input","tap",(x1+x2)//2,(y1+y2)//2)
+    time.sleep(0.35)
+
+def click(*names, seconds=30):
+    tap_node(wait_node(names, seconds=seconds))
+
+def capture(name):
+    time.sleep(0.65)
+    png=adb("exec-out","screencap","-p",timeout=25)
+    if len(png)<1000 or png[:8]!=b"\x89PNG\r\n\x1a\n" or png[12:16]!=b"IHDR":
+        raise RuntimeError("native screenshot invalid")
+    w,h=struct.unpack(">II",png[16:24])
+    path=OUT/(name+".png")
+    path.write_bytes(png)
+    SHOTS.append({"file":path.name,"width":w,"height":h})
+    print(f"captured {path.name} ({w}x{h})",flush=True)
+    return w,h
+
+def screen_size():
+    data=adb("exec-out","screencap","-p",timeout=25)
+    return struct.unpack(">II",data[16:24])
+
+def scroll_panel():
+    w,h=screen_size()
+    # Inside the scrollable menu body, away from the category rail and edge.
+    x=int(w*.70)
+    shell("input","swipe",x,int(h*.78),x,int(h*.30),420)
+    time.sleep(.4)
+
+def click_scrolled(*names,max_scroll=5):
+    for _ in range(max_scroll+1):
+        n=find(dump(),names)
+        if n is not None:
+            tap_node(n)
+            return
+        scroll_panel()
+    raise RuntimeError("menu item not found: " + " / ".join(names))
+
+def get_credentials():
+    end=time.monotonic()+90
+    while time.monotonic()<end:
+        try:
+            d=tomllib.loads(CONFIG.read_text())
+            ct=d.get("code",{})
+            candidates=ct.get("relay",[])
+            c=next((r["code"] for r in candidates if r.get("server")=="127.0.0.1:4433"),ct.get("code"))
+            p=base64.b64decode(d["host"]["pairing"],validate=True).decode()
+            if isinstance(c,int) and 0<=c<=999999 and re.fullmatch(r"[0-9]{6}",p):
+                return f"{c:06d}",p
+        except (OSError,ValueError,KeyError,TypeError,UnicodeError):
+            pass
+        time.sleep(1)
+    raise RuntimeError("isolated host did not register; no credentials were printed")
+
+def open_menu():
+    click("菜单","Menu",seconds=90)
+    wait_node(("常用","Quick"),seconds=20)
+
+def main():
+    if not APK.is_file():
+        raise RuntimeError("debug APK missing")
+    code,pairing=get_credentials()
+    adb("install","-r",APK,timeout=150)
+    shell("am","force-stop",PKG)
+    # This is a fresh ephemeral emulator; seed only ordinary UI preferences.
+    # Keep the pinned test relay compiled into the APK and do not change authentication.
+    prefs={"language":"zh-CN","deviceName":"Airhand UI QA","checkUpdates":False,
+           "showStats":True,"compactStats":True,"autoRotate":False,
+           "tipsSeen":["trackpad","touch","multitouch","passthrough","game"]}
+    adb("shell","run-as",PKG,"mkdir","-p","files")
+    adb("exec-in",f"run-as {PKG} sh -c 'cat > files/settings.json'",
+        data=json.dumps(prefs).encode())
+    shell("cmd","uimode","night","no",check=False)
+    shell("am","start","-W","-n",ACTIVITY)
+    wait_node(("连接到设备","Connect to a device"),seconds=60)
+    capture("01-home-light")
+    # Enter through the production connection form, not an internal session override.
+    tap_node(wait_node(("连接到设备","Connect to a device"),seconds=20))
+    shell("input","text",code)
+    click("连接","Connect",seconds=20)
+    wait_node(("输入配对码","Enter the pairing code"),seconds=45)
+    tap_node(wait_node(edit=True,seconds=15))
+    shell("input","text",pairing)
+    click("连接","Connect",seconds=20)
+    # The production menu is not exposed until a decoded frame is available.
+    wait_node(("菜单","Menu"),seconds=120)
+    capture("02-live-session")
+    open_menu()
+    capture("03-quick")
+    click("影音","Media")
+    wait_node(("画质预设","Presets"),seconds=15)
+    capture("04-media-quality")
+    click("音频","Audio")
+    capture("05-media-audio")
+    click("操作","Input")
+    capture("06-pointer")
+    click("键盘","Keyboard")
+    capture("07-keyboard")
+    click("剪贴板","Clipboard")
+    capture("08-clipboard")
+    click("文件","Files")
+    capture("09-files")
+    click("游戏","Game")
+    capture("10-game")
+    # Gamepad support varies with the real test host.
+    p=find(dump(),("手柄","Gamepads","Gamepad"))
+    if p is not None:
+        tap_node(p)
+        capture("11-gamepad")
+    click("常用","Quick")
+    # The host is landscape; rotate the local window through the real menu.
+    w,h=screen_size()
+    if w>h:
+        click_scrolled("切到竖屏","To portrait")
+    else:
+        click_scrolled("切到横屏","To landscape")
+    end=time.monotonic()+20
+    while time.monotonic()<end:
+        nw,nh=screen_size()
+        if (nw>nh)!=(w>h): break
+        time.sleep(.5)
+    else: raise RuntimeError("session rotation did not change actual screenshot dimensions")
+    open_menu()
+    capture("12-quick-other-orientation")
+    click("关闭","Close")
+    capture("13-live-other-orientation")
+    # Return and verify the app has remembered the isolated test device.
+    open_menu()
+    click_scrolled("断开","Disconnect",max_scroll=8)
+    wait_node(("断开连接？","Disconnect?"),seconds=15)
+    click("断开","Disconnect",seconds=15)
+    wait_node(("连接到设备","Connect to a device"),seconds=45)
+    capture("14-home-recent-light")
+    shell("cmd","uimode","night","yes",check=False)
+    time.sleep(2)
+    wait_node(("连接到设备","Connect to a device"),seconds=30)
+    capture("15-home-recent-dark")
+
+if __name__=="__main__":
+    result={"ok":False,"kind":"real native Android emulator / authenticated isolated Linux host","screenshots":SHOTS}
+    try:
+        main()
+        result["ok"]=True
+    except Exception as e:
+        # Errors report stage/label only; no XML, no test pairing values.
+        result["error"]=str(e)
+        try: capture("failure-state")
+        except Exception: pass
+        raise
+    finally:
+        (OUT/"verification.json").write_text(json.dumps(result,ensure_ascii=False,indent=2))
+        shell("am","force-stop",PKG,check=False)

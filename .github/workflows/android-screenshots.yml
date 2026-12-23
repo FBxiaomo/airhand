@@ -1,0 +1,124 @@
+name: Android session screenshots
+on:
+  push:
+    branches: [qa/android-screenshots]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-screenshots-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  screenshots:
+    if: github.ref == 'refs/heads/qa/android-screenshots'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      ANDROID_SERIAL: emulator-5554
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: gradle/actions/setup-gradle@v6
+
+      - name: Set up isolated QA workspace
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          q="$RUNNER_TEMP/airhand-qa"
+          mkdir -p "$q"/{screenshots,downloads}
+          echo "QA_DIR=$q" >> "$GITHUB_ENV"
+          echo "QA_HOST_CONFIG=$q/host-config.toml" >> "$GITHUB_ENV"
+          echo "QA_APK=$q/airhand-debug.apk" >> "$GITHUB_ENV"
+          echo "ANDROID_AVD_HOME=$q/avd" >> "$GITHUB_ENV"
+
+      - name: Download and verify the official Linux host and relay
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd "$QA_DIR/downloads"
+          gh release download v0.5.8-rc.5 --repo FBxiaomo/airhand --pattern 'Airhand_0.5.8-rc.5_linux-x64.deb' --pattern 'airhand-server_0.5.8-rc.5_linux-x64.tar.gz'
+          sha256sum --check --strict <<'SUMS'
+          5d65192261ced41bda8219ea550ec69087483b73df4bdf313b87c38d95538d73  Airhand_0.5.8-rc.5_linux-x64.deb
+          5fcd5a0bb7eb5ae2f073acbbdddad90e944467fcae2423d6e3ee1240f23ed61f  airhand-server_0.5.8-rc.5_linux-x64.tar.gz
+          SUMS
+
+      - name: Start the loopback relay and isolated Linux desktop
+        run: bash .github/scripts/android-screenshot-host.sh
+
+      - name: Install Android tools
+        run: |
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install "platform-tools" "platforms;android-35" "build-tools;36.0.0" \
+            "ndk;27.2.12479018" "emulator" "system-images;android-35;google_apis;x86_64" >/dev/null
+          cargo install cargo-ndk --locked
+          for h in "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" "$sdk"; do echo "$h" >> "$GITHUB_PATH"; done
+
+      - name: Build this checkout's debug APK for the test relay only
+        working-directory: android
+        env:
+          AIRHAND_SERVER: 10.0.2.2:4433
+        run: |
+          ./gradlew :app:assembleDebug -Pairhand.abis=x86_64 -Pkotlin.compiler.execution.strategy=in-process --console=plain
+          a=(app/build/outputs/apk/debug/*.apk)
+          [[ "${#a[@]}" == 1 && -s "${a[0]}" ]]
+          cp "${a[0]}" "$QA_APK"
+
+      - name: Boot disposable API 35 emulator
+        timeout-minutes: 10
+        run: |
+          test -c /dev/kvm || { echo "::error::No KVM on runner"; exit 1; }
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --name airhand-qa --device pixel_6 --package 'system-images;android-35;google_apis;x86_64'
+          adb start-server
+          emulator -avd airhand-qa -port 5554 -accel on -no-window -no-audio -no-boot-anim \
+            -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 2048 -camera-back none -camera-front none \
+            >"$QA_DIR/emulator.log" 2>&1 </dev/null &
+          pid=$!
+          for _ in $(seq 1 140); do
+            kill -0 "$pid" || { echo "::error::Emulator exited before boot"; exit 1; }
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 3
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell input keyevent KEYCODE_WAKEUP
+          adb shell wm dismiss-keyguard
+          adb shell settings put system screen_off_timeout 1800000
+
+      - name: Test the Android session UI and take actual screenshots
+        timeout-minutes: 8
+        run: python3 .github/scripts/android-screenshot-qa.py
+
+      - name: Upload actual frames only
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: airhand-android-screenshots-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/airhand-qa/screenshots/*.png
+            ${{ runner.temp }}/airhand-qa/screenshots/verification.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Shut down the ephemeral session
+        if: always()
+        run: |
+          adb emu kill >/dev/null 2>&1 || true
+          if id airhandqa >/dev/null 2>&1; then sudo pkill -u airhandqa || true; fi
+          if [[ -n "${QA_DIR:-}" && -s "$QA_DIR/relay.pid" ]]; then
+            read -r pid < "$QA_DIR/relay.pid"
+            [[ "$pid" =~ ^[0-9]+$ ]] && kill "$pid" 2>/dev/null || true
+          fi
