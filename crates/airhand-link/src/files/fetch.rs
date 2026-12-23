@@ -193,6 +193,11 @@ impl RemoteOffer {
         &self.items
     }
 
+    /// True for clipboard images, not user-selected files with a .png name.
+    pub(crate) fn is_clipboard_image(&self) -> bool {
+        self.png
+    }
+
     /// 图片公告才自动读取；即使是名叫 clipboard.png 的普通文件也必须等用户粘贴。
     pub fn image(&self) -> Option<RemoteFile> {
         use airhand_proto::files::{FileKind, MAX_CLIPBOARD_PNG};

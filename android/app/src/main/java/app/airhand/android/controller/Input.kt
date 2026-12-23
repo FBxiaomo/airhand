@@ -3,6 +3,7 @@ package app.airhand.android.controller
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.KeyEvent
+import android.view.InputDevice
 import app.airhand.android.core.SystemAction
 import org.json.JSONArray
 import org.json.JSONObject
@@ -206,6 +207,30 @@ object KeyMap {
     }
 
     fun code(keyCode: Int): String? = map[keyCode]
+
+    /** Some keyboard docks expose Linux META scan codes as a local navigation key.
+     * Only repair unambiguous keyboard scan codes; never remap a real Home/Recents button.
+     */
+    internal fun physicalCode(keyCode: Int, scanCode: Int, keyboardSource: Boolean): String? {
+        if (keyboardSource && keyCode in NAVIGATION_META_ALIASES) {
+            if (scanCode == 125) return "MetaLeft"
+            if (scanCode == 126) return "MetaRight"
+        }
+        return code(keyCode)
+    }
+
+    fun code(event: KeyEvent): String? = physicalCode(event.keyCode, event.scanCode, event.isFromSource(InputDevice.SOURCE_KEYBOARD))
+
+    fun isShortcutModifier(event: KeyEvent): Boolean = code(event) in SHORTCUT_MODIFIERS
+
+    fun isShortcut(event: KeyEvent): Boolean =
+        event.isCtrlPressed || event.isAltPressed || event.isMetaPressed || isShortcutModifier(event)
+
+    fun isMetaKey(event: KeyEvent): Boolean = code(event) in META_KEYS
+
+    private val NAVIGATION_META_ALIASES = setOf(KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_APP_SWITCH, KeyEvent.KEYCODE_UNKNOWN)
+    private val SHORTCUT_MODIFIERS = setOf("ControlLeft", "ControlRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight")
+    private val META_KEYS = setOf("MetaLeft", "MetaRight")
 
     /** 美式键盘上打出这个字符的键：(code, 是否要按 Shift)。用于"Ctrl + 字母"这类组合键 */
     fun forChar(c: Char): Pair<String, Boolean>? = when (c) {

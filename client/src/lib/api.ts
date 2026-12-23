@@ -656,7 +656,7 @@ export type SessionEvent =
   | { type: "gamepad"; state: GamepadSupport; detail: string | null }
   /** 游戏让第 pad 个手柄震动：大马达、小马达 0-255，照着震到下一次；都是 0 是停下 */
   | { type: "rumble"; pad: number; large: number; small: number }
-  /** 被控端复制了文件（只有网页版会收到；桌面版直接放进本机剪贴板）：要内容时用 remoteList / remoteRead 取 */
+  /** 被控端复制了文件；桌面版也可使用原生粘贴。显式下载用 remoteList / remoteRead。 */
   | { type: "clipboardFiles"; clip: number; items: FileEntry[] }
   /** 剪贴板里的文件传不了（被控端那边的、这边的）：哪个文件、为什么 */
   | { type: "fileError"; name: string; error: FileError }

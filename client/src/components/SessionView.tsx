@@ -28,6 +28,7 @@ import {
   IconChevron,
   IconClipboard,
   IconController,
+  IconDownload,
   IconCpu,
   IconEye,
   IconFit,
@@ -134,6 +135,7 @@ type Menu =
   | "display"
   | "virtualDisplay"
   | "clipboard"
+  | "files"
   | "audio"
   | "mic"
   | "camera"
@@ -153,6 +155,8 @@ export function SessionView({ s }: { s: RemoteSession }) {
   const multi = useStore((st) => st.sessions.length > 1);
   const title = useSessionTitle(s);
   const [menu, setMenu] = useState<Menu>(null);
+  const filePicker = useRef<HTMLInputElement>(null);
+  const filePickerTarget = useRef<{ session: RemoteSession; sid: number; epoch: number } | null>(null);
   useEffect(() => {
     if (!s.virtualDisplay && menu === "virtualDisplay") setMenu(null);
   }, [s.virtualDisplay, menu]);
@@ -247,6 +251,18 @@ export function SessionView({ s }: { s: RemoteSession }) {
 
   return (
     <div className={`session-view ${immersive ? "immersive" : ""}`}>
+      <input ref={filePicker} type="file" multiple hidden onChange={(e) => {
+        const target = filePickerTarget.current;
+        filePickerTarget.current = null;
+        const files = LocalFiles.fromFiles(Array.from(e.currentTarget.files ?? []));
+        e.currentTarget.value = "";
+        if (!files || target?.session !== s || target.sid !== s.sid
+          || target.epoch !== s.fileTransferEpoch || !s.canTransferFiles) return;
+        void s.offerSelectedFiles(files).then((offered) => {
+          if (offered) setToast(t("session.fileOfferQueued"));
+        });
+        closeMenu();
+      }} />
       <SessionToolbar fullscreen={immersive}>
         {/* 像浏览器的地址栏：连的是哪台、现在怎么样 */}
         <div className="addr">
@@ -589,6 +605,48 @@ export function SessionView({ s }: { s: RemoteSession }) {
               </Dropdown>
             )}
           </div>}
+          {s.mode === "desktop" && <div className="menu-anchor">
+            <button className="tb-btn icon" aria-expanded={menu === "files"}
+              title={t("session.fileTransfer")} aria-label={t("session.fileTransfer")}
+              onClick={() => toggleMenu("files")}>
+              <IconDownload size={17} />
+            </button>
+            {menu === "files" && (
+              <Dropdown onClose={closeMenu} className="file-transfer-menu">
+                <div className="dd-title pop-title">{t("session.fileTransfer")}</div>
+                <button className="dd-item" disabled={!s.canTransferFiles}
+                  onClick={() => {
+                    if (!s.canTransferFiles || s.sid === null) return;
+                    filePickerTarget.current = { session: s, sid: s.sid, epoch: s.fileTransferEpoch };
+                    filePicker.current?.click();
+                  }}>
+                  <span>{t("session.chooseFiles")}
+                    <span className="muted small block">{t("session.chooseFilesHint")}</span>
+                  </span>
+                </button>
+                <div className="dd-sep" />
+                <div className="dd-foot muted small">
+                  {t(s.canTransferFiles ? "session.receiveFilesHint" : "session.fileTransferDisabled")}
+                </div>
+                {s.remoteFiles && !s.download && (
+                  <>
+                    <div className="dd-foot small file-transfer-names">
+                      {s.remoteFiles.items.map((item) => item.path[0]).slice(0, 8).join(" · ")}
+                    </div>
+                    <button className="dd-item" disabled={!s.canTransferFiles} onClick={() => {
+                      closeMenu();
+                      void s.downloadRemoteFiles().then((saved) => { if (saved) setToast(t("session.fileReceived")); });
+                    }}>
+                      {t("session.download")}
+                    </button>
+                  </>
+                )}
+                {s.download && <div className="dd-foot small">{t("session.downloading", {
+                  pct: s.download.total > 0 ? Math.floor(s.download.done * 100 / s.download.total) : 0,
+                })}</div>}
+              </Dropdown>
+            )}
+          </div>}
           {!s.application && <div className="menu-anchor">
             <button
               className="tb-btn icon" aria-expanded={menu === "audio"}
@@ -870,28 +928,35 @@ export function SessionView({ s }: { s: RemoteSession }) {
           </button>
         )}
         {live && s.gamePaused && <div className="lock-hint">{t("session.clickToLock")}</div>}
-        {s.remoteFiles && (
-          <div className="files-bar">
-            <span className="files-bar-text">
+        {(s.download || (api.kind === "web" && s.remoteFiles)) && (
+          <div className="files-bar" role="status">
+            <div className="files-bar-text">
               {s.download
-                ? t("session.downloading", {
+                ? t(s.download.canceling ? "session.cancelingTransfer" : "session.downloading", {
                     pct: s.download.total > 0 ? Math.floor((s.download.done * 100) / s.download.total) : 0,
                   })
-                : t("session.remoteFiles", {
+                : s.remoteFiles && t("session.remoteFiles", {
                     n: s.remoteFiles.items.length,
-                    names: s.remoteFiles.items
-                      .slice(0, 3)
-                      .map((i) => i.path[0])
-                      .join("、")
+                    names: s.remoteFiles.items.slice(0, 3).map((i) => i.path[0]).join("、")
                       .concat(s.remoteFiles.items.length > 3 ? "…" : ""),
                   })}
-            </span>
-            <button className="primary-btn small" disabled={s.download !== null} onClick={() => void s.downloadRemoteFiles()}>
-              {t("session.download")}
-            </button>
-            <button className="ghost-btn small" disabled={s.download !== null} onClick={() => s.dismissRemoteFiles()}>
-              ✕
-            </button>
+              {s.download && <progress className="files-progress" max={Math.max(1, s.download.total)}
+                {...(s.download.total > 0 ? { value: s.download.done } : {})} />}
+            </div>
+            {s.download ? (
+              <button className="ghost-btn small" disabled={s.download.canceling} onClick={() => s.cancelDownload()}>
+                {t("confirm.cancel")}
+              </button>
+            ) : (
+              <>
+                <button className="primary-btn small" disabled={!s.canTransferFiles} onClick={() => {
+                  void s.downloadRemoteFiles().then((saved) => { if (saved) setToast(t("session.fileReceived")); });
+                }}>{t("session.download")}</button>
+                <button className="ghost-btn small" aria-label={t("session.dismissOffer")} onClick={() => s.dismissRemoteFiles()}>
+                  ✕
+                </button>
+              </>
+            )}
           </div>
         )}
         {toast && <div className="toast" role="status">{toast}</div>}

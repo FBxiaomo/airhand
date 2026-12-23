@@ -33,8 +33,20 @@ data class SavedShortcut(val id: String, val title: String?, val codes: List<Str
 
         fun custom() = SavedShortcut(CUSTOM + UUID.randomUUID(), null, emptyList())
 
-        /** 键盘上的键（W3C code 只有字母数字）：鼠标键、滚轮、手柄的按钮（`mouse:left`、`pad:a`）不行 */
-        fun isKey(code: String): Boolean = code.length in 1..32 && code.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' }
+        /** Valid W3C keyboard codes exposed by the existing picker/host input mapping. */
+        private val KEYS = MODIFIERS + listOf(
+            "Space", "Tab", "Escape", "Enter", "Backspace", "CapsLock", "Backquote",
+            "Minus", "Equal", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight",
+            "Insert", "Delete", "Home", "End", "PageUp", "PageDown", "PrintScreen",
+            "BracketLeft", "BracketRight", "Backslash", "Semicolon", "Quote", "Comma",
+            "Period", "Slash", "NumpadAdd", "NumpadSubtract", "NumpadMultiply",
+            "NumpadDivide", "NumpadDecimal", "NumpadEnter", "ScrollLock", "Pause", "NumLock", "ContextMenu",
+        ) + ('A'..'Z').map { "Key$it" } + (0..9).flatMap { listOf("Digit$it", "Numpad$it") } + (1..12).map { "F$it" }
+
+        fun isKey(code: String): Boolean = code in KEYS
+
+        fun validCodes(codes: List<String>): Boolean =
+            codes.size in 1..MAX_KEYS && codes.distinct().size == codes.size && codes.all(::isKey)
 
         /** 修饰键放在前面：按顺序按下、倒序松开，先选了 C 再选 Ctrl 也是 Ctrl+C */
         fun ordered(codes: List<String>): List<String> = codes.sortedBy { if (it in MODIFIERS) 0 else 1 }
@@ -43,8 +55,8 @@ data class SavedShortcut(val id: String, val title: String?, val codes: List<Str
             val id = o.optString("id").takeIf { it.isNotBlank() } ?: return null
             val a = o.optJSONArray("codes") ?: return null
             val codes = (0 until a.length()).map { a.optString(it) }
-            if (codes.isEmpty() || codes.size > MAX_KEYS || !codes.all(::isKey)) return null
-            return SavedShortcut(id, o.optStringOrNull("title")?.takeIf { it.isNotBlank() }, codes)
+            if (!validCodes(codes)) return null
+            return SavedShortcut(id, o.optStringOrNull("title")?.takeIf { it.isNotBlank() }, ordered(codes))
         }
     }
 }
@@ -107,37 +119,168 @@ object ShortcutDefaults {
         val presets = forOs(os)
         if (saved == null) return presets.map(ShortcutPreset::saved)
         val ids = presets.mapTo(HashSet()) { it.id }
-        val kept = saved.filter { it.custom || it.id in ids }
+        val kept = saved.filter { it.custom || it.id in ids }.distinctBy { it.id }
         val have = kept.mapTo(HashSet()) { it.id }
         return kept + presets.filter { it.id !in have }.map(ShortcutPreset::saved)
     }
 }
 
-/** 快捷键列表：按被控端的系统分开存（改 Mac 的不影响 Windows 的），只存改过的系统。菜单和键盘的快捷键面板都看这一份 */
-class ShortcutStore(context: Context) {
-    private val file = File(context.filesDir, "shortcuts.json")
-    private val _flow = MutableStateFlow(load())
+/**
+ * Quick-tap layouts, independent of the hold/toggle game overlay. The current System
+ * profile keeps the existing shortcuts.json behaviour, including upgrades.
+ */
+enum class ShortcutProfile(val wire: String, @StringRes val label: Int) {
+    SYSTEM("system", R.string.shortcut_profile_system),
+    WORK("work", R.string.shortcut_profile_work),
+    CODING("coding", R.string.shortcut_profile_coding),
+    GAME("game", R.string.shortcut_profile_game);
 
-    /** 系统（[OsKind.wire]）→ 保存的列表 */
-    val flow: StateFlow<Map<String, List<SavedShortcut>>> = _flow.asStateFlow()
+    companion object {
+        fun fromWire(wire: String): ShortcutProfile? = entries.firstOrNull { it.wire == wire }
+    }
+}
 
-    private fun load(): Map<String, List<SavedShortcut>> {
-        val o = JsonFile.read(file)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return emptyMap()
-        return o.keys().asSequence().associateWith { os ->
-            val a = o.optJSONArray(os) ?: JSONArray()
-            (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let(SavedShortcut::parse) }
+object ShortcutProfiles {
+    fun presets(os: OsKind, profile: ShortcutProfile): List<ShortcutPreset> {
+        if (!ShortcutDefaults.supports(os)) return emptyList()
+        if (profile == ShortcutProfile.SYSTEM) return ShortcutDefaults.forOs(os)
+        val primary = if (os == OsKind.MAC) "MetaLeft" else "ControlLeft"
+        fun preset(id: String, @StringRes label: Int, vararg codes: String) =
+            ShortcutPreset("profile_$id", label, codes.toList())
+        fun edit(id: String, @StringRes label: Int, key: String) = preset(id, label, primary, key)
+        val common = listOf(
+            edit("copy", R.string.shortcut_action_copy, "KeyC"),
+            edit("paste", R.string.shortcut_action_paste, "KeyV"),
+            edit("cut", R.string.shortcut_action_cut, "KeyX"),
+            edit("undo", R.string.shortcut_action_undo, "KeyZ"),
+            if (os == OsKind.WINDOWS) edit("redo", R.string.shortcut_action_redo, "KeyY")
+            else preset("redo", R.string.shortcut_action_redo, primary, "ShiftLeft", "KeyZ"),
+            edit("save", R.string.shortcut_action_save, "KeyS"),
+            edit("find", R.string.shortcut_action_find, "KeyF"),
+            edit("select_all", R.string.shortcut_action_select_all, "KeyA"),
+        )
+        return when (profile) {
+            ShortcutProfile.SYSTEM -> error("Handled above")
+            ShortcutProfile.WORK -> common + preset(
+                "switch", R.string.combo_alt_tab,
+                if (os == OsKind.MAC) "MetaLeft" else "AltLeft", "Tab",
+            ).let { if (os == OsKind.MAC) it.copy(label = R.string.combo_cmd_tab) else it }
+            ShortcutProfile.CODING -> listOf(
+                preset("palette", R.string.shortcut_action_palette, primary, "ShiftLeft", "KeyP"),
+                edit("quick_open", R.string.shortcut_action_quick_open, "KeyP"),
+                preset("find_files", R.string.shortcut_action_find_files, primary, "ShiftLeft", "KeyF"),
+                preset("terminal", R.string.shortcut_action_terminal, "ControlLeft", "Backquote"),
+                preset("comment", R.string.shortcut_action_comment, primary, "Slash"),
+                preset("definition", R.string.shortcut_action_definition, "F12"),
+                preset("debug", R.string.shortcut_action_debug, "F5"),
+            ) + common.filter { it.id in setOf("profile_save", "profile_undo", "profile_redo") }
+            // These are quick taps, not WASD hold/toggle controls; the existing
+            // editable game overlay remains the appropriate place for movement.
+            ShortcutProfile.GAME -> listOf(
+                preset("esc", R.string.shortcut_key_escape, "Escape"),
+                preset("tab", R.string.shortcut_key_tab, "Tab"),
+                preset("enter", R.string.shortcut_key_enter, "Enter"),
+                preset("space", R.string.shortcut_key_space, "Space"),
+                preset("f1", R.string.shortcut_key_f1, "F1"),
+                preset("f5", R.string.shortcut_key_f5, "F5"),
+                preset("f11", R.string.shortcut_key_f11, "F11"),
+                preset("screenshot", R.string.shortcut_key_print_screen, "PrintScreen"),
+            )
         }
     }
 
-    fun list(os: OsKind, saved: Map<String, List<SavedShortcut>> = _flow.value): List<SavedShortcut> =
-        ShortcutDefaults.merge(os, saved[os.wire])
+    fun list(os: OsKind, profile: ShortcutProfile, saved: List<SavedShortcut>?): List<SavedShortcut> =
+        if (profile == ShortcutProfile.SYSTEM) ShortcutDefaults.merge(os, saved)
+        else saved ?: presets(os, profile).map(ShortcutPreset::saved)
+}
+
+/** Persist legacy system lists and versioned independent profiles atomically in the same file. */
+data class ShortcutState(
+    val system: Map<String, List<SavedShortcut>> = emptyMap(),
+    val active: Map<String, ShortcutProfile> = emptyMap(),
+    val profiles: Map<String, Map<ShortcutProfile, List<SavedShortcut>>> = emptyMap(),
+) {
+    fun profile(os: OsKind): ShortcutProfile = active[os.wire] ?: ShortcutProfile.SYSTEM
+
+    fun list(os: OsKind, profile: ShortcutProfile = profile(os)): List<SavedShortcut> =
+        ShortcutProfiles.list(os, profile, if (profile == ShortcutProfile.SYSTEM) system[os.wire] else profiles[os.wire]?.get(profile))
+
+    fun select(os: OsKind, profile: ShortcutProfile): ShortcutState =
+        if (!ShortcutDefaults.supports(os)) this else copy(active = active + (os.wire to profile))
+
+    fun save(os: OsKind, profile: ShortcutProfile, items: List<SavedShortcut>): ShortcutState {
+        if (!ShortcutDefaults.supports(os)) return this
+        val clean = items.filter { SavedShortcut.validCodes(it.codes) }
+            .distinctBy { it.id }.map { it.copy(codes = SavedShortcut.ordered(it.codes)) }
+        return if (profile == ShortcutProfile.SYSTEM) copy(system = system + (os.wire to clean))
+        else copy(profiles = profiles + (os.wire to (profiles[os.wire].orEmpty() + (profile to clean))))
+    }
+
+    fun reset(os: OsKind, profile: ShortcutProfile): ShortcutState =
+        if (profile == ShortcutProfile.SYSTEM) copy(system = system - os.wire)
+        else copy(profiles = profiles + (os.wire to (profiles[os.wire].orEmpty() - profile)))
+
+    fun toJson(): JSONObject = JSONObject().also { o ->
+        fun json(items: List<SavedShortcut>) = JSONArray(items.map(SavedShortcut::toJson))
+        system.forEach { (os, items) -> o.put(os, json(items)) }
+        val extras = JSONObject()
+        active.forEach { (os, profile) ->
+            val obj = extras.optJSONObject(os) ?: JSONObject().also { extras.put(os, it) }
+            obj.put("active", profile.wire)
+        }
+        profiles.forEach { (os, layouts) ->
+            val obj = extras.optJSONObject(os) ?: JSONObject().also { extras.put(os, it) }
+            val out = JSONObject()
+            layouts.forEach { (profile, items) -> out.put(profile.wire, json(items)) }
+            obj.put("layouts", out)
+        }
+        o.put("_profiles_v1", extras)
+    }
+
+    companion object {
+        fun parse(o: JSONObject): ShortcutState {
+            fun items(a: JSONArray): List<SavedShortcut> =
+                (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(SavedShortcut::parse) }.distinctBy { it.id }
+            val system = mutableMapOf<String, List<SavedShortcut>>()
+            val active = mutableMapOf<String, ShortcutProfile>()
+            val profiles = mutableMapOf<String, Map<ShortcutProfile, List<SavedShortcut>>>()
+            val extras = o.optJSONObject("_profiles_v1")
+            OsKind.entries.filter(ShortcutDefaults::supports).forEach { os ->
+                o.optJSONArray(os.wire)?.let { system[os.wire] = items(it) }
+                val obj = extras?.optJSONObject(os.wire)
+                ShortcutProfile.fromWire(obj?.optString("active").orEmpty())?.let { active[os.wire] = it }
+                val stored = obj?.optJSONObject("layouts")
+                if (stored != null) {
+                    val layouts = mutableMapOf<ShortcutProfile, List<SavedShortcut>>()
+                    ShortcutProfile.entries.filter { it != ShortcutProfile.SYSTEM }.forEach { p ->
+                        stored.optJSONArray(p.wire)?.let { layouts[p] = items(it) }
+                    }
+                    profiles[os.wire] = layouts
+                }
+            }
+            return ShortcutState(system, active, profiles)
+        }
+    }
+}
+
+/** Menu and keyboard panel share this one reactive store. Active profile is remembered per remote OS. */
+class ShortcutStore(context: Context) {
+    private val file = File(context.filesDir, "shortcuts.json")
+    private val _flow = MutableStateFlow(load())
+    val flow: StateFlow<ShortcutState> = _flow.asStateFlow()
+
+    private fun load(): ShortcutState =
+        JsonFile.read(file)?.let { runCatching { ShortcutState.parse(JSONObject(it)) }.getOrNull() } ?: ShortcutState()
 
     @Synchronized
-    fun save(os: OsKind, items: List<SavedShortcut>) {
-        val next = _flow.value + (os.wire to items)
+    private fun update(transform: (ShortcutState) -> ShortcutState) {
+        val next = transform(_flow.value)
+        if (next == _flow.value) return
+        JsonFile.write(file, next.toJson().toString())
         _flow.value = next
-        val o = JSONObject()
-        next.forEach { (k, v) -> o.put(k, JSONArray(v.map(SavedShortcut::toJson))) }
-        JsonFile.write(file, o.toString())
     }
+
+    fun select(os: OsKind, profile: ShortcutProfile) = update { it.select(os, profile) }
+    fun save(os: OsKind, profile: ShortcutProfile, items: List<SavedShortcut>) = update { it.save(os, profile, items) }
+    fun reset(os: OsKind, profile: ShortcutProfile) = update { it.reset(os, profile) }
 }

@@ -172,11 +172,11 @@
     <string name="clip_files_offered">已放进对方的剪贴板，到对方那里粘贴即可</string>
     <string name="clip_files_no_target">没有连着的设备</string>
     <string name="accessibility_summary">让设备可以远程操作本机，并在控制电脑时发送外接键盘的 Win 键</string>
-    <string name="accessibility_description">开启后，通过 Airhand 连接到本机的设备可以在这台手机上点击、滑动、返回和输入文字；用这台设备控制电脑时，外接键盘的 Win 键和组合键会直接发给对方，不再触发平板自身的功能。Airhand 不读取屏幕上的内容，只在你主动共享本机或控制电脑时处理输入，可以随时关闭。</string>
+    <string name="accessibility_description">开启后，通过 Airhand 连接到本机的设备可以在这台手机上点击、滑动、返回和输入文字；用这台设备控制电脑时，Airhand 会尝试将外接键盘的 Win 键及组合键发给远端；普通打字仍交给输入法，退出会话后释放快捷键过滤。Airhand 不读取屏幕上的内容，只在你主动共享本机或控制电脑时处理输入，可以随时关闭。</string>
     <string name="hardware_keys_section">外接键盘</string>
-    <string name="hardware_keys_ready">外接键盘的 Win 键和组合键会直接发给对方，不会触发平板自身的功能。</string>
+    <string name="hardware_keys_ready">服务已连接。返回远程桌面后可尝试 Win、Alt+Tab 等快捷键；如系统仍占用快捷键，请使用下方快捷键面板。</string>
     <string name="hardware_keys_enable">发送 Win 键和组合键</string>
-    <string name="hardware_keys_enable_desc">开启 Airhand 的无障碍服务后，外接键盘的 Win 键、Win+D、Win+L 等会发给对方，不再触发平板自身的功能。</string>
+    <string name="hardware_keys_enable_desc">打开无障碍服务，在可操作的远程会话内尝试透传 Win、Alt+Tab 等组合键。不同平板系统的保留键可能仍无法捕获。</string>
 
     <!-- 通知 -->
     <string name="notification_channel">屏幕共享</string>
@@ -508,6 +508,14 @@
     <string name="clipboard_sent">已发送到对方的剪贴板</string>
     <string name="clipboard_type">作为键盘输入发送</string>
     <string name="clipboard_type_desc">直接把本机复制的文字打到对方当前的输入框里</string>
+    <string name="clipboard_files_send">发送文件</string>
+    <string name="clipboard_files_send_desc">选择本机文件，到对方设备上粘贴时才传输</string>
+    <string name="clipboard_files_selecting">正在选择文件…</string>
+    <string name="clipboard_files_preparing">正在准备所选文件…</string>
+    <string name="clipboard_files_unavailable">请先连接到允许控制的设备</string>
+    <string name="clipboard_files_target_changed">原连接已不可用，请重新打开文件选择器。</string>
+    <string name="clipboard_files_failed">未能提供全部所选文件，请检查文件访问权限和连接后重试。</string>
+    <string name="clipboard_files_picker_failed">无法打开系统文件选择器。</string>
 
     <!-- 防窥模式（Windows、Mac 被控端） -->
     <string name="privacy_toggle">防窥模式</string>
@@ -644,6 +652,36 @@
     <string name="shortcut_move_up">上移</string>
     <string name="shortcut_move_down">下移</string>
     <string name="shortcut_done">完成</string>
+    <string name="shortcut_profile_system">系统</string>
+    <string name="shortcut_profile_work">办公</string>
+    <string name="shortcut_profile_coding">编程</string>
+    <string name="shortcut_profile_game">游戏点按</string>
+    <string name="shortcut_profile_reset">重置布局</string>
+    <string name="shortcut_profile_reset_confirmation">仅恢复「%1$s」的默认快捷键？这个布局中的修改将丢失。</string>
+    <string name="shortcut_profile_empty">此布局没有快捷键，可以新增或重置。</string>
+    <string name="shortcut_action_copy">复制</string>
+    <string name="shortcut_action_paste">粘贴</string>
+    <string name="shortcut_action_cut">剪切</string>
+    <string name="shortcut_action_undo">撤销</string>
+    <string name="shortcut_action_redo">重做</string>
+    <string name="shortcut_action_save">保存</string>
+    <string name="shortcut_action_find">查找</string>
+    <string name="shortcut_action_select_all">全选</string>
+    <string name="shortcut_action_palette">命令面板（VS Code）</string>
+    <string name="shortcut_action_quick_open">快速打开（VS Code）</string>
+    <string name="shortcut_action_find_files">在文件中查找（VS Code）</string>
+    <string name="shortcut_action_terminal">终端（VS Code）</string>
+    <string name="shortcut_action_comment">切换注释（VS Code）</string>
+    <string name="shortcut_action_definition">转到定义（VS Code）</string>
+    <string name="shortcut_action_debug">启动调试（VS Code）</string>
+    <string name="shortcut_key_escape">Esc</string>
+    <string name="shortcut_key_tab">Tab</string>
+    <string name="shortcut_key_enter">Enter</string>
+    <string name="shortcut_key_space">Space</string>
+    <string name="shortcut_key_f1">F1</string>
+    <string name="shortcut_key_f5">F5</string>
+    <string name="shortcut_key_f11">F11</string>
+    <string name="shortcut_key_print_screen">Print Screen</string>
     <string name="combo_ctrl_alt_del">Ctrl + Alt + Del</string>
     <string name="combo_alt_tab">Alt + Tab 切换窗口</string>
     <string name="combo_win">Win 开始菜单</string>

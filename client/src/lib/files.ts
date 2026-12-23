@@ -89,6 +89,16 @@ export class LocalFiles {
     return roots.size > 0 ? new LocalFiles(roots) : null;
   }
 
+  /** Explicit file picker: only files selected by the user. */
+  static fromFiles(files: Iterable<File>): LocalFiles | null {
+    const roots = new Map<string, Node>();
+    for (const file of files) {
+      if (!validName(file.name) || roots.has(file.name)) continue;
+      roots.set(file.name, { kind: "file", name: file.name, file, entry: null, size: file.size, mtime: file.lastModified });
+    }
+    return roots.size > 0 ? new LocalFiles(roots) : null;
+  }
+
   /** 公告里的那几项 */
   items(): FileEntry[] {
     return [...this.roots.values()].map(entryOf);
@@ -160,16 +170,37 @@ interface Wanted {
 let nextFile = 1;
 
 /** 列出整棵树（文件夹里的链接这里表示不了，跳过） */
-async function plan(api: SessionLink, sid: number, clip: number, items: FileEntry[]): Promise<Wanted[]> {
+/** Late network replies must not reach a canceled transfer's sink. */
+function abortable<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(new DOMException("Transfer canceled", "AbortError"));
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+    if (signal.aborted) abort();
+  });
+}
+
+async function plan(api: SessionLink, sid: number, clip: number, items: FileEntry[], signal?: AbortSignal): Promise<Wanted[]> {
   const out: Wanted[] = [];
   for (const item of items) {
+    signal?.throwIfAborted();
     if (item.kind === "file") out.push({ path: item.path, kind: "file", size: item.size, mtime: item.mtime });
     if (item.kind !== "dir") continue;
     out.push({ path: item.path, kind: "dir", size: 0, mtime: null });
-    for (const e of await api.remoteList(sid, clip, item.path, true)) {
+    for (const e of await abortable(api.remoteList(sid, clip, item.path, true), signal)) {
       if (e.kind !== "file" && e.kind !== "dir") continue;
       out.push({ path: [...item.path, ...e.path], kind: e.kind, size: e.size, mtime: e.mtime });
     }
+  }
+  // FileSystem Access and ZIP paths must stay inside the explicit selected destination.
+  const paths = new Set<string>();
+  for (const item of out) {
+    if (!item.path.length || item.path.some((part) => !validName(part))
+      || !Number.isSafeInteger(item.size) || item.size < 0) throw "invalid";
+    const path = item.path.join("/");
+    if (paths.has(path)) throw "invalid";
+    paths.add(path);
   }
   return out;
 }
@@ -182,20 +213,49 @@ async function fetchFile(
   w: Wanted,
   sink: (chunk: Uint8Array) => Promise<void>,
   progress: (n: number) => void,
+  signal?: AbortSignal,
 ) {
   const file = nextFile++;
   try {
     let offset = 0;
     while (offset < w.size) {
-      const chunk = await api.remoteRead(sid, clip, file, w.path, w.size, w.mtime, offset, Math.min(CHUNK, w.size - offset));
+      signal?.throwIfAborted();
+      const chunk = await abortable(api.remoteRead(sid, clip, file, w.path, w.size, w.mtime, offset, Math.min(CHUNK, w.size - offset)), signal);
       if (chunk.length === 0) throw "io";
+      signal?.throwIfAborted();
       await sink(chunk);
+      signal?.throwIfAborted();
       offset += chunk.length;
       progress(chunk.length);
     }
   } finally {
     api.remoteClose(sid, file);
   }
+}
+
+/** FileSystem Access has no exclusive-create mode. Choose a fresh transfer folder,
+ * never reuse an existing one; reject a file which already exists before opening.
+ * The browser's explicit single-file chooser handles overwrite confirmation itself. */
+async function absent(get: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await get();
+    return false;
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "NotFoundError") return true;
+    if (e instanceof DOMException && e.name === "TypeMismatchError") return false;
+    throw e;
+  }
+}
+
+async function freshTransferFolder(parent: FileSystemDirectoryHandle, signal?: AbortSignal) {
+  for (let index = 1; index <= 10000; index++) {
+    signal?.throwIfAborted();
+    const name = index === 1 ? "Airhand files" : "Airhand files (" + index + ")";
+    if (!(await absent(() => parent.getDirectoryHandle(name)))) continue;
+    signal?.throwIfAborted();
+    return parent.getDirectoryHandle(name, { create: true });
+  }
+  throw "tooMany";
 }
 
 type Picker = {
@@ -213,20 +273,29 @@ export async function download(
   clip: number,
   items: FileEntry[],
   progress: (done: number, total: number) => void,
+  signal?: AbortSignal,
 ): Promise<boolean> {
-  const wanted = await plan(api, sid, clip, items);
-  const total = wanted.reduce((n, w) => n + w.size, 0);
   let done = 0;
-  const step = (n: number) => progress((done += n), total);
-  progress(0, total);
   const picker = window as unknown as Picker;
-  const single = wanted.length === 1 && wanted[0].kind === "file" ? wanted[0] : null;
+  const singleItem = items.length === 1 && items[0].kind === "file" ? items[0] : null;
   try {
-    if (single && picker.showSaveFilePicker) {
-      const handle = await picker.showSaveFilePicker({ suggestedName: single.path[single.path.length - 1] });
+    signal?.throwIfAborted();
+    // Open the picker before a network round-trip consumes transient user activation.
+    const handle = singleItem && picker.showSaveFilePicker
+      ? await picker.showSaveFilePicker({ suggestedName: singleItem.path[0] }) : null;
+    const directory = !singleItem && picker.showDirectoryPicker
+      ? await picker.showDirectoryPicker({ mode: "readwrite" }) : null;
+    signal?.throwIfAborted();
+    const wanted = await plan(api, sid, clip, items, signal);
+    const total = wanted.reduce((n, w) => n + w.size, 0);
+    const step = (n: number) => progress((done += n), total);
+    progress(0, total);
+    const single = wanted.length === 1 && wanted[0].kind === "file" ? wanted[0] : null;
+    if (single && handle) {
       const w = await handle.createWritable();
       try {
-        await fetchFile(api, sid, clip, single, (c) => w.write(c as unknown as BufferSource), step);
+        await fetchFile(api, sid, clip, single, (c) => w.write(c as unknown as BufferSource), step, signal);
+        signal?.throwIfAborted();
         await w.close();
       } catch (e) {
         await w.abort();
@@ -234,9 +303,10 @@ export async function download(
       }
       return true;
     }
-    if (!single && picker.showDirectoryPicker) {
-      const root = await picker.showDirectoryPicker({ mode: "readwrite" });
+    if (!single && directory) {
+      const root = await freshTransferFolder(directory, signal);
       for (const want of wanted) {
+        signal?.throwIfAborted();
         let dir = root;
         for (const part of want.path.slice(0, -1)) dir = await dir.getDirectoryHandle(part, { create: true });
         const name = want.path[want.path.length - 1];
@@ -244,44 +314,50 @@ export async function download(
           await dir.getDirectoryHandle(name, { create: true });
           continue;
         }
+        if (!(await absent(() => dir.getFileHandle(name)))) throw "invalid";
+        signal?.throwIfAborted();
         const w = await (await dir.getFileHandle(name, { create: true })).createWritable();
         try {
-          await fetchFile(api, sid, clip, want, (c) => w.write(c as unknown as BufferSource), step);
+          await fetchFile(api, sid, clip, want, (c) => w.write(c as unknown as BufferSource), step, signal);
+          signal?.throwIfAborted();
           await w.close();
         } catch (e) {
+          // Browser commits on close; already completed files stay saved.
           await w.abort();
           throw e;
         }
       }
       return true;
     }
+    // 没有选择器：在内存里拼
+    if (total > MAX_IN_MEMORY) throw "tooLarge";
+    if (single) {
+      const parts: Uint8Array[] = [];
+      await fetchFile(api, sid, clip, single, async (c) => void parts.push(c), step, signal);
+      signal?.throwIfAborted();
+      save(new Blob(parts as BlobPart[]), single.path[single.path.length - 1]);
+      return true;
+    }
+    const zip = new ZipWriter();
+    for (const want of wanted) {
+      signal?.throwIfAborted();
+      const name = want.path.join("/");
+      if (want.kind === "dir") {
+        zip.dir(name);
+        continue;
+      }
+      const parts: Uint8Array[] = [];
+      await fetchFile(api, sid, clip, want, async (c) => void parts.push(c), step, signal);
+      zip.file(name, parts, want.mtime);
+    }
+    signal?.throwIfAborted();
+    const first = items[0]?.path[0] ?? "files";
+    save(zip.finish(), (items.length === 1 ? first : "airhand-files") + ".zip");
+    return true;
   } catch (e) {
-    // 用户关掉了选择框
-    if (e instanceof DOMException && e.name === "AbortError") return false;
+    if (signal?.aborted || (e instanceof DOMException && e.name === "AbortError")) return false;
     throw e;
   }
-  // 没有选择器：在内存里拼
-  if (total > MAX_IN_MEMORY) throw "tooLarge";
-  if (single) {
-    const parts: Uint8Array[] = [];
-    await fetchFile(api, sid, clip, single, async (c) => void parts.push(c), step);
-    save(new Blob(parts as BlobPart[]), single.path[single.path.length - 1]);
-    return true;
-  }
-  const zip = new ZipWriter();
-  for (const want of wanted) {
-    const name = want.path.join("/");
-    if (want.kind === "dir") {
-      zip.dir(name);
-      continue;
-    }
-    const parts: Uint8Array[] = [];
-    await fetchFile(api, sid, clip, want, async (c) => void parts.push(c), step);
-    zip.file(name, parts, want.mtime);
-  }
-  const first = items[0]?.path[0] ?? "files";
-  save(zip.finish(), `${items.length === 1 ? first : "airhand-files"}.zip`);
-  return true;
 }
 
 function save(blob: Blob, name: string) {

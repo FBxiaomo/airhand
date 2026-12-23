@@ -36,7 +36,8 @@ pub(crate) mod wayland;
 #[cfg(target_os = "linux")]
 pub(crate) mod x11;
 
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 
 use airhand_link::ServerState;
 use airhand_link::files::LocalFs;
@@ -183,29 +184,50 @@ pub(crate) fn missing_permission(e: &anyhow::Error) -> bool {
     }
 }
 
-/// 本机的控制码和取回它用的密钥（服务器分配的，固定不变，见 `airhand_proto::signal` 的"固定控制码"）。克隆出来的是同一份。
-///
-/// 同一个进程里被控端停下再启动时（托盘进程里被控端一直运行，现在只有测试这样做；以前 macOS / Linux 打开控制台时
-/// 被控端会停下）要接着用现在的控制码，所以服务器分配、更换控制码、换密钥时都记在这里，
-/// 不能再从 [`config::settings`] 拿：那是进程启动时读到的内容，之后的变化都不在里面——拿着它去取回，
-/// 刚装好（还没有控制码）时每次都会领到一个新的，更换过控制码时又会把换掉的旧控制码取回来。
-/// 只在内存里：配置文件写不进去时，这次运行里也不会丢
+/// One reclaim grant per authenticated relay, shared by restarts of the host
+/// within this process. A removed grant stays removed; never fall back to
+/// process-start configuration for that key.
 #[derive(Clone, Default)]
-pub struct HostCode(Arc<Mutex<Option<Option<Reclaim>>>>);
+pub struct HostCode(Arc<Mutex<HostCodeState>>);
+
+#[derive(Default)]
+struct HostCodeState {
+    initialized: bool,
+    codes: HashMap<config::RelayCodeScope, Option<Reclaim>>,
+}
 
 impl HostCode {
-    /// 现在的控制码，`None`：还没有（让服务器分配一个）。第一次用时从配置文件读。不在创建时读：
-    /// Windows 安装版的托盘也有一份但用不到，它解不开服务保存的密钥
-    fn current(&self) -> Option<Reclaim> {
-        *self.lock().get_or_insert_with(|| config::settings().code())
+    fn current(&self, link: &airhand_link::LinkConfig) -> Option<Reclaim> {
+        let scope = config::RelayCodeScope::of(link);
+        let mut state = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if !state.initialized {
+            state.initialized = true;
+            // A legacy config had just one grant. Attribute it to the first
+            // effective, already authenticated relay at startup only, never
+            // after switching. With no known certificate, do not send it.
+            if let Some(legacy) = config::settings().code() {
+                if let Some(key) = &scope {
+                    state.codes.insert(key.clone(), Some(legacy));
+                }
+                let migrated = scope.as_ref().map(|_| legacy);
+                if let Err(e) = config::save_relay_code(scope.as_ref(), migrated) {
+                    warn!("can't migrate the previous control code: {e:#}");
+                }
+            }
+        }
+        let key = scope?;
+        *state
+            .codes
+            .entry(key.clone())
+            .or_insert_with(|| config::settings().relay_code(&key))
     }
 
-    fn set(&self, code: Option<Reclaim>) {
-        *self.lock() = Some(code);
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Option<Option<Reclaim>>> {
-        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    fn set(&self, scope: config::RelayCodeScope, code: Option<Reclaim>) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .codes
+            .insert(scope, code);
     }
 }
 
@@ -297,11 +319,6 @@ async fn run(
 ) {
     // 上次意外退出时虚拟显示器还启用着、防窥撤下的本机显示器还没放回来：先恢复，再接会话
     let _ = tokio::task::spawn_blocking(virtual_display::recover).await;
-    let events = Arc::new(TrayStatus {
-        hub,
-        gate: gate.clone(),
-        code: code.clone(),
-    });
     let mut links = config::watch_link();
     let mut relays = config::relays::watch();
     let mut host_cfg = config::watch_host();
@@ -315,9 +332,24 @@ async fn run(
         );
         // 这一轮被控端实际用的连接设置：只有它变了才重新连接
         let current = config::ServerChoice::of(&link);
+        let link = config::freeze_host_relay(link);
+        // Events from this host run are bound to its specific relay, even if
+        // a settings change races a persistence task for the old connection.
+        let events = Arc::new(TrayStatus {
+            hub: hub.clone(),
+            gate: gate.clone(),
+            code: code.clone(),
+            link: link.clone(),
+        });
         {
-            // 现在的控制码（第一次启动时是 config.toml 里保存的）：第一次连接就取回它
-            let reclaim = code.current();
+            // Read/migrate only the grant for the certificate of this relay.
+            let reclaim = {
+                let code = code.clone();
+                let link = link.clone();
+                tokio::task::spawn_blocking(move || code.current(&link))
+                    .await
+                    .unwrap_or(None)
+            };
             // 换服务器时要把这一轮整个丢掉：命令经一个每轮新建的通道转过去
             let (tx, rx) = mpsc::unbounded_channel();
             let gate = gate.clone();
@@ -409,11 +441,12 @@ struct TrayStatus {
     hub: StatusHub,
     gate: Arc<DesktopGate>,
     code: HostCode,
+    link: Arc<airhand_link::LinkConfig>,
 }
 
 /// 保存控制码（找不到配置文件的位置时什么也不做）。写不进去只是下次启动时换一个控制码，不影响这次运行
-async fn save_code(code: Option<Reclaim>) {
-    let r = tokio::task::spawn_blocking(move || config::save_code(code)).await;
+async fn save_code(scope: config::RelayCodeScope, code: Option<Reclaim>) {
+    let r = tokio::task::spawn_blocking(move || config::save_relay_code(Some(&scope), code)).await;
     if let Ok(Err(e)) = r {
         warn!("can't save the control code: {e:#}");
     }
@@ -428,18 +461,21 @@ impl HostEvents for TrayStatus {
         });
     }
 
-    async fn registered(&self, code: Reclaim, changed: bool) {
-        // 先记下来再保存：保存的时候被控端被停下（任务在这里被中止）也不丢
-        self.code.set(Some(code));
-        if changed {
-            save_code(Some(code)).await;
+    async fn registered(&self, code: Reclaim, _changed: bool) {
+        // TOFU certificates have been remembered by connect_signal by now.
+        // If no verified scope is available, never save an unscoped secret.
+        if let Some(scope) = config::RelayCodeScope::of(&self.link) {
+            self.code.set(scope.clone(), Some(code));
+            save_code(scope, Some(code)).await;
         }
         self.hub.send_modify(|s| s.host.code = Some(code.code));
     }
 
     async fn released(&self) {
-        self.code.set(None);
-        save_code(None).await;
+        if let Some(scope) = config::RelayCodeScope::of(&self.link) {
+            self.code.set(scope.clone(), None);
+            save_code(scope, None).await;
+        }
     }
 
     fn ended(&self, session_id: u64) {
@@ -473,12 +509,24 @@ mod tests {
     #[tokio::test]
     async fn restarted_host_reclaims_the_current_code() {
         let code = HostCode::default();
-        assert_eq!(code.current(), None);
+        let relay_a = Arc::new(
+            airhand_link::LinkConfig::new("a.example:4433", &"11".repeat(32), "host", "windows")
+                .unwrap(),
+        );
+        let relay_b = Arc::new(
+            airhand_link::LinkConfig::new("b.example:4433", &"22".repeat(32), "host", "windows")
+                .unwrap(),
+        );
+        let changed_certificate =
+            airhand_link::LinkConfig::new("a.example:4433", &"33".repeat(32), "host", "windows")
+                .unwrap();
+        assert_eq!(code.current(&relay_a), None);
         let hub = crate::status::new_hub();
         let events = TrayStatus {
             hub: hub.clone(),
             gate: DesktopGate::load(hub.clone()),
             code: code.clone(),
+            link: relay_a.clone(),
         };
         // 托盘里只有一份，被控端每次启动拿的是它的克隆
         let next_start = code.clone();
@@ -488,7 +536,7 @@ mod tests {
             secret: [1; 16],
         };
         events.registered(first, true).await;
-        assert_eq!(next_start.current(), Some(first));
+        assert_eq!(next_start.current(&relay_a), Some(first));
         assert_eq!(hub.borrow().host.code, Some(123_456));
 
         // 断开所有控制端之后服务器换了密钥
@@ -497,16 +545,31 @@ mod tests {
             ..first
         };
         events.registered(rekeyed, true).await;
-        assert_eq!(next_start.current(), Some(rekeyed));
+        assert_eq!(next_start.current(&relay_a), Some(rekeyed));
 
         // 更换控制码：先放弃旧的（这时停下的话，再启动时领一个新的，不会取回旧的），再领到新的
         events.released().await;
-        assert_eq!(next_start.current(), None);
+        assert_eq!(next_start.current(&relay_a), None);
         let second = Reclaim {
             code: 654_321,
             secret: [3; 16],
         };
         events.registered(second, true).await;
-        assert_eq!(next_start.current(), Some(second));
+        assert_eq!(next_start.current(&relay_a), Some(second));
+        // B's first visit doesn't send A's control code or secret.
+        assert_eq!(next_start.current(&relay_b), None);
+        let events_b = TrayStatus {
+            hub: hub.clone(),
+            gate: events.gate.clone(),
+            code: code.clone(),
+            link: relay_b.clone(),
+        };
+        events_b.registered(first, true).await;
+        assert_eq!(next_start.current(&relay_a), Some(second));
+        assert_eq!(next_start.current(&relay_b), Some(first));
+        assert_eq!(next_start.current(&changed_certificate), None);
+        events_b.released().await;
+        assert_eq!(next_start.current(&relay_a), Some(second));
+        assert_eq!(next_start.current(&relay_b), None);
     }
 }

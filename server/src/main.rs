@@ -1,4 +1,5 @@
 //! Airhand 中转服务器。
+//! 本地网络模式仅显式启用：airhand-server --lan PRIVATE_IPV4/PREFIX [UDP_PORT]（见 deploy.md）。
 //!
 //! 环境变量：
 //! * `AIRHAND_LISTEN`        监听地址，默认 `[::]:4433`（UDP 双栈，不可用时回退 IPv4）
@@ -19,6 +20,7 @@
 
 mod broker;
 mod codes;
+mod lan;
 mod tls;
 
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, UdpSocket};
@@ -43,12 +45,12 @@ fn env_or(key: &str, default: &str) -> String {
 /// 服务端程序旁边的 `data` 文件夹：证书、私钥和数据库默认都放在这里，不放在系统目录里。
 /// 这里只算出路径，文件夹在真正要写文件时才创建（见 `tls::load_or_generate` 和 `codes`），
 /// 所以三个路径都用环境变量指到别处时，程序旁边不会多出一个空文件夹。
-/// 取不到程序自己的路径时退回当前目录下的 `data`。
-fn default_data_dir() -> PathBuf {
+/// 取不到程序自己的路径时退回当前目录下的对应名称；局域网使用独立的 lan-data。
+fn default_data_dir(name: &str) -> PathBuf {
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("data")))
-        .unwrap_or_else(|| PathBuf::from("data"))
+        .and_then(|exe| exe.parent().map(|dir| dir.join(name)))
+        .unwrap_or_else(|| PathBuf::from(name))
 }
 
 /// 和 [`env_or`] 一样（没设置、或者只有空白就用默认值），但是给路径用的
@@ -130,7 +132,39 @@ async fn main() -> Result<()> {
         )
         .init();
 
-    let data_dir = default_data_dir();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let lan = match lan::Mode::parse(&args)? {
+        lan::Mode::Relay => None,
+        lan::Mode::Lan(scope) => Some(scope),
+        lan::Mode::Help => {
+            println!("airhand-server [--lan PRIVATE_IPV4/PREFIX [UDP_PORT]]");
+            println!(
+                "Default: the normal relay. --lan starts an opt-in private IPv4 LAN relay with separate persistent state."
+            );
+            println!(
+                "See docs/deploy.md; existing client TLS pinning and first pairing are still required."
+            );
+            return Ok(());
+        }
+    };
+    // Fail closed when stale normal-relay settings would redirect the selected
+    // LAN interface or silently mix the normal relay's certificate/database.
+    if lan.is_some() {
+        for key in [
+            "AIRHAND_LISTEN",
+            "AIRHAND_CERT",
+            "AIRHAND_KEY",
+            "AIRHAND_DB",
+            "AIRHAND_CERT_NAMES",
+        ] {
+            anyhow::ensure!(
+                std::env::var_os(key).is_none_or(|v| v.is_empty()),
+                "unset {key} before starting --lan; the LAN relay has its own address and state"
+            );
+        }
+    }
+
+    let data_dir = default_data_dir(if lan.is_some() { "lan-data" } else { "data" });
     let cert_path = env_path("AIRHAND_CERT", data_dir.join("cert.pem"));
     let key_path = env_path("AIRHAND_KEY", data_dir.join("key.pem"));
     let db_path = match std::env::var("AIRHAND_DB") {
@@ -176,6 +210,19 @@ async fn main() -> Result<()> {
         _ => Some(broker::Config::DEFAULT_FILE_LIMIT),
     };
 
+    // Refuse an invalid or unavailable local IP without creating any identity.
+    // A partially lost LAN identity must be recovered manually, not regenerated
+    // beside an existing pin/database. Normal relay initialization is unchanged.
+    let lan_socket = if let Some(scope) = lan {
+        lan::check_state(
+            cert_path.try_exists()?,
+            key_path.try_exists()?,
+            db_path.try_exists()?,
+        )?;
+        Some(bind_relay(&scope.address().to_string(), 4433)?)
+    } else {
+        None
+    };
     let cert = tls::load_or_generate(&cert_path, &key_path, &names)?;
     info!("Certificate SHA-256 fingerprint: {}", cert.fingerprint);
     info!(
@@ -183,16 +230,19 @@ async fn main() -> Result<()> {
     );
 
     // 收发缓冲区调大了的 socket（见 airhand_link::udp；Linux 上还要在宿主机上调大 net.core.rmem_max / wmem_max）
-    let socket = bind_relay(&env_or("AIRHAND_LISTEN", ""), 4433)?;
+    let socket = match lan_socket {
+        Some(socket) => socket,
+        None => bind_relay(&env_or("AIRHAND_LISTEN", ""), 4433)?,
+    };
     let listen = socket.local_addr()?;
     let runtime = quinn::default_runtime().context("no async runtime")?;
-    let endpoint = Endpoint::new(
-        EndpointConfig::default(),
-        Some(server_config(cert.chain, cert.key)?),
-        socket,
-        runtime,
-    )
-    .with_context(|| format!("can't listen on {listen}"))?;
+    let mut config = server_config(cert.chain, cert.key)?;
+    // A LAN relay is not an internet roaming endpoint.
+    if lan.is_some() {
+        config.migration(false);
+    }
+    let endpoint = Endpoint::new(EndpointConfig::default(), Some(config), socket, runtime)
+        .with_context(|| format!("can't listen on {listen}"))?;
     info!("Airhand server started on udp://{listen}, up to {max_sessions} sessions per host");
     match file_limit {
         None => info!("clipboard files: no limit on what the relay carries"),
@@ -211,6 +261,21 @@ async fn main() -> Result<()> {
         connects_per_minute,
         file_limit,
     })?;
+    if let Some(scope) = lan {
+        // Always visible even with RUST_LOG filtering. The fingerprint is
+        // public certificate data, never a secret or a pairing credential.
+        println!("LAN subnet: {}", scope.cidr());
+        println!("Server address: {listen}");
+        println!("Certificate SHA-256: {}", cert.fingerprint);
+        // Safe, manual import: a local endpoint and public certificate pin only.
+        println!("airhand-lan-v1 {listen} {}", cert.fingerprint);
+        println!(
+            "Enter BOTH values from this trusted screen in each Airhand client's server settings; then pair normally."
+        );
+        println!(
+            "Keep this relay running. No discovery broadcast or automatic firewall change. Ctrl+C stops it."
+        );
+    }
     tokio::spawn(broker.clone().janitor());
     {
         let broker = broker.clone();
@@ -240,6 +305,10 @@ async fn main() -> Result<()> {
         tokio::select! {
             incoming = endpoint.accept() => {
                 let Some(incoming) = incoming else { break };
+                if lan.is_some_and(|scope| !scope.allows(incoming.remote_address().ip())) {
+                    incoming.refuse();
+                    continue;
+                }
                 tokio::spawn(broker.clone().handle_incoming(incoming));
             }
             _ = &mut shutdown => {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import type { Codec, QualitySettings } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { CODEC_CHOICES, codecUsable } from "../lib/codec";
@@ -8,6 +8,7 @@ import type { RemoteSession } from "../lib/session";
 import { store, useSession, useStore } from "../lib/store";
 import { IconInfo } from "./Icons";
 import { Popover } from "./Popover";
+import { QualityEdits } from "../lib/quality-edits";
 
 const FPS = [15, 24, 30, 60, 90, 120];
 /** 没有 label 的是"原始分辨率"（文字随界面语言） */
@@ -54,14 +55,17 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
   const decoders = useStore((st) => s.nativeAvailable ? st.decoders : st.webDecoders);
   const enhance = useStore((st) => st.enhance);
   const [draftKbps, setDraftKbps] = useState(s.settings.bitrateKbps);
-  const timer = useRef<number | undefined>(undefined);
+  const edits = useMemo(() => new QualityEdits(
+    () => s.settings, (settings) => s.updateSettings(settings), () => s.state !== "closed",
+  ), [s]);
   const adaptiveId = useId();
   const cur = s.settings;
   const preset = matchPreset(cur);
 
-  useEffect(() => setDraftKbps(cur.bitrateKbps), [cur.bitrateKbps]);
+  useEffect(() => setDraftKbps(cur.bitrateKbps), [s, cur.bitrateKbps]);
+  useEffect(() => () => edits.flush(), [edits]);
 
-  const apply = (patch: Partial<QualitySettings>) => s.updateSettings({ ...s.settings, ...patch });
+  const apply = (patch: Partial<QualitySettings>) => setDraftKbps(edits.patch(patch).bitrateKbps);
   const codecOk = (c: Codec) => codecUsable(c, decoders, s.hostCodecs);
   // 面板内用短名称；工具栏仍显示完整编码格式。
   const codecNames = { ...CODEC_LABEL, h265: "H.265", av1High: t("quality.trueColor") };
@@ -86,7 +90,7 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
               key={p.id}
               className={preset === p.id ? "active" : ""}
               title={presetDesc(p.id)}
-              onClick={() => s.updateSettings(presetSettings(p.id, cur.codec))}
+              onClick={() => setDraftKbps(edits.replace(presetSettings(p.id, s.settings.codec)).bitrateKbps)}
             >
               {presetName(p.id)}
             </button>
@@ -127,8 +131,7 @@ export function QualityPanel({ s, onClose }: { s: RemoteSession; onClose: () => 
               onChange={(e) => {
                 const k = fromSlider(Number(e.target.value));
                 setDraftKbps(k);
-                clearTimeout(timer.current);
-                timer.current = window.setTimeout(() => apply({ bitrateKbps: k }), 250);
+                edits.stageBitrate(k);
               }}
             />
             <span className="qp-value">{fmtKbps(draftKbps)}</span>

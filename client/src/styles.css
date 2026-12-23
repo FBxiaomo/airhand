@@ -2504,6 +2504,11 @@ html.os-mac .stage .remote-canvas.metal-ready { opacity: 0; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* File transfer controls reuse the bounded clipboard transport. */
+.file-transfer-menu { width: min(300px, calc(100vw - 24px)); }
+.file-transfer-names { overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
+.files-progress { display: block; width: 100%; min-width: 96px; height: 5px; margin-top: 5px; }
+
 /* 往画面上拖文件时 */
 .stage.dropping::after {
   content: "";

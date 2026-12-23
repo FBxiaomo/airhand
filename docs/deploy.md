@@ -37,6 +37,51 @@ sudo sysctl -w net.core.rmem_max=8388608 net.core.wmem_max=8388608
 echo -e 'net.core.rmem_max=8388608\nnet.core.wmem_max=8388608' | sudo tee /etc/sysctl.d/90-airhand.conf
 ```
 
+## Local-network relay (opt-in; no VPS or account)
+
+For a Windows PC and an Android tablet on the same trusted Wi-Fi/LAN, an
+Airhand relay can run on the PC itself. This is a local relay, **not** a
+serverless protocol or automatic device discovery; starting the executable is
+still required. Use a relay binary from the same Airhand revision as both
+clients. On the PC, use `ipconfig` (Windows) or your network settings to find
+its private IPv4 address and subnet mask (255.255.255.0 = /24, for example).
+With the Windows relay executable in a private, writable directory under your own account, start it explicitly:
+
+```powershell
+.\airhand-server.exe --lan 192.168.1.25/24
+```
+
+Replace the example with the actual address and subnet prefix. A different UDP
+port may be supplied as a final argument. The process prints the real server
+address and the SHA-256 certificate fingerprint once the relay is ready.
+The line beginning with airhand-lan-v1 contains both public setup values.
+In a new Desktop/Android Add Server form, paste the complete line into the
+address field to fill the address and pin together. It does not save or connect
+until you review and press Save. Alternatively, fill both values manually.
+In **both** Airhand clients, select/configure that relay with both values from
+the trusted PC screen; use the host's new control code and first-pairing code
+as usual. Desktop clients may save the relay separately and select it for the
+host, preserving the existing relay configuration. Connections and saved
+device codes belong to a relay; switching relays does not transfer them.
+
+This mode accepts only RFC 1918 IPv4 addresses, binds that one address (no
+wildcard fallback), rejects initial connections from outside the specified
+subnet, disables QUIC active connection migration, and creates a separate
+`lan-data/` directory alongside the executable. It does not change the firewall
+or network configuration, and no listener or discovery broadcast is started
+until the user explicitly runs the command. If Windows asks for network access,
+allow the Private network only if it is your trusted LAN; never forward the
+port on a router. The subnet rule is not an authentication mechanism or a
+firewall: TLS pinning, normal Airhand pairing and end-to-end encryption still
+apply. No public address, external account, or upstream relay is required for
+this path, but Wi-Fi client isolation or a blocked UDP port can prevent it.
+
+Keep `lan-data/` (certificate, private key, database) private and backed up.
+It is separate from the ordinary relay's `data/`; unset `AIRHAND_LISTEN`,
+`AIRHAND_CERT`, `AIRHAND_KEY`, `AIRHAND_DB` and `AIRHAND_CERT_NAMES` before
+starting LAN mode if these are set in your shell. Ctrl+C stops the local relay.
+Switch clients back to their original relay to use their previous remote setup.
+
 ## Web console (Docker)
 
 The controller can also run in a container: start it with Docker Compose and open one port in a browser to get the console, with nothing to install or build on the computer you control from. It's the same console as the desktop one (several sessions, multi-screen overview, quality, sound, clipboard…); the computers being controlled still run the Airhand client.

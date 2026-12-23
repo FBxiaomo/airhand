@@ -94,9 +94,9 @@ type Incoming =
   | { type: "hostOnline"; code: number }
   | { type: "devicePresence"; generation: number; online: number[]; offline: number[] }
   /** 被控端要这里复制的文件（见 files.ts）：列出目录 */
-  | { type: "fileList"; req: number; path: string[] }
+  | { type: "fileList"; req: number; provider: number; path: string[] }
   /** 读一块（二进制地答 `3 | req | 错误 | 数据`） */
-  | { type: "fileRead"; req: number; path: string[]; offset: number; len: number };
+  | { type: "fileRead"; req: number; provider: number; path: string[]; offset: number; len: number };
 
 /** 二进制消息的类型：这里复制的文件的内容（console.rs 的 BINARY_FILE） */
 const BINARY_FILE = 3;
@@ -157,7 +157,9 @@ export class ConsoleLink {
   /** 到控制端服务的往返时间（毫秒，平滑后） */
   private rtt: number | null = null;
   /** 这里复制的文件（最新的在后面，见 files.ts） */
-  private local: LocalFiles[] = [];
+  private local = new Map<number, { sid: number; files: LocalFiles }>();
+  private nextProvider = 1;
+  private fileEpoch = 0;
   /** 在等的被控端的文件的一块 */
   private reads = new Map<number, { resolve: (d: Uint8Array) => void; reject: (e: FileError) => void; timer: ReturnType<typeof setTimeout> }>();
   private nextRead = 1;
@@ -210,6 +212,8 @@ export class ConsoleLink {
 
   private onClose() {
     this.connected = false;
+    this.fileEpoch++;
+    this.local.clear();
     this.rtt = null;
     for (const r of this.reads.values()) {
       clearTimeout(r.timer);
@@ -385,42 +389,52 @@ export class ConsoleLink {
         return;
       }
       case "fileList":
-        void this.answerList(msg.req, msg.path);
+        void this.answerList(msg.req, msg.provider, msg.path);
         return;
       case "fileRead":
-        void this.answerRead(msg.req, msg.path, msg.offset, msg.len);
+        void this.answerRead(msg.req, msg.provider, msg.path, msg.offset, msg.len);
         return;
     }
   }
 
-  /** 复制了这一项的那一次（新的优先） */
-  private localFor(path: string[]): LocalFiles | null {
-    for (let i = this.local.length - 1; i >= 0; i--) if (this.local[i].has(path[0] ?? "")) return this.local[i];
-    return null;
+  /** Requests are tied to the exact offer, not just a filename shared by multiple devices. */
+  private localFor(provider: number): LocalFiles | null {
+    return this.local.get(provider)?.files ?? null;
   }
 
-  private async answerList(req: number, path: string[]) {
+  private forgetLocal(sid: number) {
+    for (const [provider, offer] of this.local) if (offer.sid === sid) this.local.delete(provider);
+  }
+
+  private async answerList(req: number, provider: number, path: string[]) {
+    const epoch = this.fileEpoch;
     let reply: object;
     try {
-      const files = this.localFor(path);
+      const files = this.localFor(provider);
       if (!files) throw "expired";
-      reply = { cmd: "fileListed", req, entries: await files.list(path) };
+      const entries = await files.list(path);
+      if (this.localFor(provider) !== files) throw "expired";
+      reply = { cmd: "fileListed", req, entries };
     } catch (e) {
       reply = { cmd: "fileListed", req, error: fileError(e) };
     }
-    this.post({ t: "send", text: JSON.stringify(reply) });
+    if (epoch === this.fileEpoch && this.connected) this.post({ t: "send", text: JSON.stringify(reply) });
   }
 
-  private async answerRead(req: number, path: string[], offset: number, len: number) {
+  private async answerRead(req: number, provider: number, path: string[], offset: number, len: number) {
+    const epoch = this.fileEpoch;
     let data: Uint8Array = new Uint8Array(0);
     let err = NO_ERROR;
     try {
-      const files = this.localFor(path);
+      const files = this.localFor(provider);
       if (!files) throw "expired";
-      data = await files.read(path, offset, len);
+      const chunk = await files.read(path, offset, len);
+      if (this.localFor(provider) !== files) throw "expired";
+      data = chunk;
     } catch (e) {
       err = FILE_ERRORS.indexOf(fileError(e));
     }
+    if (epoch !== this.fileEpoch || !this.connected) return;
     const buf = new ArrayBuffer(9 + data.length);
     const dv = new DataView(buf);
     dv.setUint8(0, BINARY_FILE);
@@ -440,6 +454,8 @@ export class ConsoleLink {
   }
 
   private unbind(ch: number) {
+    const chan = this.chans.get(ch);
+    if (chan?.sid != null) this.forgetLocal(chan.sid);
     if (this.chans.delete(ch)) this.post({ t: "unbind", ch });
   }
 
@@ -571,9 +587,16 @@ export class ConsoleLink {
   // ───────────────────────── 剪贴板里的文件（见 files.ts） ─────────────────────────
 
   async offerFiles(sid: number, files: LocalFiles): Promise<void> {
-    this.local.push(files);
-    while (this.local.length > KEEP_LOCAL) this.local.shift();
-    await this.call<void>("offerFiles", { sid, items: files.items() });
+    const provider = this.nextProvider++;
+    this.local.set(provider, { sid, files });
+    try {
+      await this.call<void>("offerFiles", { sid, provider, items: files.items() });
+    } catch (e) {
+      this.local.delete(provider);
+      throw e;
+    }
+    const owned = [...this.local].filter(([, offer]) => offer.sid === sid);
+    for (const [id] of owned.slice(0, Math.max(0, owned.length - KEEP_LOCAL))) this.local.delete(id);
   }
 
   async remoteList(sid: number, clip: number, path: string[], recursive: boolean): Promise<FileEntry[]> {
@@ -618,6 +641,9 @@ export class ConsoleLink {
 
   /** 对会话的操作。输入这类高频消息不等回复 */
   command(c: Command): Promise<void> {
+    if ((c.cmd === "clipboardSync" && !c.enabled) || (c.cmd === "viewOnly" && c.on) || c.cmd === "disconnect") {
+      this.forgetLocal(c.sid);
+    }
     switch (c.cmd) {
       case "input":
       case "ack":

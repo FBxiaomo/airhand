@@ -29,11 +29,11 @@ class KeyboardController(
     private val send: (List<Any>) -> Unit,
 ) {
     /** `flag`：按键事件的 `metaState` 里表示这个修饰键按着的位 */
-    enum class Mod(val code: String, val flag: Int) {
-        CTRL("ControlLeft", KeyEvent.META_CTRL_ON),
-        ALT("AltLeft", KeyEvent.META_ALT_ON),
-        SHIFT("ShiftLeft", KeyEvent.META_SHIFT_ON),
-        META("MetaLeft", KeyEvent.META_META_ON),
+    enum class Mod(val code: String, val flag: Int, val leftFlag: Int, val rightFlag: Int) {
+        CTRL("ControlLeft", KeyEvent.META_CTRL_ON, KeyEvent.META_CTRL_LEFT_ON, KeyEvent.META_CTRL_RIGHT_ON),
+        ALT("AltLeft", KeyEvent.META_ALT_ON, KeyEvent.META_ALT_LEFT_ON, KeyEvent.META_ALT_RIGHT_ON),
+        SHIFT("ShiftLeft", KeyEvent.META_SHIFT_ON, KeyEvent.META_SHIFT_LEFT_ON, KeyEvent.META_SHIFT_RIGHT_ON),
+        META("MetaLeft", KeyEvent.META_META_ON, KeyEvent.META_META_LEFT_ON, KeyEvent.META_META_RIGHT_ON),
     }
 
     enum class Sticky { OFF, ONCE, LOCK }
@@ -74,7 +74,16 @@ class KeyboardController(
     }
 
     /** 同时按下一组键（快捷键菜单里的组合键） */
-    fun chord(codes: List<String>) = send(Input.chord(codes))
+    fun chord(codes: List<String>) {
+        // A quick tap must not release a key still owned by the physical keyboard.
+        // Exact left/right variants stay distinct. A held main key cannot be tapped
+        // without first releasing it, so leave it alone rather than disrupt typing.
+        val owned = held.values.toSet()
+        val unique = codes.distinct()
+        if (unique.any { it !in MODIFIER_CODES && it in owned }) return
+        val tap = unique.filterNot { it in owned }
+        if (tap.isNotEmpty()) send(Input.chord(tap))
+    }
 
     /** 输入法提交的文字 */
     fun text(s: String) {
@@ -98,7 +107,7 @@ class KeyboardController(
 
     /** 外接键盘 / 输入法发来的按键事件。返回是否处理了 */
     fun key(e: KeyEvent): Boolean {
-        val code = KeyMap.code(e.keyCode) ?: return false
+        val code = KeyMap.code(e) ?: return false
         when (e.action) {
             KeyEvent.ACTION_DOWN -> keyDown(code, e.metaState)
             KeyEvent.ACTION_UP -> keyUp(code)
@@ -114,13 +123,23 @@ class KeyboardController(
             send(listOf(Input.key(held.getOrPut(code) { mapped(code) }, true)))
             return
         }
+        // Repeats retain the DOWN's mapping. A changed metaState must never turn
+        // an already held key into a synthetic tap and orphan its remote DOWN.
+        held[code]?.let {
+            send(listOf(Input.key(it, true)))
+            return
+        }
         // 要和这个键一起按的修饰键：快捷键栏上点了的（写的是什么就发什么），按键事件说按着、却没见到它按下的。
         // 对方那边已经按着的（不分左右）不用再按
         val physical = heldModifiers(held.keys)
         val extra = LinkedHashSet<String>()
         for (m in Mod.entries) {
             if (state(m) != Sticky.OFF) extra += m.code
-            if (metaState and m.flag != 0 && side(m.code) !in physical) extra += mapped(m.code)
+            if (metaState and (m.flag or m.leftFlag or m.rightFlag) != 0 && side(m.code) !in physical) {
+                val inferred = if (metaState and m.rightFlag != 0 && metaState and m.leftFlag == 0)
+                    side(m.code) + "Right" else m.code
+                extra += mapped(inferred)
+            }
         }
         val remote = heldModifiers(held.values)
         extra.removeAll { side(it) in remote }
@@ -184,7 +203,8 @@ internal class ImeBypass {
     private val keys = HashSet<Int>()
 
     /** 这个按键要不要在输入法之前发。`shortcut`：按着 Ctrl / ⌘，或者它就是 Ctrl / ⌘ */
-    fun early(keyCode: Int, down: Boolean, shortcut: Boolean): Boolean = if (down) shortcut else keys.remove(keyCode)
+    fun early(keyCode: Int, down: Boolean, shortcut: Boolean, repeatCount: Int = 0): Boolean =
+        if (!down) keys.remove(keyCode) else if (repeatCount > 0) keyCode in keys else shortcut
 
     /** 在输入法之前发了一个按下。按住时的自动重复不算：第一次按下给了输入法的，抬起也给它 */
     fun sent(keyCode: Int, repeatCount: Int) {

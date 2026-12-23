@@ -1,6 +1,7 @@
 package app.airhand.android.host
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.content.ComponentName
 import android.content.Context
@@ -10,6 +11,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
@@ -18,6 +20,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import app.airhand.android.AirhandApp
+import app.airhand.android.controller.KeyMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,12 +35,16 @@ import org.json.JSONObject
  */
 class InputService : AccessibilityService() {
     private var injector: Injector? = null
+    private val capture = ShortcutKeyCapture()
+    private val main = Handler(Looper.getMainLooper())
+    private val expireDrain = Runnable { capture.expireDrain(); refreshFilterFlag() }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         injector = Injector(this)
         instance = this
         _connected.value = true
+        refreshFilterFlag()
         Log.i(TAG, "accessibility service connected")
     }
 
@@ -52,10 +59,15 @@ class InputService : AccessibilityService() {
     }
 
     private fun disconnect() {
-        if (instance === this) instance = null
+        if (instance === this) {
+            instance = null
+            _connected.value = false
+            keyFilter?.onLost?.invoke()
+        }
+        main.removeCallbacks(expireDrain)
+        capture.clear()
         injector?.release()
         injector = null
-        _connected.value = false
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
@@ -70,7 +82,38 @@ class InputService : AccessibilityService() {
         if (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
             event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
         ) return false
-        return keyFilter?.invoke(event) ?: false
+        if (event.action != KeyEvent.ACTION_DOWN && event.action != KeyEvent.ACTION_UP) return false
+        val filter = keyFilter
+        val handled = capture.key(
+            ShortcutKeyCapture.Id(event.deviceId, event.scanCode, event.keyCode),
+            down = event.action == KeyEvent.ACTION_DOWN, repeat = event.repeatCount,
+            shortcut = KeyMap.isShortcut(event), modifier = KeyMap.isShortcutModifier(event),
+            active = filter != null,
+        ) { filter?.send?.invoke(event) == true }
+        if (filter == null && !capture.hasDrainingKeys) {
+            main.removeCallbacks(expireDrain)
+            refreshFilterFlag()
+        }
+        return handled
+    }
+
+    /** Don't occupy Android's single accessibility key-filter slot outside a live controller. */
+    private fun refreshFilterFlag() {
+        val info = serviceInfo ?: return
+        val flag = AccessibilityServiceInfo.FLAG_REQUEST_FILTER_KEY_EVENTS
+        val requested = keyFilter != null || capture.hasDrainingKeys
+        val flags = if (requested) info.flags or flag else info.flags and flag.inv()
+        if (flags != info.flags) {
+            info.flags = flags
+            serviceInfo = info
+        }
+    }
+
+    private fun retireFilter() {
+        capture.retire()
+        main.removeCallbacks(expireDrain)
+        if (capture.hasDrainingKeys) main.postDelayed(expireDrain, 5_000)
+        refreshFilterFlag()
     }
 
     companion object {
@@ -83,16 +126,27 @@ class InputService : AccessibilityService() {
         /** 无障碍服务已经开着（可以远程操作） */
         val connected: StateFlow<Boolean> = _connected.asStateFlow()
 
-        @Volatile
-        private var keyFilter: ((KeyEvent) -> Boolean)? = null
+        private data class KeyFilter(val send: (KeyEvent) -> Boolean, val onLost: () -> Unit)
+        // Service callbacks and SessionActivity lifecycle run on the Android main thread.
+        private var keyFilter: KeyFilter? = null
 
-        /** 控制端会话在前台时登记按键处理器（见 SessionActivity）；退出时用同一个引用清除 */
-        fun setKeyFilter(filter: (KeyEvent) -> Boolean) {
-            keyFilter = filter
+        /** Request filtering only while the live controller owns foreground focus. */
+        fun setKeyFilter(filter: (KeyEvent) -> Boolean, onLost: () -> Unit) {
+            if (keyFilter?.send === filter) return
+            val old = keyFilter
+            keyFilter = KeyFilter(filter, onLost)
+            if (old != null) {
+                old.onLost()
+                instance?.retireFilter()
+            } else instance?.refreshFilterFlag()
         }
 
         fun clearKeyFilter(filter: (KeyEvent) -> Boolean) {
-            if (keyFilter === filter) keyFilter = null
+            if (keyFilter?.send !== filter) return
+            val old = keyFilter
+            keyFilter = null
+            old?.onLost?.invoke()
+            instance?.retireFilter()
         }
 
         fun inject(events: JSONArray) {

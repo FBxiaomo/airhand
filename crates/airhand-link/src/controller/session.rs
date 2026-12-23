@@ -882,6 +882,10 @@ pub(super) async fn run(
                 HostMsg::Clipboard { text } => {
                     // 文字取代被控端之前公告的文件
                     files_in.remote_cleared();
+                    // Desktop transfer menu should not keep an offer that was replaced by text.
+                    if clip_in.is_some() {
+                        let _ = out.event(SessionEvent::ClipboardFiles { clip: 0, items: Vec::new() });
+                    }
                     match &clip_in {
                         Some((clip, enabled)) => {
                             if enabled.load(Ordering::Relaxed) {
@@ -899,6 +903,13 @@ pub(super) async fn run(
                         match &clip_in {
                             Some((clip, enabled)) => {
                                 if enabled.load(Ordering::Relaxed) {
+                                    // In addition to native paste, show an explicit download action.
+                                    // Images retain the existing automatic clipboard behavior.
+                                    let _ = out.event(SessionEvent::ClipboardFiles {
+                                        clip: offer.clip(),
+                                        items: if offer.is_clipboard_image() { Vec::new() }
+                                            else { offer.items().to_vec() },
+                                    });
                                     clip.lock().unwrap().apply_files(offer);
                                 } else {
                                     // 不同步剪贴板：不放进本机剪贴板，但别让被控端一直等

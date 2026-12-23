@@ -104,6 +104,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
 
     /** 界面在前台（手柄的输入只在这时候来） */
     private val started = MutableStateFlow(false)
+    private var resumed = false
 
     /**
      * 窗口有焦点：通知栏、对话框、分屏时别的窗口拿走了焦点，手柄的按键、摇杆（包括正按着的那几个的松开）就不来了，
@@ -111,14 +112,27 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
      */
     private val focused = MutableStateFlow(false)
 
-    /** 无障碍服务在系统分发前送来的硬件按键：和 Activity.dispatchKeyEvent 一样先给手柄，再发给对方 */
+    /** 无障碍服务提前送来的完整快捷键序列；普通按键和手柄仍走窗口分发。 */
     private val filteredKeys: (KeyEvent) -> Boolean = { event -> handleFilteredKey(event) }
 
+    override fun canSendKeyboardInput(): Boolean =
+        started.value && resumed && focused.value && session?.let { app.session.value === it && it.canSendInput() } == true
+
+    private fun releaseKeyboardCapture() {
+        if (::view.isInitialized) view.releaseHardwareKeys() else keyboard.releaseKeys()
+    }
+
+    private fun updateKeyCapture() {
+        if (canSendKeyboardInput()) InputService.setKeyFilter(filteredKeys, ::releaseKeyboardCapture)
+        else {
+            InputService.clearKeyFilter(filteredKeys)
+            releaseKeyboardCapture()
+        }
+    }
+
     private fun handleFilteredKey(event: KeyEvent): Boolean {
-        if (!started.value || !focused.value) return false
-        if (gamepads?.key(event) == true) return true
-        if (session?.phase?.value == RemoteSession.Phase.Live && ::view.isInitialized && view.hardwareKey(event, fromAccessibility = true)) return true
-        return false
+        if (!canSendKeyboardInput() || !::view.isInitialized) return false
+        return view.hardwareKey(event, fromAccessibility = true)
     }
 
     override val keyboard = KeyboardController(
@@ -179,6 +193,11 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
                     if (localOrientation == null) applyOrientation()
                 }
             }
+        }
+        // Losing control (including a view-only acknowledgement or reconnect) must
+        // invalidate the keyboard state, even if the Activity has not lost focus.
+        lifecycleScope.launch {
+            combine(s.phase, s.access, s.extensionDisplay, app.session) { _, _, _, _ -> Unit }.collect { updateKeyCapture() }
         }
         // 对方复制了文本：已经写进本机剪贴板，提示一下
         lifecycleScope.launch {
@@ -299,19 +318,32 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         super.onStart()
         session?.setBackground(false)
         started.value = true
-        InputService.setKeyFilter(filteredKeys)
+        updateKeyCapture()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        updateKeyCapture()
+    }
+
+    override fun onPause() {
+        resumed = false
+        updateKeyCapture()
+        super.onPause()
     }
 
     override fun onStop() {
-        InputService.clearKeyFilter(filteredKeys)
+        started.value = false
+        updateKeyCapture()
         super.onStop()
         session?.setBackground(true)
-        started.value = false
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         focused.value = hasFocus
+        updateKeyCapture()
     }
 
     /**
@@ -321,6 +353,8 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
      * 转屏等配置变化重建界面时不算
      */
     override fun onDestroy() {
+        InputService.clearKeyFilter(filteredKeys)
+        releaseKeyboardCapture()
         val s = session
         gamepads?.release()
         if (s != null && s.onRumble != null) {

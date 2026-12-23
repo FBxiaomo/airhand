@@ -176,11 +176,11 @@
     <string name="clip_files_offered">Put on the other device\'s clipboard: paste over there</string>
     <string name="clip_files_no_target">Not connected to any device</string>
     <string name="accessibility_summary">Lets devices operate this phone remotely and sends the external keyboard\'s Win key while you control a computer</string>
-    <string name="accessibility_description">When this is on, devices connected to this phone through Airhand can tap, swipe, go back and type text on it. While you control a computer from this device, the external keyboard\'s Win key and shortcuts go straight to the remote computer instead of triggering tablet features. Airhand doesn\'t read what\'s on the screen; it only handles input while you share this device or control a computer, and you can turn it off at any time.</string>
+    <string name="accessibility_description">When this is on, devices connected to this phone through Airhand can tap, swipe, go back and type text on it. While you control a computer from this device, Airhand attempts to forward the external keyboard\'s Win key and shortcuts to the remote computer. Ordinary typing remains with the input method; shortcut filtering is released when you leave the session. Airhand doesn\'t read what\'s on the screen; it only handles input while you share this device or control a computer, and you can turn it off at any time.</string>
     <string name="hardware_keys_section">External keyboard</string>
-    <string name="hardware_keys_ready">The external keyboard\'s Win key and shortcuts go straight to the remote computer instead of triggering tablet features.</string>
+    <string name="hardware_keys_ready">Service connected. Return to the remote desktop and try Win or Alt+Tab. If the system still reserves a shortcut, use the shortcut panel below.</string>
     <string name="hardware_keys_enable">Send Win key and shortcuts</string>
-    <string name="hardware_keys_enable_desc">Turn on Airhand\'s accessibility service to send the external keyboard\'s Win key, Win+D, Win+L and similar shortcuts to the remote computer instead of triggering tablet features.</string>
+    <string name="hardware_keys_enable_desc">Enable Airhand\'s accessibility service to forward Win, Alt+Tab and similar shortcuts in a controllable remote session. Some tablet systems may still reserve certain keys.</string>
 
     <!-- Notification -->
     <string name="notification_channel">Screen sharing</string>
@@ -517,6 +517,14 @@
     <string name="clipboard_sent">Sent to the remote clipboard</string>
     <string name="clipboard_type">Type it in</string>
     <string name="clipboard_type_desc">Types the text you copied into the focused field on the other side</string>
+    <string name="clipboard_files_send">Send files</string>
+    <string name="clipboard_files_send_desc">Select local files, then paste them on the remote device to transfer</string>
+    <string name="clipboard_files_selecting">Waiting for file selection…</string>
+    <string name="clipboard_files_preparing">Preparing selected files…</string>
+    <string name="clipboard_files_unavailable">Connect with control access to send files</string>
+    <string name="clipboard_files_target_changed">The original connection is no longer available. Open the picker again.</string>
+    <string name="clipboard_files_failed">Could not offer all selected files. Check file access and the connection, then try again.</string>
+    <string name="clipboard_files_picker_failed">Could not open the system file picker.</string>
 
     <!-- Privacy mode (Windows and Mac hosts) -->
     <string name="privacy_toggle">Privacy mode</string>
@@ -653,6 +661,36 @@
     <string name="shortcut_move_up">Move up</string>
     <string name="shortcut_move_down">Move down</string>
     <string name="shortcut_done">Done</string>
+    <string name="shortcut_profile_system">System</string>
+    <string name="shortcut_profile_work">Office</string>
+    <string name="shortcut_profile_coding">Coding</string>
+    <string name="shortcut_profile_game">Game taps</string>
+    <string name="shortcut_profile_reset">Reset layout</string>
+    <string name="shortcut_profile_reset_confirmation">Restore the default shortcuts for %1$s only? Your edits in this layout will be lost.</string>
+    <string name="shortcut_profile_empty">No shortcuts in this layout. Add one or reset the layout.</string>
+    <string name="shortcut_action_copy">Copy</string>
+    <string name="shortcut_action_paste">Paste</string>
+    <string name="shortcut_action_cut">Cut</string>
+    <string name="shortcut_action_undo">Undo</string>
+    <string name="shortcut_action_redo">Redo</string>
+    <string name="shortcut_action_save">Save</string>
+    <string name="shortcut_action_find">Find</string>
+    <string name="shortcut_action_select_all">Select all</string>
+    <string name="shortcut_action_palette">Command palette (VS Code)</string>
+    <string name="shortcut_action_quick_open">Quick open (VS Code)</string>
+    <string name="shortcut_action_find_files">Find in files (VS Code)</string>
+    <string name="shortcut_action_terminal">Terminal (VS Code)</string>
+    <string name="shortcut_action_comment">Toggle comment (VS Code)</string>
+    <string name="shortcut_action_definition">Go to definition (VS Code)</string>
+    <string name="shortcut_action_debug">Start debug (VS Code)</string>
+    <string name="shortcut_key_escape">Esc</string>
+    <string name="shortcut_key_tab">Tab</string>
+    <string name="shortcut_key_enter">Enter</string>
+    <string name="shortcut_key_space">Space</string>
+    <string name="shortcut_key_f1">F1</string>
+    <string name="shortcut_key_f5">F5</string>
+    <string name="shortcut_key_f11">F11</string>
+    <string name="shortcut_key_print_screen">Print Screen</string>
     <string name="combo_ctrl_alt_del">Ctrl + Alt + Del</string>
     <string name="combo_alt_tab">Alt + Tab switch windows</string>
     <string name="combo_win">Win Start menu</string>

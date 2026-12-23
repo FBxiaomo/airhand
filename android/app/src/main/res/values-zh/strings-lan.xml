@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="server_lan_paste_hint">也可粘贴可信电脑显示的整行 LAN 配置，核对地址与证书指纹后再保存。</string>
+</resources>

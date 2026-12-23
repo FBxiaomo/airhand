@@ -273,7 +273,9 @@ export class RemoteSession implements GamepadTarget {
   /** 对方复制的文件（网页版：等用户点下载，见 files.ts）；没有时为 null */
   remoteFiles: { clip: number; items: FileEntry[] } | null = null;
   /** 正在把对方复制的文件取下来：已经取了多少、一共多少（字节） */
-  download: { done: number; total: number } | null = null;
+  download: { done: number; total: number; canceling?: boolean } | null = null;
+  private downloadAbort: AbortController | null = null;
+  fileTransferEpoch = 0;
   /** 音画同步统计（约每秒更新） */
   syncStats: AvSyncStats = { skewMs: null, videoDelayMs: 0, extraMs: 0 };
   retries = 0;
@@ -725,6 +727,7 @@ export class RemoteSession implements GamepadTarget {
    */
   private scheduleRetry(reason: Problem | null) {
     if (this.disposed) return;
+    this.clearFileTransfers();
     this.sid = null;
     this.stopUsbVideo();
     this.syncAudio();
@@ -801,6 +804,7 @@ export class RemoteSession implements GamepadTarget {
 
   dispose() {
     this.disposed = true;
+    this.clearFileTransfers();
     this.stopNative();
     this.annotating = false;
     this.annotationGeneration = 0;
@@ -973,8 +977,8 @@ export class RemoteSession implements GamepadTarget {
         gamepads.rumble(this, ev.pad, ev.large, ev.small);
         return;
       case "clipboardFiles":
-        if (this.viewOnly) return;
-        this.remoteFiles = { clip: ev.clip, items: ev.items };
+        if (this.viewOnly || !this.clipboardSync || this.mode !== "desktop") return;
+        this.remoteFiles = ev.items.length ? { clip: ev.clip, items: ev.items } : null;
         break;
       case "fileError":
         this.notice = { kind: "fileError", name: ev.name, error: ev.error };
@@ -1005,6 +1009,7 @@ export class RemoteSession implements GamepadTarget {
       }
       case "closed":
         if (this.disposed) return;
+        this.clearFileTransfers();
         this.stopNative(false);
         this.annotationGeneration = 0;
         this.annotating = false;
@@ -2339,7 +2344,7 @@ export class RemoteSession implements GamepadTarget {
       this.cursorVisible = true;
       this.cursorInFrame = false;
       this.cursorRaw = null;
-      this.remoteFiles = null;
+      this.clearFileTransfers();
       this.resumeClipboard = this.clipboardSync;
       this.clipboardSync = false;
       this.micEnabled = this.privacyWanted = this.hostMuteWanted = false;
@@ -2363,6 +2368,7 @@ export class RemoteSession implements GamepadTarget {
   setClipboardSync(v: boolean) {
     if (this.viewOnly) return;
     this.clipboardSync = v;
+    if (!v) this.clearFileTransfers();
     if (this.sid !== null) this.command({ cmd: "clipboardSync", sid: this.sid, enabled: v });
     this.emit();
   }
@@ -2373,26 +2379,47 @@ export class RemoteSession implements GamepadTarget {
    * 这里复制的文件（粘贴、拖到画面上的）：公告给对方，它粘贴时才来取。剪贴板同步关着、还没连上时不发。
    * 返回公告了没有
    */
+  get canTransferFiles(): boolean {
+    return !this.disposed && !this.viewOnly && this.state === "live" && this.mode === "desktop" && this.sid !== null && this.clipboardSync;
+  }
+
   offerFiles(files: LocalFiles): boolean {
-    if (this.viewOnly || this.sid === null || !this.clipboardSync) return false;
-    this.link.offerFiles(this.sid, files).catch((e) => {
-      // 对方的版本旧，不支持剪贴板里的文件
-      this.notice = { kind: "filesUnsupported" };
-      console.warn("can't offer the files", e);
-      this.emit();
-    });
+    if (!this.canTransferFiles) return false;
+    void this.offerSelectedFiles(files);
     return true;
+  }
+
+  /** Explicit picker awaits the real console acknowledgement rather than claiming that bytes are sent. */
+  async offerSelectedFiles(files: LocalFiles): Promise<boolean> {
+    const sid = this.sid;
+    const epoch = this.fileTransferEpoch;
+    if (!this.canTransferFiles || sid === null) return false;
+    try {
+      await this.link.offerFiles(sid, files);
+      return this.canTransferFiles && this.sid === sid && this.fileTransferEpoch === epoch;
+    } catch (e) {
+      if (this.sid === sid && this.canTransferFiles && this.fileTransferEpoch === epoch) {
+        this.notice = { kind: "filesUnsupported" };
+        this.emit();
+      }
+      console.warn("can't offer the files", e);
+      return false;
+    }
   }
 
   /** 把对方复制的文件（remoteFiles）取下来 */
   async downloadRemoteFiles() {
     const offer = this.remoteFiles;
-    if (this.viewOnly || !offer || this.sid === null || this.download) return;
+    const sid = this.sid;
+    if (!this.canTransferFiles || !offer || sid === null || this.download) return false;
+    const controller = new AbortController();
+    this.downloadAbort = controller;
     this.download = { done: 0, total: 0 };
     this.emit();
     let last = 0;
     try {
-      const saved = await downloadFiles(this.link, this.sid, offer.clip, offer.items, (done, total) => {
+      const saved = await downloadFiles(this.link, sid, offer.clip, offer.items, (done, total) => {
+        if (this.downloadAbort !== controller || controller.signal.aborted) return;
         this.download = { done, total };
         // 进度条不用每一块都刷新
         const now = performance.now();
@@ -2400,16 +2427,39 @@ export class RemoteSession implements GamepadTarget {
           last = now;
           this.emit();
         }
-      });
-      if (saved && this.remoteFiles === offer) this.remoteFiles = null;
+      }, controller.signal);
+      if (!controller.signal.aborted && saved && this.downloadAbort === controller && this.remoteFiles === offer) this.remoteFiles = null;
+      return saved && !controller.signal.aborted && this.downloadAbort === controller;
     } catch (e) {
-      const error = typeof e === "string" ? (e as FileError) : "io";
-      const name = offer.items.length === 1 ? offer.items[0].path[0] : `${offer.items.length}`;
-      this.notice = { kind: "fileError", name, error };
+      if (!controller.signal.aborted && this.downloadAbort === controller) {
+        const error = typeof e === "string" ? (e as FileError) : "io";
+        const name = offer.items.length === 1 ? offer.items[0].path[0] : String(offer.items.length);
+        this.notice = { kind: "fileError", name, error };
+      }
+      return false;
     } finally {
-      this.download = null;
-      this.emit();
+      if (this.downloadAbort === controller) {
+        this.downloadAbort = null;
+        this.download = null;
+        this.emit();
+      }
     }
+  }
+
+  cancelDownload() {
+    if (!this.download || !this.downloadAbort) return;
+    this.download = { ...this.download, canceling: true };
+    this.downloadAbort.abort();
+    this.emit();
+  }
+
+  /** A lost or revoked session must not keep a pending file picker or download alive. */
+  private clearFileTransfers() {
+    this.fileTransferEpoch++;
+    this.downloadAbort?.abort();
+    this.downloadAbort = null;
+    this.download = null;
+    this.remoteFiles = null;
   }
 
   /** 不要对方复制的文件了（关掉下载的提示） */

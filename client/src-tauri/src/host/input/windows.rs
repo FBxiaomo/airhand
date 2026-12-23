@@ -545,6 +545,68 @@ mod tests {
     }
 
     #[test]
+    fn desktop_shortcuts_encode_physical_keys_and_pair_releases() {
+        let mut out = Shared::new(false, |_| unreachable!());
+        let mut own = HashSet::new();
+        for sequence in [
+            [("AltLeft", 0x38, false), ("Tab", 0x0f, false)],
+            [("MetaLeft", 0x5b, true), ("KeyD", 0x20, false)],
+            [("MetaRight", 0x5c, true), ("KeyE", 0x12, false)],
+            [("AltRight", 0x38, true), ("Tab", 0x0f, false)],
+        ] {
+            for ((code, scan, extended), down) in sequence
+                .into_iter()
+                .map(|k| (k, true))
+                .chain(sequence.into_iter().rev().map(|k| (k, false)))
+            {
+                let input = out.key(&mut own, code, down, None, false).unwrap();
+                assert_eq!(input.r#type, INPUT_KEYBOARD);
+                let key = unsafe { input.Anonymous.ki };
+                assert_eq!((key.wVk.0, key.wScan, key.dwExtraInfo), (0, scan, INJECTED));
+                assert!(key.dwFlags.contains(KEYEVENTF_SCANCODE));
+                assert_eq!(key.dwFlags.contains(KEYEVENTF_EXTENDEDKEY), extended);
+                assert_eq!(key.dwFlags.contains(KEYEVENTF_KEYUP), !down);
+            }
+            assert!(own.is_empty() && out.held.is_empty());
+        }
+    }
+
+    #[test]
+    fn desktop_disconnect_releases_held_meta_and_mouse_without_duplicate_up() {
+        let mut out = Shared::new(false, |_| unreachable!());
+        let mut own = HashSet::new();
+        let mut batch = Vec::new();
+        let meta = Control::Key(keymap::lookup("MetaRight").unwrap());
+        let back = Control::Button(MouseButton::Back);
+
+        assert!(out.change(&mut own, meta, true, false).is_some());
+        let repeat = out.change(&mut own, meta, true, false).unwrap();
+        assert!(
+            !unsafe { repeat.Anonymous.ki }
+                .dwFlags
+                .contains(KEYEVENTF_KEYUP)
+        );
+        assert!(out.change(&mut own, back, true, false).is_some());
+
+        release(&mut out, &mut own, &mut batch);
+        assert_eq!(batch.len(), 2);
+        assert!(batch.iter().any(|input| input.r#type == INPUT_KEYBOARD && {
+            let key = unsafe { input.Anonymous.ki };
+            key.wScan == 0x5c
+                && key
+                    .dwFlags
+                    .contains(KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY)
+        }));
+        assert!(batch.iter().any(|input| input.r#type == INPUT_MOUSE && {
+            let mouse = unsafe { input.Anonymous.mi };
+            mouse.dwFlags.contains(MOUSEEVENTF_XUP) && mouse.mouseData == 1
+        }));
+        assert!(own.is_empty() && out.held.is_empty());
+        assert!(out.change(&mut own, meta, false, false).is_none());
+        assert!(out.change(&mut own, back, false, false).is_none());
+    }
+
+    #[test]
     fn caps_sync_tracks_real_changes_but_does_not_repeat_in_flight_taps() {
         let mut out = Shared::new(false, |_| unreachable!());
         let mut own = HashSet::new();

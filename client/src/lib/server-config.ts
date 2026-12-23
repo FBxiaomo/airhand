@@ -28,3 +28,18 @@ export function normalizeFingerprint(value: string): string | null {
   const hex = value.replace(/[:\s]/g, "").toLowerCase();
   return hex.length === 0 || hex.length === 64 ? hex : null;
 }
+
+/** Manual import of the exact LAN relay console line. No trust or save side effects. */
+export function parseLanSetup(value: string): { server: string; fingerprint: string } | null {
+  const match = /^airhand-lan-v1 ([0-9]{1,3}(?:\.[0-9]{1,3}){3}):([0-9]{1,5}) ([a-fA-F0-9]{64})$/.exec(value.trim());
+  if (!match) return null;
+  const parts = match[1]!.split(".");
+  const octets = parts.map(Number);
+  if (!octets.every((o, i) => o >= 0 && o <= 255 && String(o) === parts[i])) return null;
+  const [a, b] = octets;
+  if (!(a === 10 || (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 168))) return null;
+  const port = Number(match[2]);
+  if (port < 1 || port > 65535 || String(port) !== match[2]) return null;
+  const server = match[1] + ":" + match[2];
+  return { server, fingerprint: match[3]!.toLowerCase() };
+}

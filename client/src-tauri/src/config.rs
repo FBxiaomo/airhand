@@ -233,6 +233,9 @@ pub struct Settings {
     pub vaapi_device: Option<String>,
     /// 服务器分配的控制码和加密过的密钥（`[code]`），用 [`Settings::code`] 解开
     saved_code: Option<(i64, String)>,
+    /// Separate encrypted reclaim grants, bound to the actual TLS relay identity.
+    relay_codes: Vec<(RelayCodeScope, i64, String)>,
+    scoped_codes: bool,
 }
 
 impl Default for Settings {
@@ -272,6 +275,8 @@ impl Default for Settings {
             #[cfg(target_os = "linux")]
             vaapi_device: None,
             saved_code: None,
+            relay_codes: Vec::new(),
+            scoped_codes: false,
         }
     }
 }
@@ -280,8 +285,20 @@ impl Settings {
     /// 保存的控制码和取回它用的密钥。密钥只有保存它的账户（安装版是服务里的被控端，SYSTEM）解得开，
     /// 解不开（例如配置文件是从别的电脑拷来的）时返回 `None`：让服务器重新分配一个
     pub fn code(&self) -> Option<Reclaim> {
+        if self.scoped_codes {
+            return None;
+        }
         let (code, secret) = self.saved_code.as_ref()?;
-        match (u32::try_from(*code), secret::open(secret)) {
+        Self::open_code(*code, secret)
+    }
+
+    pub fn relay_code(&self, scope: &RelayCodeScope) -> Option<Reclaim> {
+        let (_, code, secret) = self.relay_codes.iter().find(|(key, _, _)| key == scope)?;
+        Self::open_code(*code, secret)
+    }
+
+    fn open_code(code: i64, secret: &str) -> Option<Reclaim> {
+        match (u32::try_from(code), secret::open(secret)) {
             (Ok(code), Ok(secret)) => Some(Reclaim { code, secret }),
             (_, Err(e)) => {
                 warn!("can't use the saved control code ({e:#}), getting a new one");
@@ -486,6 +503,29 @@ fn parse(text: &str) -> Result<Settings> {
         if let (Some(code), Some(secret)) = (code, secret) {
             s.saved_code = Some((code, secret.to_string()));
         }
+        // The migration marker also matters when the last scoped entry was released.
+        s.scoped_codes =
+            t.contains_key("relay") || t.get("scoped").and_then(Item::as_bool) == Some(true);
+        if let Some(entries) = t.get("relay").and_then(Item::as_array_of_tables) {
+            for entry in entries.iter() {
+                let Some((scope, code, secret)) = (|| {
+                    let scope = RelayCodeScope::new(
+                        entry.get("server")?.as_str()?,
+                        entry.get("fingerprint")?.as_str()?,
+                    )?;
+                    Some((
+                        scope,
+                        entry.get("code")?.as_integer()?,
+                        entry.get("secret")?.as_str()?.to_string(),
+                    ))
+                })() else {
+                    continue;
+                };
+                if !s.relay_codes.iter().any(|(key, _, _)| key == &scope) {
+                    s.relay_codes.push((scope, code, secret));
+                }
+            }
+        }
     }
     Ok(s)
 }
@@ -665,6 +705,78 @@ impl ServerChoice {
                 Trust::Pinned(fp) => format_fingerprint(fp),
                 Trust::FirstUse(_) => String::new(),
             },
+        }
+    }
+}
+
+/// Reclaim secrets belong to one relay address AND its verified certificate,
+/// never just the currently selected server or its six-digit code.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct RelayCodeScope {
+    server: String,
+    fingerprint: String,
+}
+
+impl RelayCodeScope {
+    fn new(server: &str, fingerprint: &str) -> Option<Self> {
+        check_server(server.trim()).ok()?;
+        let fp = parse_fingerprint(fingerprint).ok()??;
+        Some(Self {
+            server: server.trim().to_ascii_lowercase(),
+            fingerprint: format_fingerprint(&fp),
+        })
+    }
+
+    pub fn of(link: &LinkConfig) -> Option<Self> {
+        let fp = match &link.trust {
+            Trust::Pinned(fp) => *fp,
+            Trust::FirstUse(store) => store.load(&link.server)?,
+        };
+        Self::new(&link.server, &format_fingerprint(&fp))
+    }
+}
+
+/// Keep the certificate trust decision stable for one host connection loop,
+/// including automatic reconnects. Settings changes create a fresh loop.
+/// A mutable backing trust store must not make an old reclaim grant travel
+/// to a newly trusted certificate midway through a loop.
+pub fn freeze_host_relay(link: Arc<LinkConfig>) -> Arc<LinkConfig> {
+    let Trust::FirstUse(store) = &link.trust else {
+        return link;
+    };
+    let mut scoped = (*link).clone();
+    scoped.trust = match store.load(&link.server) {
+        Some(fp) => Trust::Pinned(fp),
+        None => Trust::FirstUse(Arc::new(HostRelayTrust {
+            remembered: Mutex::new(None),
+            backing: store.clone(),
+        })),
+    };
+    Arc::new(scoped)
+}
+
+struct HostRelayTrust {
+    remembered: Mutex<Option<[u8; 32]>>,
+    backing: Arc<dyn TrustStore>,
+}
+
+impl TrustStore for HostRelayTrust {
+    fn load(&self, _server: &str) -> Option<[u8; 32]> {
+        *self.remembered.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn save(&self, server: &str, fp: [u8; 32]) {
+        let first = {
+            let mut remembered = self.remembered.lock().unwrap_or_else(|e| e.into_inner());
+            if remembered.is_some() {
+                false
+            } else {
+                *remembered = Some(fp);
+                true
+            }
+        };
+        if first {
+            self.backing.save(server, fp);
         }
     }
 }
@@ -1414,7 +1526,60 @@ pub fn freeze() {
     FROZEN.store(true, std::sync::atomic::Ordering::Release);
 }
 
-/// 保存服务器分配的控制码；`None` 表示放弃了原来的控制码（下次启动时重新分配）
+/// Save only this relay's grant (or remove only this relay's old grant).
+/// Retire the unscoped legacy record on the first migration/write; never
+/// transmit it to a different relay on later switches or restarts.
+pub fn save_relay_code(scope: Option<&RelayCodeScope>, code: Option<Reclaim>) -> Result<()> {
+    edit(|doc| put_relay_code(doc, scope, code))
+}
+
+fn put_relay_code(
+    doc: &mut DocumentMut,
+    scope: Option<&RelayCodeScope>,
+    code: Option<Reclaim>,
+) -> Result<()> {
+    let table = doc
+        .entry("code")
+        .or_insert(toml_edit::table())
+        .as_table_mut()
+        .ok_or_else(|| anyhow::anyhow!("invalid control code table"))?;
+    table["scoped"] = toml_edit::value(true);
+    table.remove("code");
+    table.remove("secret");
+    let Some(scope) = scope else { return Ok(()) };
+    let entries = table
+        .entry("relay")
+        .or_insert(toml_edit::Item::ArrayOfTables(
+            toml_edit::ArrayOfTables::new(),
+        ))
+        .as_array_of_tables_mut()
+        .ok_or_else(|| anyhow::anyhow!("invalid relay control code entries"))?;
+    let matches = |entry: &toml_edit::Table| {
+        entry
+            .get("server")
+            .and_then(Item::as_str)
+            .and_then(|server| RelayCodeScope::new(server, entry.get("fingerprint")?.as_str()?))
+            .as_ref()
+            == Some(scope)
+    };
+    loop {
+        let index = entries.iter().position(matches);
+        let Some(index) = index else { break };
+        entries.remove(index);
+    }
+    if let Some(r) = code {
+        let mut entry = toml_edit::Table::new();
+        entry["server"] = toml_edit::value(&scope.server);
+        entry["fingerprint"] = toml_edit::value(&scope.fingerprint);
+        entry["code"] = toml_edit::value(i64::from(r.code));
+        entry["secret"] = toml_edit::value(secret::seal(&r.secret)?);
+        entries.push(entry);
+    }
+    Ok(())
+}
+
+/// Legacy writer used only by existing migration/config tests.
+#[cfg(test)]
 pub fn save_code(code: Option<Reclaim>) -> Result<()> {
     edit(|doc| {
         let table = doc
@@ -2914,6 +3079,58 @@ mod tests {
         put_devices(&mut doc, &[]);
         assert!(!doc.to_string().contains("[[device]]"));
         assert!(doc.to_string().contains("[code]"));
+    }
+
+    #[test]
+    fn host_relay_trust_is_stable_until_settings_change() {
+        let backing = Arc::new(MemoryTrust::default());
+        let mut source = LinkConfig::new("a.example:4433", "", "host", "windows").unwrap();
+        source.trust = Trust::FirstUse(backing.clone());
+        let source = Arc::new(source);
+        let first = freeze_host_relay(source.clone());
+        assert_eq!(RelayCodeScope::of(&first), None);
+        let Trust::FirstUse(store) = &first.trust else {
+            panic!("expected first use")
+        };
+        store.save(&first.server, [1; 32]);
+        let original = RelayCodeScope::of(&first).unwrap();
+        backing.save(&first.server, [2; 32]);
+        assert_eq!(RelayCodeScope::of(&first), Some(original.clone()));
+        let next = freeze_host_relay(source);
+        assert_ne!(RelayCodeScope::of(&next), Some(original));
+    }
+
+    #[test]
+    fn relay_codes_are_scoped_and_survive_regeneration() {
+        let a = RelayCodeScope::new("A.example:4433", &"11".repeat(32)).unwrap();
+        let same = RelayCodeScope::new("a.example:4433", &"11".repeat(32)).unwrap();
+        let b = RelayCodeScope::new("b.example:4433", &"22".repeat(32)).unwrap();
+        let replaced = RelayCodeScope::new("a.example:4433", &"33".repeat(32)).unwrap();
+        let one = Reclaim {
+            code: 123456,
+            secret: [1; 16],
+        };
+        let two = Reclaim {
+            code: 654321,
+            secret: [2; 16],
+        };
+        let mut doc: DocumentMut = template().parse().unwrap();
+        put_relay_code(&mut doc, Some(&a), Some(one)).unwrap();
+        put_relay_code(&mut doc, Some(&b), Some(two)).unwrap();
+        let saved = parse(&doc.to_string()).unwrap();
+        assert_eq!(saved.relay_code(&same), Some(one));
+        assert_eq!(saved.relay_code(&b), Some(two));
+        assert_eq!(saved.relay_code(&replaced), None);
+        assert_eq!(saved.code(), None);
+        let recovered = regenerate(Some(&doc.to_string())).unwrap().to_string();
+        let restored = parse(&recovered).unwrap();
+        assert_eq!(restored.relay_code(&a), Some(one));
+        assert_eq!(restored.relay_code(&b), Some(two));
+        put_relay_code(&mut doc, Some(&b), None).unwrap();
+        let released = parse(&doc.to_string()).unwrap();
+        assert_eq!(released.relay_code(&a), Some(one));
+        assert_eq!(released.relay_code(&b), None);
+        assert_eq!(released.code(), None);
     }
 
     /// 文件被删掉后重新生成：服务器设置、控制码、开机自动启动、我的设备接着用

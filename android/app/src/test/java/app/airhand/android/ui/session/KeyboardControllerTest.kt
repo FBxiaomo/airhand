@@ -153,4 +153,53 @@ class KeyboardControllerTest {
         kb.keyUp("ControlLeft")
         assertEquals(listOf("MetaLeft↓", "KeyW↓", "KeyW↑", "MetaLeft↑"), sent)
     }
+
+    @Test
+    fun standaloneWinAndAltTabSendFullPhysicalSequences() {
+        kb.keyDown("MetaLeft", KeyEvent.META_META_ON)
+        kb.keyUp("MetaLeft")
+        kb.keyDown("AltLeft", KeyEvent.META_ALT_ON)
+        kb.keyDown("Tab", KeyEvent.META_ALT_ON)
+        kb.keyDown("Tab", KeyEvent.META_ALT_ON)
+        kb.keyUp("Tab")
+        kb.keyUp("AltLeft")
+        assertEquals(listOf("MetaLeft↓", "MetaLeft↑", "AltLeft↓", "Tab↓", "Tab↓", "Tab↑", "AltLeft↑"), sent)
+    }
+
+    @Test
+    fun repeatsDoNotDropAnAlreadyHeldKeyWhenMetaStateChanges() {
+        kb.keyDown("KeyA")
+        kb.keyDown("KeyA", KeyEvent.META_ALT_ON)
+        kb.keyUp("KeyA")
+        assertEquals(listOf("KeyA↓", "KeyA↓", "KeyA↑"), sent)
+    }
+
+    @Test
+    fun missingRightHandModifierUsesRightSide() {
+        kb.keyDown("Tab", KeyEvent.META_ALT_RIGHT_ON)
+        kb.keyUp("Tab")
+        assertEquals(listOf("AltRight↓", "Tab↓", "Tab↑", "AltRight↑"), sent)
+    }
+
+    @Test
+    fun menuChordDoesNotReleasePhysicallyHeldModifier() {
+        kb.keyDown("ControlLeft", KeyEvent.META_CTRL_ON)
+        kb.chord(listOf("ControlLeft", "KeyS"))
+        kb.keyUp("ControlLeft")
+        assertEquals(listOf("ControlLeft↓", "KeyS↓", "KeyS↑", "ControlLeft↑"), sent)
+    }
+
+    @Test
+    fun menuChordWithHeldMainKeyDoesNotSendOnlyItsModifier() {
+        kb.keyDown("KeyD")
+        kb.chord(listOf("MetaLeft", "KeyD"))
+        kb.keyUp("KeyD")
+        assertEquals(listOf("KeyD↓", "KeyD↑"), sent)
+    }
+
+    @Test
+    fun duplicateQuickTapCodesAreSentOnlyOnce() {
+        kb.chord(listOf("AltLeft", "Tab", "Tab"))
+        assertEquals(listOf("AltLeft↓", "Tab↓", "Tab↑", "AltLeft↑"), sent)
+    }
 }

@@ -2514,3 +2514,26 @@ test("对方电脑被标记成 Windows To Go 的提示：不盖住别的提示�
   other.onEvent({ type: "notice", notice: { kind: "windowsToGo" } });
   assert.equal(other.notice?.kind, "noDisplays");
 });
+
+test("file transfer eligibility and stale offer acknowledgement follow the authorization epoch", async () => {
+  const { session: s, sandbox } = sessionHarness();
+  Object.assign(s, { sid: 7, state: "live", mode: "desktop", clipboardSync: true, fileTransferEpoch: 0 });
+  let resolve!: () => void;
+  sandbox.api.offerFiles = () => new Promise<void>((r) => { resolve = r; });
+  assert.equal(s.canTransferFiles, true);
+  const offered = s.offerSelectedFiles({});
+  s.setClipboardSync(false);
+  assert.equal(s.canTransferFiles, false);
+  assert.equal(s.fileTransferEpoch, 1);
+  s.setClipboardSync(true);
+  assert.equal(s.canTransferFiles, true);
+  resolve();
+  assert.equal(await offered, false, "a late acknowledgement must not validate a revoked offer");
+  s.mode = "viewOnly";
+  assert.equal(s.canTransferFiles, false);
+  s.mode = "application";
+  assert.equal(s.canTransferFiles, false);
+  s.mode = "desktop";
+  s.state = "reconnecting";
+  assert.equal(s.canTransferFiles, false);
+});

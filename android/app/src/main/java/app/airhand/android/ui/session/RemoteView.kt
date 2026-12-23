@@ -33,6 +33,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import app.airhand.android.controller.CursorState
 import app.airhand.android.controller.Input
+import app.airhand.android.controller.KeyMap
 import app.airhand.android.controller.PadState
 import app.airhand.android.data.GameLayout
 import app.airhand.android.data.GameStick
@@ -78,6 +79,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
          */
         fun onScreenPad(state: PadState?, rumble: Boolean)
         val keyboard: KeyboardController
+        fun canSendKeyboardInput(): Boolean
     }
 
     private val surfaceView = SurfaceView(context)
@@ -104,7 +106,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
                 game.releaseAll()
                 host.keyboard.releaseKeys()
                 imeBypass.clear()
-                mouseButtons = 0
+                releaseMouseButtons()
                 hiddenWhilePressed = false
                 showCursor = false
             }
@@ -201,6 +203,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
             if (v != null) {
                 game.releaseAll()
                 gestures.cancel()
+                releaseMouseButtons()
                 freeIds.clear()
             }
             updateCapture()
@@ -480,7 +483,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     /** 发相对移动：被控端的光标隐藏了（按着键时见 [hiddenWhilePressed]），或者打开了锁定鼠标。按键变了也要调用 */
     private fun updateRelative() {
-        val pressed = mouseButtons != 0 || gestures.pressing || game.holdsMouse
+        val pressed = mouseButtons.pressed || gestures.pressing || game.holdsMouse
         val held = pressed && (hiddenWhilePressed || !cursor.visible)
         if (held != hiddenWhilePressed) {
             hiddenWhilePressed = held
@@ -539,7 +542,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     }
 
     override fun onCapturedPointerEvent(e: MotionEvent): Boolean {
-        if (!interactive) return false
+        if (!interactive || editor != null || !hasWindowFocus()) return false
         if (touchpadScroll(e)) return true
         if (e.actionMasked == MotionEvent.ACTION_SCROLL) {
             scroll(e)
@@ -622,7 +625,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     // ───────────────────────────── 触摸 / 鼠标 ─────────────────────────────
 
-    private var mouseButtons = 0
+    private val mouseButtons = MouseButtons()
 
     /** 被系统改成单指滑动的外接鼠标滚轮（[SwipeWheel]）；编辑方案时和真的滚轮一样不发 */
     private val swipeWheel = SwipeWheel(SwipeWheel.NOTCH_DP * density) { h, v, t ->
@@ -800,6 +803,13 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
                 moveMouse(e)
                 return true
             }
+            // Android delivers explicit button edges through generic motion, not touch.
+            MotionEvent.ACTION_BUTTON_PRESS, MotionEvent.ACTION_BUTTON_RELEASE -> {
+                if (!e.isFromSource(InputDevice.SOURCE_MOUSE)) return super.onGenericMotionEvent(e)
+                if (!gestures.relative) moveMouse(e)
+                mouseButtons(e)
+                return true
+            }
             MotionEvent.ACTION_SCROLL -> {
                 scroll(e)
                 return true
@@ -893,16 +903,21 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     /** 鼠标按键变了：发按下 / 松开 */
     private fun mouseButtons(e: MotionEvent) {
-        val now = if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) 0 else e.buttonState
-        val changed = now xor mouseButtons
-        val events = ArrayList<Any>()
-        for ((bit, name) in MOUSE_BUTTONS) {
-            if (changed and bit != 0) events += Input.button(name, now and bit != 0)
-        }
-        mouseButtons = now
-        if (events.isNotEmpty()) host.onInput(events, true)
-        // 松开最后一个键（照上面的方式发出去之后）：按着键期间光标出现了的，现在改回发位置
-        if (changed != 0) updateRelative()
+        val action = e.actionMasked
+        val actionButton = if (action == MotionEvent.ACTION_BUTTON_PRESS || action == MotionEvent.ACTION_BUTTON_RELEASE) e.actionButton else 0
+        val changes = mouseButtons.update(action, e.buttonState, actionButton)
+        if (changes.isEmpty()) return
+        host.onInput(changes.map { Input.button(it.name, it.down) }, true)
+        // 松开最后一个键之后，恢复绝对位置或保持设置要求的相对模式。
+        updateRelative()
+    }
+
+    /** 失焦 / 停止控制会丢失抬起事件。只释放物理鼠标，不干扰键盘和触摸。 */
+    private fun releaseMouseButtons() {
+        val changes = mouseButtons.release()
+        if (changes.isNotEmpty()) host.onInput(changes.map { Input.button(it.name, it.down) }, true)
+        fracX = 0f
+        fracY = 0f
     }
 
     // ───────────────────────────── 键盘 ─────────────────────────────
@@ -939,22 +954,24 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
             showPending = false
             post { doShowKeyboard() }
         }
-        // 拿到焦点才能抓住鼠标（失去焦点时系统自己会放开）
-        updateCapture()
         // 菜单、通知栏、切到后台：游戏按键按着的都松开（手指的抬起不一定会送到这里），切换着的也松开，
         // 不然角色会一直走下去；外接键盘按着的键也一样
         if (!hasWindowFocus) {
             smooth.cancel()
             game.releaseAll()
+            releaseMouseButtons()
             host.keyboard.releaseKeys()
             imeBypass.clear()
         }
+        // 拿到焦点才能抓住鼠标（失去焦点时系统自己会放开）
+        updateRelative()
     }
 
     override fun onDetachedFromWindow() {
         smooth.cancel()
         gestures.cancel()
         game.releaseAll()
+        releaseMouseButtons()
         super.onDetachedFromWindow()
     }
 
@@ -970,10 +987,19 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
      * 返回、音量键等留给本机；电视上、编辑游戏按键时不发。返回是否发了
      */
     fun hardwareKey(e: KeyEvent, fromAccessibility: Boolean = false): Boolean {
-        if (!interactive || editor != null || !hasWindowFocus() || e.keyCode in LOCAL_KEYS) return false
-        if (!fromAccessibility && e.device?.isVirtual != false) return false
+        if (!interactive || editor != null || !hasWindowFocus() || !host.canSendKeyboardInput() || isLocalKey(e)) return false
+        if (!fromAccessibility && e.device?.isVirtual != false &&
+            !(e.scanCode in 125..126 && e.isFromSource(InputDevice.SOURCE_KEYBOARD) && KeyMap.isMetaKey(e))) return false
         return host.keyboard.key(e)
     }
+
+    /** Called also on connection/access changes, not just window focus loss. */
+    fun releaseHardwareKeys() {
+        host.keyboard.releaseKeys()
+        imeBypass.clear()
+    }
+
+    private fun isLocalKey(e: KeyEvent): Boolean = e.keyCode in LOCAL_KEYS && !KeyMap.isMetaKey(e)
 
     /** 外接键盘在输入法之前发的按键 */
     private val imeBypass = ImeBypass()
@@ -982,8 +1008,8 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
         val down = event.action == KeyEvent.ACTION_DOWN
         if (!down && event.action != KeyEvent.ACTION_UP) return super.onKeyPreIme(keyCode, event)
-        val shortcut = event.isCtrlPressed || event.isMetaPressed || keyCode in SHORTCUT_MODIFIERS
-        if (imeBypass.early(keyCode, down, shortcut) && hardwareKey(event)) {
+        val shortcut = KeyMap.isShortcut(event)
+        if (imeBypass.early(keyCode, down, shortcut, event.repeatCount) && hardwareKey(event)) {
             if (down) imeBypass.sent(keyCode, event.repeatCount)
             return true
         }
@@ -992,34 +1018,23 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     /** 外接键盘（连上之前、断线时）和软键盘发来的按键：原样发过去（返回、音量键留给本机） */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
-        if (interactive && passKey(event)) host.keyboard.key(event) else super.onKeyDown(keyCode, event)
+        if (interactive && host.canSendKeyboardInput() && passKey(event)) host.keyboard.key(event) else super.onKeyDown(keyCode, event)
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        if (interactive && passKey(event)) host.keyboard.key(event) else super.onKeyUp(keyCode, event)
+        if (interactive && host.canSendKeyboardInput() && passKey(event)) host.keyboard.key(event) else super.onKeyUp(keyCode, event)
 
     private fun passKey(e: KeyEvent): Boolean {
-        if (e.keyCode in LOCAL_KEYS) return false
+        if (isLocalKey(e)) return false
         return e.device?.isVirtual == false || keyboardWanted
     }
 
     companion object {
         const val MAX_ZOOM = 5f
-        private val MOUSE_BUTTONS = listOf(
-            MotionEvent.BUTTON_PRIMARY to Input.LEFT,
-            MotionEvent.BUTTON_SECONDARY to Input.RIGHT,
-            MotionEvent.BUTTON_TERTIARY to Input.MIDDLE,
-            MotionEvent.BUTTON_BACK to Input.BACK,
-            MotionEvent.BUTTON_FORWARD to Input.FORWARD,
-        )
         private val LOCAL_KEYS = setOf(
             KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE,
             KeyEvent.KEYCODE_POWER, KeyEvent.KEYCODE_HOME, KeyEvent.KEYCODE_APP_SWITCH,
         )
 
-        /** 在输入法之前发的修饰键（见 [onKeyPreIme]） */
-        private val SHORTCUT_MODIFIERS = setOf(
-            KeyEvent.KEYCODE_CTRL_LEFT, KeyEvent.KEYCODE_CTRL_RIGHT, KeyEvent.KEYCODE_META_LEFT, KeyEvent.KEYCODE_META_RIGHT,
-        )
     }
 }
 

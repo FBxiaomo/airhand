@@ -274,6 +274,7 @@ pub enum Call {
     /// 控制台这边复制了文件（用户选中的那几项）：公告给被控端（见模块说明的"剪贴板里的文件"）
     OfferFiles {
         sid: u32,
+        provider: u32,
         items: Vec<FileEntry>,
     },
     /// 回答服务的 `fileList`
@@ -354,11 +355,13 @@ pub enum Out<'a> {
     /// 被控端要控制台这边复制的文件：列出目录（答 `fileListed`）
     FileList {
         req: u32,
+        provider: u32,
         path: Vec<String>,
     },
     /// 读一块（答二进制的 `3u8 | req | 错误 | 数据`）
     FileRead {
         req: u32,
+        provider: u32,
         path: Vec<String>,
         offset: u64,
         len: u32,
@@ -684,6 +687,7 @@ impl LocalLink {
 /// 控制台这边复制的文件（网页版：在浏览器里）：被控端来取时问控制台
 struct ConsoleFiles {
     link: Arc<LocalLink>,
+    provider: u32,
     items: Vec<FileEntry>,
     /// 列过的（打开时要它的大小、修改时间）：完整路径 → 样子
     known: Mutex<HashMap<Vec<String>, FileEntry>>,
@@ -696,7 +700,7 @@ impl Provider for ConsoleFiles {
 
     fn read_dir(&self, path: &[String]) -> Result<Vec<FileEntry>, FileError> {
         let p = path.to_vec();
-        let got = self.link.call(|req| Out::FileList { req, path: p });
+        let got = self.link.call(|req| Out::FileList { req, provider: self.provider, path: p });
         let entries = match got {
             Some(Reply::Listed(r)) => r?,
             _ => return Err(FileError::Closed),
@@ -722,6 +726,7 @@ impl Provider for ConsoleFiles {
         .ok_or(FileError::NotFound)?;
         let reader = ConsoleReader {
             link: self.link.clone(),
+            provider: self.provider,
             path: path.to_vec(),
             pos: offset,
             size: entry.size,
@@ -739,6 +744,7 @@ impl Provider for ConsoleFiles {
 /// 控制台这边的一个文件
 struct ConsoleReader {
     link: Arc<LocalLink>,
+    provider: u32,
     path: Vec<String>,
     pos: u64,
     size: u64,
@@ -755,6 +761,7 @@ impl std::io::Read for ConsoleReader {
         let (path, offset) = (self.path.clone(), self.pos);
         let got = self.link.call(|req| Out::FileRead {
             req,
+            provider: self.provider,
             path,
             offset,
             len,
@@ -874,9 +881,10 @@ impl Console {
                 return;
             }
             Call::Ping => Ok(Value::Null),
-            Call::OfferFiles { sid, items } => {
+            Call::OfferFiles { sid, provider, items } => {
                 let files = ConsoleFiles {
                     link: self.local.clone(),
+                    provider,
                     items,
                     known: Mutex::default(),
                 };
@@ -1069,6 +1077,7 @@ mod tests {
         };
         let files = Arc::new(ConsoleFiles {
             link: link.clone(),
+            provider: 42,
             items: vec![item(&["d"], FileKind::Dir, 0)],
             known: Mutex::default(),
         });
@@ -1091,6 +1100,7 @@ mod tests {
         };
         let m = next(&mut rx);
         assert_eq!(m["type"], "fileList");
+        assert_eq!(m["provider"], 42);
         assert_eq!(m["path"], json!(["d"]));
         let req: Request = serde_json::from_value(json!({
             "cmd": "fileListed", "req": m["req"],
@@ -1105,6 +1115,7 @@ mod tests {
         };
         link.reply(r, Reply::Listed(Ok(entries)));
         let m = next(&mut rx);
+        assert_eq!(m["provider"], 42);
         assert_eq!(
             (m["type"].as_str(), m["offset"].as_u64(), m["len"].as_u64()),
             (Some("fileRead"), Some(1), Some(4))

@@ -1,5 +1,5 @@
 import type { Codec, QualitySettings } from "./api";
-import { t } from "./i18n";
+import { t } from "./i18n.ts";
 
 export type PresetId = "saver" | "balanced" | "smooth" | "hd" | "native";
 
@@ -34,7 +34,8 @@ export function matchPreset(s: QualitySettings): PresetId | null {
     (p) =>
       p.settings.fps === s.fps &&
       p.settings.bitrateKbps === s.bitrateKbps &&
-      p.settings.maxShort === s.maxShort,
+      p.settings.maxShort === s.maxShort &&
+      p.settings.adaptive === s.adaptive,
   );
   return p?.id ?? null;
 }

@@ -230,6 +230,8 @@ class RemoteSession(
     /** 安全码（连上之后才有）：对方屏幕上显示的是同一个，不一样就是中间有人 */
     val safety = MutableStateFlow<String?>(null)
 
+    private val fileOffers = FileOfferBinding()
+
     @Volatile
     private var handle = 0L
 
@@ -346,6 +348,7 @@ class RemoteSession(
                     attempts = 0
                     onConnected(h, ok)
                     val end = pump(h, ok.getInt("sid")) ?: break
+                    fileOffers.disconnected()
                     sid = -1
                     hostMute.value = null
                     extensionDisplay.update { it?.let { display -> ExtensionDisplay(display.size) } }
@@ -401,6 +404,7 @@ class RemoteSession(
             Log.e(TAG, "session thread failed", e)
             _phase.value = Phase.Failed(Problem("failed", e.toString()))
         } finally {
+            fileOffers.disconnected()
             stopAudio()
             client.release()
             if (closed) _phase.value = Phase.Closed
@@ -433,6 +437,7 @@ class RemoteSession(
     private fun onConnected(h: Long, ok: JSONObject) {
         handle = h
         sid = ok.getInt("sid")
+        fileOffers.connected(h, sid)
         _access.value = Access(viewOnly)
         // 光标的槽位是被控端为一个会话分配的：新的会话从头开始
         cursorSlots.clear()
@@ -717,6 +722,26 @@ class RemoteSession(
     /** 现在能不能把手机上的文件放进对方的剪贴板（连着） */
     fun canOfferFiles() = !viewOnly && handle != 0L && sid >= 0 && !closed && _phase.value == Phase.Live
 
+    private fun eligibleFileOfferTarget(target: FileOfferBinding.Target) =
+        app.session.value === this && canOfferFiles() && canSendInput() && !access.value.pending &&
+            handle == target.handle && sid == target.sid && client.handle() == target.handle
+
+    /** Capture exactly the connection the user chose before opening the document picker. */
+    internal fun captureFileOfferTarget(): FileOfferBinding.Target? = fileOffers.capture(::eligibleFileOfferTarget)
+
+    internal fun isFileOfferTarget(target: FileOfferBinding.Target) =
+        fileOffers.accepts(target, ::eligibleFileOfferTarget)
+
+    /** Always hand off to the captured native handle/session ID, never a later session or host. */
+    internal fun offerFiles(files: JSONArray, target: FileOfferBinding.Target): Boolean {
+        if (!isFileOfferTarget(target)) {
+            ClipFiles.closeFds(files)
+            return false
+        }
+        val cmd = JSONObject().put("cmd", "offerFiles").put("sid", target.sid).put("files", files)
+        return !Native.ctlCall(target.handle, cmd.toString()).contains("\"err\"")
+    }
+
     /**
      * 手机上分享给 Airhand 的文件（[ClipFiles.offer]）：放进对方的剪贴板。文件描述符不管成不成都归这里：
      * 交给 Rust 就由 Rust 关（出错时也是），没连着时在这里关。没放成返回 false
@@ -790,9 +815,13 @@ class RemoteSession(
 
     internal val surfaceFrames get() = decoder.surfaceFrames
 
+    /** 是否可发送输入；与 Android 控制端的无障碍捕获使用同一个条件。 */
+    fun canSendInput(): Boolean = !viewOnly && _phase.value == Phase.Live &&
+        (mode == Mode.CONTROL || (mode == Mode.EXTENSION && extensionDisplay.value?.state == ExtensionState.ON))
+
     /** 输入事件（触控、键盘）。`now=false` 的会和后面的鼠标移动合并 */
     fun input(events: List<Any>, now: Boolean = true) {
-        if (_phase.value != Phase.Live || (mode != Mode.CONTROL && extensionDisplay.value?.state != ExtensionState.ON)) return
+        if (!canSendInput()) return
         sender.send(events, now)
         if (events.any { (it as? JSONObject)?.optString("type") == "releaseAll" }) onReleaseAll?.invoke()
     }
@@ -1010,6 +1039,7 @@ class RemoteSession(
     fun close() {
         if (closed) return
         closed = true
+        fileOffers.disconnected()
         signal()
         val (h, s) = handle to sid
         sender.release()

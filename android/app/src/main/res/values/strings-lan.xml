@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="server_lan_paste_hint">Paste the complete LAN setup line from your trusted computer. Review the address and fingerprint before saving.</string>
+</resources>

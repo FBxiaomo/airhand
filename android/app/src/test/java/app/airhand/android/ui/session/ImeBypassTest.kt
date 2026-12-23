@@ -11,7 +11,7 @@ class ImeBypassTest {
 
     /** 模拟 RemoteView.onKeyPreIme：要提前的就当作已经发了 */
     private fun down(keyCode: Int, shortcut: Boolean, repeatCount: Int = 0): Boolean =
-        b.early(keyCode, true, shortcut).also { if (it) b.sent(keyCode, repeatCount) }
+        b.early(keyCode, true, shortcut, repeatCount).also { if (it) b.sent(keyCode, repeatCount) }
 
     private fun up(keyCode: Int): Boolean = b.early(keyCode, false, false)
 
@@ -36,7 +36,7 @@ class ImeBypassTest {
     fun repeatsDontMoveTheRelease() {
         assertFalse(down(KeyEvent.KEYCODE_A, false))
         assertTrue(down(KeyEvent.KEYCODE_CTRL_LEFT, true))
-        assertTrue(down(KeyEvent.KEYCODE_A, true, repeatCount = 3))
+        assertFalse(down(KeyEvent.KEYCODE_A, true, repeatCount = 3))
         assertFalse(up(KeyEvent.KEYCODE_A))
         assertTrue(up(KeyEvent.KEYCODE_CTRL_LEFT))
     }

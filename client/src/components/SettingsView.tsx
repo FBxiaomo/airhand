@@ -13,7 +13,7 @@ import { setLang, t, useLang, useT, type Lang, type MsgKey } from "../lib/i18n";
 import { problemText, updateProblemText } from "../lib/messages";
 import { localImage } from "../lib/local-image";
 import { OS } from "../lib/platform";
-import { normalizeFingerprint, validServer } from "../lib/server-config";
+import { normalizeFingerprint, parseLanSetup, validServer } from "../lib/server-config";
 import { serverStatus, store, useStore, type SettingsSection } from "../lib/store";
 import { THEMES, setThemePref, useResolvedTheme, useThemePref, type ThemePref } from "../lib/theme";
 import {
@@ -996,8 +996,16 @@ function ServerForm({ original, onCancel, onSaved }: {
           autoCapitalize="off"
           autoFocus={primary}
           disabled={busy || hostLocked}
-          onChange={(e) => setAddress(e.target.value)}
+          onChange={(e) => {
+            const value = e.target.value;
+            // Only the normal Add Server form can import a LAN line; edits to
+            // an existing or primary server remain explicit. Never auto-save.
+            const lan = !original ? parseLanSetup(value) : null;
+            setAddress(lan?.server ?? value);
+            if (lan) setFingerprint(lan.fingerprint);
+          }}
         />
+        {!original && <div className="field-hint">{t("server.lanPasteHint")}</div>}
         {address.trim() && !addressOk && <div id={`${addressId}-error`} className="field-error">{t(duplicate ? "server.duplicate" : "server.invalidAddress")}</div>}
         {hostLocked && <div className="field-hint">{t("server.hostLocked")}</div>}
       </div>

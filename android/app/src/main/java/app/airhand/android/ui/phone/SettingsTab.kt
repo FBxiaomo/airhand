@@ -99,6 +99,7 @@ import app.airhand.android.core.UpdateProblem
 import app.airhand.android.core.UpdateState
 import app.airhand.android.data.AppLanguage
 import app.airhand.android.core.RoutePolicy
+import app.airhand.android.data.LanSetup
 import app.airhand.android.data.Relay
 import app.airhand.android.data.Settings
 import app.airhand.android.data.TouchMode
@@ -703,11 +704,21 @@ private fun ServerDialog(settings: Settings, original: String?, onDismiss: () ->
                     label = { Text(stringResource(R.string.server_name)) }, singleLine = true,
                 )
                 OutlinedTextField(
-                    address, { address = it }, label = { Text(stringResource(R.string.server_address)) },
+                    address, { value ->
+                        // Only fill two fields in a new server form. Normal Save
+                        // and the existing duplicate/pin checks still apply.
+                        val lan = if (original == null) LanSetup.parse(value) else null
+                        address = lan?.server ?: value
+                        if (lan != null) fp = lan.fingerprint
+                    }, label = { Text(stringResource(R.string.server_address)) },
                     placeholder = { Text("relay.example.com:4433") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     readOnly = inUse, isError = addressError != null && address.isNotEmpty(),
                     supportingText = { Text(stringResource(addressError?.takeIf { address.isNotEmpty() } ?: R.string.server_address_hint)) },
+                )
+                if (original == null) Text(
+                    stringResource(R.string.server_lan_paste_hint),
+                    style = MaterialTheme.typography.bodySmall,
                 )
                 OutlinedTextField(
                     fp, { fp = it }, label = { Text(stringResource(R.string.server_fingerprint)) },

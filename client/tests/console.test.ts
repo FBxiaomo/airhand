@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { stripTypeScriptTypes } from "node:module";
 import { ACK_INTERVAL_MS, AckCoalescer, ackMessage } from "../src/lib/ack.ts";
 import { AvSync } from "../src/lib/avsync.ts";
+import { FILE_ERRORS } from "../src/lib/files.ts";
 import { validControlCode } from "../src/lib/connection-form.ts";
 import * as media from "../src/lib/media.ts";
 
@@ -27,7 +28,7 @@ function linkHarness() {
   const posted: any[] = [];
   let worker: any;
   const sandbox: any = {
-    console, JSON, performance, setTimeout, clearTimeout, validControlCode,
+    console, JSON, performance, setTimeout, clearTimeout, validControlCode, FILE_ERRORS,
     rivBackend: Promise.resolve(null),
     setInterval: () => 0, clearInterval,
     ConsoleWorker: class {
@@ -615,4 +616,49 @@ test("Worker：发不出去的积压太多就断开", () => {
   w.toWorker({ t: "send", text: "{}" });
   assert.deepEqual(ws.sent, []);
   assert.equal(ws.closed[0], 1013);
+});
+
+test("local file offers isolate identical names across sessions and revoke late provider replies", async () => {
+  const h = linkHarness();
+  await tick();
+  h.fromWorker({ t: "open" });
+  const offer = async (sid: number, value: number, deferred = false) => {
+    let release: ((data: Uint8Array) => void) | undefined;
+    const files = {
+      items: () => [{ path: ["same.txt"], kind: "file", size: 1, mtime: null }],
+      read: () => deferred ? new Promise<Uint8Array>((resolve) => { release = resolve; }) : Promise.resolve(new Uint8Array([value])),
+    };
+    const pending = h.link.offerFiles(sid, files);
+    const call = h.sent().at(-1);
+    assert.equal(call.sid, sid);
+    h.text({ type: "reply", id: call.id, ok: null });
+    await pending;
+    return { provider: call.provider, release: () => release?.(new Uint8Array([value])) };
+  };
+  const a = await offer(1, 11), b = await offer(2, 22);
+  assert.notEqual(a.provider, b.provider);
+  const request = (provider: number, req: number) => h.text({
+    type: "fileRead", provider, req, path: ["same.txt"], offset: 0, len: 1,
+  });
+  const body = () => [...new Uint8Array(h.posted.filter((x) => x.t === "binary").at(-1).data)].slice(9);
+  request(a.provider, 1); await tick(); assert.deepEqual(body(), [11]);
+  request(b.provider, 2); await tick(); assert.deepEqual(body(), [22]);
+  const pending = await offer(1, 33, true);
+  request(pending.provider, 3);
+  const off = h.link.command({ cmd: "clipboardSync", sid: 1, enabled: false });
+  const command = h.sent().at(-1);
+  h.text({ type: "reply", id: command.id, ok: null });
+  await off;
+  pending.release(); await tick();
+  assert.deepEqual(body(), []);
+  request(a.provider, 4); await tick(); assert.deepEqual(body(), []);
+  request(b.provider, 5); await tick(); assert.deepEqual(body(), [22]);
+  const stale = await offer(2, 44, true);
+  request(stale.provider, 6);
+  const count = h.posted.filter((x) => x.t === "binary").length;
+  h.fromWorker({ t: "closed" });
+  h.fromWorker({ t: "open" });
+  stale.release(); await tick();
+  assert.equal(h.posted.filter((x) => x.t === "binary").length, count);
+  h.link.dispose();
 });

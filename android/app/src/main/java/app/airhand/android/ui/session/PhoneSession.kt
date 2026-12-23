@@ -111,6 +111,8 @@ import app.airhand.android.core.SystemAction
 import app.airhand.android.data.Settings
 import app.airhand.android.data.SavedShortcut
 import app.airhand.android.data.ShortcutDefaults
+import app.airhand.android.data.ShortcutProfile
+import app.airhand.android.data.ShortcutProfiles
 import app.airhand.android.data.TouchMode
 import app.airhand.android.data.VirtualMouse
 import app.airhand.android.data.WheelMode
@@ -198,6 +200,7 @@ fun PhoneSession(
 
     var mode by remember(os) { mutableStateOf(initialMode(settings.touchMode, os)) }
     var menu by remember { mutableStateOf(false) }
+    val filePicker = rememberClipboardFilePicker(session) { menu = false }
     var menuAtEnd by rememberSaveable { mutableStateOf(true) }
     // 键盘换成了快捷键面板（控制电脑时）；关了键盘再打开是系统键盘
     var shortcutsOpen by remember { mutableStateOf(false) }
@@ -474,7 +477,7 @@ fun PhoneSession(
                 SessionPage.VIDEO -> VideoCategoryPage(session, settings, app::updateSettings)
                 SessionPage.AUDIO -> AudioPage(session)
                 SessionPage.DISPLAYS -> Displays(session, onDone = close)
-                SessionPage.CLIPBOARD -> ClipboardActions(session, onDone = close)
+                SessionPage.CLIPBOARD -> ClipboardActions(session, filePicker, onDone = close)
                 SessionPage.MOUSE_TOUCH -> MouseTouchCategoryPage(session, os, settings, mouse, app::updateSettings)
                 SessionPage.KEYBOARD -> KeyboardCategoryPage(
                     session, os, actions, settings, app::updateSettings,
@@ -724,7 +727,7 @@ private fun QuickControls(
             )
         }
     }
-    if (onFit != null) MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc), onFit)
+    if (onFit != null) MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc), onClick = onFit)
     val virtual by session.virtualDisplay.collectAsState()
     virtual?.let { VirtualDisplayRow(session, it) }
     if (privacy != null) Privacy(session, session.os)
@@ -854,21 +857,40 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
     if (!ShortcutDefaults.supports(os)) return
     val store = AirhandApp.instance.shortcuts
     val saved by store.flow.collectAsState()
-    val items = store.list(os, saved)
+    val profile = saved.profile(os)
+    val items = saved.list(os, profile)
     val context = LocalContext.current
-    val labels = remember(os) { ShortcutDefaults.forOs(os).associate { it.id to it.label } }
+    val labels = remember(os, profile) { ShortcutProfiles.presets(os, profile).associate { it.id to it.label } }
     fun defaultName(item: SavedShortcut): String? = labels[item.id]?.let { context.getString(it) }
     fun name(item: SavedShortcut): String = item.title ?: defaultName(item) ?: item.id
-    var editing by remember(os) { mutableStateOf(false) }
-    var selected by remember(os) { mutableStateOf<SavedShortcut?>(null) }
-    fun move(index: Int, by: Int) = store.save(os, items.toMutableList().apply { add(index + by, removeAt(index)) })
+    var editing by remember(os, profile) { mutableStateOf(false) }
+    var selected by remember(os, profile) { mutableStateOf<SavedShortcut?>(null) }
+    var resetting by remember(os, profile) { mutableStateOf(false) }
+    fun move(index: Int, by: Int) = store.save(os, profile, items.toMutableList().apply { add(index + by, removeAt(index)) })
 
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ShortcutProfile.entries.forEach { option ->
+            FilterChip(
+                selected = profile == option,
+                onClick = { store.select(os, option) },
+                label = { Text(stringResource(option.label), maxLines = 1) },
+            )
+        }
+    }
     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = { selected = SavedShortcut.custom() }) { Text(stringResource(R.string.shortcut_add)) }
         Spacer(Modifier.weight(1f))
+        if (editing) TextButton(onClick = { resetting = true }) { Text(stringResource(R.string.shortcut_profile_reset)) }
         TextButton(onClick = { editing = !editing }) {
             Text(stringResource(if (editing) R.string.shortcut_done else R.string.shortcut_edit))
         }
+    }
+    if (items.isEmpty()) {
+        Text(stringResource(R.string.shortcut_profile_empty), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
     }
     if (panel && !editing) {
         FlowRow(
@@ -896,8 +918,8 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
                 IconButton(onClick = { move(index, 1) }, enabled = index < items.lastIndex) {
                     Icon(Icons.Outlined.ArrowDownward, stringResource(R.string.shortcut_move_down))
                 }
-                if (item.custom) {
-                    IconButton(onClick = { store.save(os, items.filterNot { it.id == item.id }) }) {
+                if (item.custom || profile != ShortcutProfile.SYSTEM) {
+                    IconButton(onClick = { store.save(os, profile, items.filterNot { it.id == item.id }) }) {
                         Icon(Icons.Outlined.Delete, stringResource(R.string.delete))
                     }
                 } else {
@@ -905,6 +927,18 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
                 }
             }
         }
+    }
+    if (resetting) {
+        ConfirmDialog(
+            title = stringResource(R.string.shortcut_profile_reset),
+            text = stringResource(R.string.shortcut_profile_reset_confirmation, stringResource(profile.label)),
+            confirm = stringResource(R.string.shortcut_profile_reset),
+            onDismiss = { resetting = false },
+            onConfirm = {
+                store.reset(os, profile)
+                resetting = false
+            },
+        )
     }
     selected?.let { item ->
         ShortcutDialog(
@@ -914,7 +948,7 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
             defaultName = defaultName(item),
             onDismiss = { selected = null },
             onSave = { changed ->
-                store.save(os, if (items.any { it.id == changed.id }) items.map { if (it.id == changed.id) changed else it } else items + changed)
+                store.save(os, profile, if (items.any { it.id == changed.id }) items.map { if (it.id == changed.id) changed else it } else items + changed)
                 selected = null
             },
         )
@@ -975,7 +1009,7 @@ private fun ShortcutDialog(
                     val name = title.trim()
                     onSave(item.copy(title = name.takeUnless { it == defaultName }, codes = codes))
                 },
-                enabled = title.isNotBlank() && codes.isNotEmpty(),
+                enabled = title.isNotBlank() && SavedShortcut.validCodes(codes),
             ) { Text(stringResource(R.string.save)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } },
@@ -1208,15 +1242,13 @@ private fun KeyboardCategoryPage(
 
 /**
  * 外接键盘的 Win 键和组合键：Android 会在应用之前把 Win 键拿走，只有无障碍服务的按键过滤能先拿到。
- * 服务开着时自动生效；没开就引导去系统设置打开（同一个服务也被“共享本机”的远程操作用着）。
+ * 仅在可操作且聚焦的会话请求过滤；没开就引导去系统设置打开（同一个服务也被“共享本机”的远程操作用着）。
  */
 @Composable
 private fun ExternalKeyboardCapture() {
-    val ctx = LocalContext.current
     val connected by InputService.connected.collectAsState()
-    val enabled = connected || InputService.isEnabled(ctx)
     var guide by remember { mutableStateOf(false) }
-    if (enabled) {
+    if (connected) {
         Text(
             stringResource(R.string.hardware_keys_ready),
             style = MaterialTheme.typography.bodySmall,
@@ -1302,7 +1334,8 @@ private fun PercentSliderRow(label: String, value: Int, min: Int, max: Int, step
 }
 
 @Composable
-private fun ClipboardActions(session: RemoteSession, onDone: () -> Unit) {
+private fun ClipboardActions(session: RemoteSession, filePicker: ClipboardFilePickerState, onDone: () -> Unit) {
+    DisposableEffect(session) { onDispose { filePicker.onMenuHidden() } }
     val app = AirhandApp.instance
     val ctx = LocalContext.current
     fun withText(f: (String) -> Unit) {
@@ -1323,6 +1356,10 @@ private fun ClipboardActions(session: RemoteSession, onDone: () -> Unit) {
     MenuRow(stringResource(R.string.clipboard_type), stringResource(R.string.clipboard_type_desc)) {
         withText { session.typeText(it) }
     }
+    MenuRow(
+        stringResource(R.string.clipboard_files_send), stringResource(filePicker.hint),
+        enabled = filePicker.enabled, onClick = filePicker.onClick,
+    )
 }
 
 /**
@@ -1373,14 +1410,14 @@ private fun Privacy(session: RemoteSession, os: OsKind) {
 }
 
 @Composable
-internal fun MenuRow(title: String, desc: String, onClick: () -> Unit) {
+internal fun MenuRow(title: String, desc: String, enabled: Boolean = true, onClick: () -> Unit) {
     Column(
         Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 24.dp, vertical = 12.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant)
         Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
