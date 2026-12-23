@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
@@ -144,6 +145,7 @@ internal enum class SettingsCategory(val label: Int) {
 }
 
 /** 分类始终可见，不用退回目录再切换。连接错误和崩溃提示直接定位到相关页。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, category: SettingsCategory, onCategory: (SettingsCategory) -> Unit) {
     val app = AirhandApp.instance
@@ -601,6 +603,7 @@ private fun SettingsTabs(category: SettingsCategory, onCategory: (SettingsCatego
 }
 
 /** Compact section shortcuts keep long categories discoverable without changing any setting behavior. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SettingsJumpRow(sections: List<Pair<String, BringIntoViewRequester>>) {
     val scope = rememberCoroutineScope()
