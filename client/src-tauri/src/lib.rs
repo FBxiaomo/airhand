@@ -428,7 +428,7 @@ fn show_console_window(app: &AppHandle) {
 }
 
 fn console_title() -> String {
-    "Airhand".into()
+    "Motide".into()
 }
 
 /// 主窗口里换了外观：托盘立即记住，窗口本身跟着换（macOS 的标题栏、窗口的底色）。
@@ -1190,6 +1190,34 @@ async fn set_pairing_policy(
 }
 
 #[tauri::command]
+async fn forget_paired_device(
+    window: tauri::WebviewWindow,
+    state: tauri::State<'_, AppState>,
+    key: String,
+    since: i64,
+) -> Result<(), Problem> {
+    if window.label() != CONSOLE { return Err(Problem::NoSession); }
+    #[cfg(windows)]
+    if state.service_mode {
+        let reply = match &state.services.lock().unwrap().host {
+            Some(Hosting::Service(link)) => link.pairing_request(winsvc::ipc::PairingOperation::ForgetDevice { key, since }),
+            _ => return Err(Problem::NoSession),
+        };
+        let result = tokio::time::timeout(Duration::from_secs(3), reply).await.map_err(Problem::failed)?.map_err(Problem::failed)?;
+        return if result.ok { Ok(()) } else { Err(Problem::failed("could not remove paired device")) };
+    }
+    let gate = match &state.services.lock().unwrap().host {
+        Some(Hosting::InProcess(host)) => host.gate().clone(),
+        _ => return Err(Problem::NoSession),
+    };
+    if tauri::async_runtime::spawn_blocking(move || gate.forget_paired_device(&key, since)).await.map_err(Problem::failed)? {
+        Ok(())
+    } else {
+        Err(Problem::failed("could not remove paired device"))
+    }
+}
+
+#[tauri::command]
 async fn reveal_custom_pairing(
     window: tauri::WebviewWindow,
     state: tauri::State<'_, AppState>,
@@ -1478,6 +1506,7 @@ pub fn run() {
             host_state,
             set_pairing_policy,
             reveal_custom_pairing,
+            forget_paired_device,
             read_terminal,
             virtual_display_gpus,
             app_action,

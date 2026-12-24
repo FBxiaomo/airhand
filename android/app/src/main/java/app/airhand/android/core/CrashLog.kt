@@ -153,7 +153,7 @@ object CrashLog {
 
     private fun header(out: StringBuilder, kind: String, at: Long, version: String) {
         out.appendLine("==== $kind · ${time(at)} ====")
-        out.appendLine("Airhand $version · ${device()}")
+        out.appendLine("Motide $version · ${device()}")
     }
 
     private fun currentVersion() = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})" + if (BuildConfig.DEBUG) " debug" else ""

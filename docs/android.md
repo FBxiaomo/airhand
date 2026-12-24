@@ -157,7 +157,7 @@ Remote input maps to the phone like this: touch points and the left mouse button
 
 ## Updates
 
-Like on computers, Airhand checks GitHub Releases ([sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases)) for new versions. The options are in Settings → About (on TVs, at the bottom of Settings):
+Like on computers, Airhand checks GitHub Releases ([FBxiaomo/airhand](https://github.com/FBxiaomo/airhand/releases)) for new versions. The options are in Settings → About (on TVs, at the bottom of Settings):
 
 - **Update channel**: **Stable** (the default) only updates to released versions; **Pre-release** also updates to versions being tested (`-rc.N`). Updates only go forward; switching back to stable doesn't downgrade
 - **Check automatically** (on by default): when Airhand opens, at most every 6 hours. When there's a new version, the phone's home screen says so once (tap Update to install it), and the TV shows it on the Settings button

@@ -236,6 +236,8 @@ export interface TerminalChunk {
  * 主窗口里"本机"显示的（桌面版，与 Rust 的 status::HostView 对应）：本机的控制码、配对码、谁在控制本机，
  * 还有设置里本机的选项。某一项是 null 表示这里没有这一项（那个系统没有、还不知道），不显示
  */
+export interface PairedDevice { key: string; name: string; since: number; }
+
 export interface HostState {
   /** 本机有被控端（调试构建只当控制端时没有） */
   available: boolean;
@@ -253,6 +255,8 @@ export interface HostState {
   pairingLocked: boolean;
   /** 配对过的控制端有几个 */
   paired: number;
+  /** null or absent on older host services; never includes pairing credentials. */
+  pairedDevices?: PairedDevice[] | null;
   controllers: HostController[];
   /** 开机 / 登录时自动启动。note（macOS）：notInstalled = 先拖进"应用程序"文件夹，needsApproval = 要在系统设置里允许 */
   autostart: { on: boolean; enabled: boolean; note: "notInstalled" | "needsApproval" | null } | null;
@@ -321,6 +325,7 @@ export type PairingMode = "temporary" | "custom" | "both";
 export interface LocalHost {
   setPairingPolicy(mode: PairingMode, custom: string | null): Promise<void>;
   revealCustomPairing(): Promise<string | null>;
+  forgetPairedDevice(key: string, since: number): Promise<void>;
   state(): Promise<HostState>;
   readTerminal(number: number, offset: number): Promise<TerminalChunk | null>;
   virtualDisplayGpus(): Promise<string[]>;

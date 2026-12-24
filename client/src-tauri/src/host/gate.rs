@@ -60,6 +60,7 @@ fn publish(hub: &StatusHub, state: &PairingState) {
         let mode = Some(state.mode);
         let has_custom = state.custom.is_some();
         let changed = s.host.pairing != pairing || s.host.pairing_locked != locked || s.host.paired != paired
+            || s.host.paired_devices.as_ref() != Some(&state.paired)
             || s.host.pairing_mode != mode || s.host.has_custom_pairing != has_custom
             || s.host.custom_pairing_supported != cfg!(windows);
         s.host.pairing_mode = mode;
@@ -68,6 +69,7 @@ fn publish(hub: &StatusHub, state: &PairingState) {
         s.host.pairing = pairing;
         s.host.pairing_locked = locked;
         s.host.paired = paired;
+        s.host.paired_devices = Some(state.paired.clone());
         changed
     });
 }
@@ -125,6 +127,10 @@ impl DesktopGate {
     /// 忘掉所有配对过的控制端（托盘菜单）：它们下次要重新输入配对码
     pub fn forget_paired(&self) {
         self.pairing.forget();
+    }
+
+    pub fn forget_paired_device(&self, key: &str, since: i64) -> bool {
+        self.pairing.forget_device(key, since)
     }
 
     /// 更换控制码：配对码也换一个，配对过的控制端全部忘掉

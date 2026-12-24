@@ -1,0 +1,19 @@
+.paired-devices-summary { flex-wrap: wrap; }
+.paired-devices-summary .row-text { min-width: min(13rem, 100%); }
+.paired-devices-expand[aria-expanded="true"] svg { transform: rotate(180deg); }
+.paired-devices-list { padding-block: 4px 12px; }
+.paired-device-items { list-style: none; padding: 0; margin: 0; }
+.paired-device { display: flex; align-items: center; gap: 12px; padding: 12px 0; min-width: 0; }
+.paired-device + .paired-device { border-top: 1px solid var(--border); }
+.paired-device-icon { display: grid; place-items: center; flex: none; width: 40px; height: 40px; color: var(--text-2); border: 1px solid var(--border); border-radius: var(--r); background: var(--surface); }
+.paired-device-content { flex: 1; min-width: 0; }
+.paired-device-name { overflow-wrap: anywhere; }
+.paired-device-id { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.paired-device button { flex: none; }
+.paired-device-dialog .dialog-body { overflow-wrap: anywhere; }
+.paired-device-dialog .field-error { margin-top: 12px; }
+@media (max-width: 530px) {
+  .paired-device { gap: 8px; }
+  .paired-device-icon { width: 32px; height: 32px; }
+  .paired-device-id { display: block; }
+}

@@ -96,10 +96,11 @@ enum FromAgent {
 pub enum PairingOperation {
     Set { mode: crate::config::PairingMode, custom: Option<String> },
     Reveal,
+    ForgetDevice { key: String, since: i64 },
 }
 impl std::fmt::Debug for PairingOperation {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self { Self::Set { .. } => "PairingOperation::Set([redacted])", Self::Reveal => "PairingOperation::Reveal" })
+        f.write_str(match self { Self::Set { .. } => "PairingOperation::Set([redacted])", Self::Reveal => "PairingOperation::Reveal", Self::ForgetDevice { .. } => "PairingOperation::ForgetDevice" })
     }
 }
 
@@ -443,6 +444,10 @@ async fn handle(msg: ToAgent, agent: &Agent, hub: &StatusHub) -> Option<FromAgen
             let reply = tokio::task::spawn_blocking(move || match operation {
                 PairingOperation::Set { mode, custom } => PairingReply {
                     ok: gate.set_pairing_mode(mode, custom.as_deref()),
+                    secret: None,
+                },
+                PairingOperation::ForgetDevice { key, since } => PairingReply {
+                    ok: gate.forget_paired_device(&key, since),
                     secret: None,
                 },
                 PairingOperation::Reveal => {

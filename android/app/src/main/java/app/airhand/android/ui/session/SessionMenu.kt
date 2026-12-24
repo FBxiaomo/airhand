@@ -95,6 +95,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import app.airhand.android.R
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.OsKind
+import app.airhand.android.ui.SessionControlMetrics
 import app.airhand.android.ui.theme.Brand
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -200,11 +201,11 @@ internal enum class SessionPage(val tab: SessionTab, val title: Int) {
 }
 
 /** 设备能力决定两级页签，只有一个子页时不再显示一排选项。 */
-internal fun sessionPages(mode: RemoteSession.Mode, os: OsKind, displays: Int, gamepads: Boolean) = buildList {
+internal fun sessionPages(mode: RemoteSession.Mode, os: OsKind, displays: Int, gamepads: Boolean, displayTools: Boolean = false) = buildList {
     add(SessionPage.QUICK)
     add(SessionPage.VIDEO)
     add(SessionPage.AUDIO)
-    if (displays > 1 && mode != RemoteSession.Mode.EXTENSION) add(SessionPage.DISPLAYS)
+    if ((displays > 1 && mode != RemoteSession.Mode.EXTENSION) || (displayTools && mode != RemoteSession.Mode.VIEW_ONLY)) add(SessionPage.DISPLAYS)
     if (mode != RemoteSession.Mode.VIEW_ONLY) {
         add(SessionPage.MOUSE_TOUCH)
         add(SessionPage.KEYBOARD)
@@ -227,13 +228,17 @@ internal fun SessionMenu(
     atEnd: Boolean,
     gameOn: Boolean,
     onDismiss: () -> Unit,
+    onDisconnect: () -> Unit,
     content: @Composable (SessionPage) -> Unit,
 ) {
     val displays by session.displays.collectAsState()
     val pads by session.gamepadState.collectAsState()
     val mouseLock by session.mouseLock.collectAsState()
     val access by session.access.collectAsState()
-    val groups = sessionPages(if (access.viewOnly) RemoteSession.Mode.VIEW_ONLY else session.mode, os, displays.size, pads != null)
+    val virtual by session.virtualDisplay.collectAsState()
+    val privacy by session.privacyState.collectAsState()
+    val extension by session.extensionDisplay.collectAsState()
+    val groups = sessionPages(if (access.viewOnly) RemoteSession.Mode.VIEW_ONLY else session.mode, os, displays.size, pads != null, virtual != null || privacy != null || extension != null)
     var selected by remember { mutableStateOf(SessionTab.QUICK) }
     val lastPage = remember { mutableStateMapOf<SessionTab, SessionPage>() }
     val tab = selected.takeIf { it in groups } ?: SessionTab.QUICK
@@ -273,7 +278,7 @@ internal fun SessionMenu(
             Column(Modifier.weight(1f)) {
                 if (pages.size > 1) {
                     PageTabs(pages, page) { lastPage[tab] = it }
-                } else if (tab != SessionTab.QUICK) {
+                } else if (tab != SessionTab.QUICK && tab != SessionTab.FILES) {
                     Text(stringResource(page.title), Modifier.padding(16.dp), style = MaterialTheme.typography.titleMedium)
                 }
                 val holder = rememberSaveableStateHolder()
@@ -283,6 +288,13 @@ internal fun SessionMenu(
                             content(p)
                         }
                     }
+                }
+                // Never put the exit action behind a long scroll, nor on the remote video itself.
+                androidx.compose.material3.HorizontalDivider()
+                androidx.compose.material3.TextButton(
+                    onClick = onDisconnect, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error)
                 }
             }
             if (atEnd) rail()
@@ -315,14 +327,15 @@ private fun RailTab(tab: SessionTab, selected: Boolean, marked: Boolean, compact
 @Composable
 private fun PageTabs(pages: List<SessionPage>, current: SessionPage, onSelect: (SessionPage) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(12.dp).background(Color.Black.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = SessionControlMetrics.gap)
+            .background(Color.Black.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
             .padding(3.dp).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (page in pages) {
             val active = page == current
             Box(
-                Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(13.dp))
+                Modifier.weight(1f).heightIn(min = SessionControlMetrics.height).clip(SessionControlMetrics.shape)
                     .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                     .selectable(active, role = Role.Tab) { onSelect(page) },
                 contentAlignment = Alignment.Center,
@@ -330,7 +343,7 @@ private fun PageTabs(pages: List<SessionPage>, current: SessionPage, onSelect: (
                 Text(
                     stringResource(page.title), textAlign = TextAlign.Center,
                     color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = if (pages.size == 3) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                 )
             }

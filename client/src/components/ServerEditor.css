@@ -1,0 +1,28 @@
+.settings .relay-settings-row .row-control { margin-inline-start: auto; justify-content: end; flex-wrap: wrap; gap: 6px; }
+.relay-current { box-shadow: inset 3px 0 var(--primary); }
+.relay-label, .relay-original { overflow-wrap: anywhere; }
+.relay-address { display: block; }
+.relay-status { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.relay-status:not(:empty) { margin: 3px 4px 0 0; }
+.relay-status .badge { margin: 0; }
+dialog.relay-editor {
+  box-sizing: border-box; width: min(500px, calc(100vw - 28px)); max-height: min(660px, calc(100dvh - 24px));
+  margin: auto; padding: 0; overflow: hidden;
+  border: 1px solid var(--glass-border, var(--border)); background: var(--glass-surface, var(--surface));
+}
+dialog.relay-editor[open] { display: flex; flex-direction: column; }
+.relay-editor-heading { display: flex; align-items: center; gap: 12px; padding: 18px 20px 14px; flex: none; border-bottom: 1px solid var(--border); }
+.relay-editor-heading > div:last-child { min-width: 0; }
+.relay-editor-heading h2 { margin: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.relay-editor-heading h2:focus { outline: none; }
+.relay-original { margin-top: 4px; color: var(--text-2); font-size: var(--type-caption); }
+.relay-icon { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 12px; background: var(--accent-soft); color: var(--primary); flex: none; }
+.relay-editor .form { flex: 1 1 auto; min-height: 0; gap: 0; }
+.relay-editor-body { display: flex; flex-direction: column; gap: 14px; padding: 16px 20px; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+.relay-editor .relay-editor-actions { flex: none; flex-wrap: wrap; margin: 0; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--surface); }
+.relay-editor-actions .alert { flex-basis: 100%; margin: 0; }
+@media (max-width: 440px), (max-height: 420px) {
+  .relay-editor-heading { padding: 10px 14px; }
+  .relay-editor-body { padding: 12px 14px; }
+  .relay-editor .relay-editor-actions { padding: 8px 14px; }
+}

@@ -263,6 +263,24 @@ impl Pairing {
         info!("forgot all paired controllers");
     }
 
+    /// Forget exactly the displayed trust record, not another device with the same name.
+    /// A newly paired incarnation cannot be removed by a stale confirmation.
+    pub fn forget_device(&self, key: &str, since: i64) -> bool {
+        if unhex32(key).is_none() { return false; }
+        let mut st = self.lock();
+        let mut next = st.saved.clone();
+        if !next.paired.iter().any(|p| p.key == key && p.since == since) { return false; }
+        next.paired.retain(|p| p.key != key);
+        // Preserve the attempt budget and invalidate in-flight pairing, just as forget-all does.
+        if next.spent >= MAX_FAILURES { next.locked = true; }
+        if !self.store.persist(&next) { return false; }
+        st.saved = next;
+        st.failures = st.saved.spent;
+        st.pending = 0;
+        st.generation += 1;
+        true
+    }
+
     /// 更换控制码：配对码也换一个，配对过的控制端全部忘掉
     pub fn reset(&self) {
         let mut st = self.lock();
@@ -533,6 +551,7 @@ mod tests {
         p.forget();
         p.reset();
         assert!(!p.set_mode(PairingMode::Both, Some("ABCD1234")));
+        assert!(!p.forget_device(&snapshot.paired[0].key, snapshot.paired[0].since));
         assert_eq!(snapshot, p.state());
         assert_eq!(snapshot, store.0.last());
         store.1.store(false, Ordering::SeqCst);
@@ -572,6 +591,32 @@ mod tests {
         assert!(p.begin_custom().is_none());
         assert!(p.state().custom.is_none());
         assert!(p.is_known(&k));
+    }
+
+    #[test]
+    fn forget_one_preserves_other_devices_and_invalidates_pending_pairing() {
+        let store = Saved::default();
+        let p = Pairing::new(None, store.clone());
+        let a = key();
+        let b = key();
+        assert!(p.begin().unwrap().complete(a, "same name"));
+        assert!(p.begin().unwrap().complete(b, "same name"));
+        let record = p.state().paired.iter().find(|r| r.key == hex(&a)).unwrap().clone();
+        let code = p.state().code;
+        let attempt = p.begin().unwrap();
+        let spent = p.state().spent;
+        assert!(!p.forget_device(&record.key, record.since + 1));
+        assert!(p.forget_device(&record.key, record.since));
+        assert!(!p.is_known(&a));
+        assert!(p.is_known(&b));
+        assert!(!attempt.complete(a, "stale"));
+        assert_eq!(p.state().spent, spent);
+        assert_eq!(p.state().code, code);
+        assert_eq!(p.state(), store.last());
+        let restarted = Pairing::new(Some(store.last()), Saved::default());
+        assert!(!restarted.is_known(&a));
+        assert!(restarted.is_known(&b));
+        assert!(!p.forget_device(&record.key, record.since));
     }
 
     /// 再配对一次不会重复记；记太多了忘掉最早的

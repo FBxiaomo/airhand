@@ -256,7 +256,7 @@ class Clipboard(context: Context) {
         cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
     }.getOrNull()
 
-    fun write(text: String, label: String = "Airhand") {
+    fun write(text: String, label: String = "Motide") {
         runCatching { cm.setPrimaryClip(ClipData.newPlainText(label, text)) }
     }
 }

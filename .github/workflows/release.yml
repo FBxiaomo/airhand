@@ -815,7 +815,7 @@ jobs:
             fi
             case "$image" in
               server) desc="Airhand relay server" ;;
-              web) desc="Airhand web console: the controller in a container, used from a browser" ;;
+              web) desc="Motide web console: the controller in a container, used from a browser" ;;
             esac
             docker buildx imagetools create "${tags[@]}" \
               --annotation "index:org.opencontainers.image.title=airhand-$image" \
@@ -839,7 +839,7 @@ jobs:
           else
             pre=()
             [[ "$PRERELEASE" == true ]] && pre=(--prerelease)
-            gh release create "$TAG" --draft --verify-tag --title "Airhand $TAG" \
+            gh release create "$TAG" --draft --verify-tag --title "Motide $TAG" \
               --notes-file notes.md --generate-notes "${pre[@]}"
           fi
           gh release view "$TAG" --json assets --jq '.assets[] | [.name,.digest] | @tsv' > remote-assets

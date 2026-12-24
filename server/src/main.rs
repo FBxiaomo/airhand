@@ -243,7 +243,7 @@ async fn main() -> Result<()> {
     }
     let endpoint = Endpoint::new(EndpointConfig::default(), Some(config), socket, runtime)
         .with_context(|| format!("can't listen on {listen}"))?;
-    info!("Airhand server started on udp://{listen}, up to {max_sessions} sessions per host");
+    info!("Motide server started on udp://{listen}, up to {max_sessions} sessions per host");
     match file_limit {
         None => info!("clipboard files: no limit on what the relay carries"),
         Some(0) => info!("clipboard files: not relayed (direct connections only)"),
@@ -270,7 +270,7 @@ async fn main() -> Result<()> {
         // Safe, manual import: a local endpoint and public certificate pin only.
         println!("airhand-lan-v1 {listen} {}", cert.fingerprint);
         println!(
-            "Enter BOTH values from this trusted screen in each Airhand client's server settings; then pair normally."
+            "Enter BOTH values from this trusted screen in each Motide client's server settings; then pair normally."
         );
         println!(
             "Keep this relay running. No discovery broadcast or automatic firewall change. Ctrl+C stops it."

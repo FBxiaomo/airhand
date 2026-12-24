@@ -80,6 +80,8 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         fun onScreenPad(state: PadState?, rumble: Boolean)
         val keyboard: KeyboardController
         fun canSendKeyboardInput(): Boolean
+        fun canNavigateViewport(): Boolean
+        fun pointerEpoch(): Long
     }
 
     private val surfaceView = SurfaceView(context)
@@ -97,13 +99,11 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     var interactive = true
         set(value) {
             if (field == value) return
+            cancelPointerSequence()
             field = value
             isFocusable = value
             isFocusableInTouchMode = value
             if (!value) {
-                smooth.cancel()
-                gestures.cancel()
-                game.releaseAll()
                 host.keyboard.releaseKeys()
                 imeBypass.clear()
                 releaseMouseButtons()
@@ -116,10 +116,43 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     /** 弹出软键盘时为 true（这时视图才是一个"编辑框"） */
     var keyboardWanted = false
 
+    private val sequence = TouchSequence()
+    private val viewport = LocalViewport(::zoomBy, ::panBy)
+    private var timerGeneration = 0L
+
+    private fun permittedOwner(): TouchOwner? = when {
+        !isAttachedToWindow || !hasWindowFocus() || _videoSurface.value == null -> null
+        interactive && host.canSendKeyboardInput() -> TouchOwner.REMOTE
+        !interactive && host.canNavigateViewport() -> TouchOwner.VIEWPORT
+        else -> null
+    }
+
+    /** Drop the whole pointer stream: later UP or delayed callbacks cannot acquire a new owner. */
+    fun cancelPointerSequence() {
+        timerGeneration++
+        sequence.cancel()
+        viewport.reset()
+        smooth.cancel()
+        gestures.cancel()
+        game.releaseAll()
+        releaseMouseButtons()
+        freeIds.clear()
+        editor?.cancel()
+    }
+
+    fun reconcilePointerAccess() {
+        if (sequence.invalid(permittedOwner(), host.pointerEpoch())) cancelPointerSequence()
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private val timers = object : Gestures.Timers {
         override fun after(ms: Long, r: () -> Unit): Any {
-            val runnable = Runnable { r() }
+            val generation = timerGeneration
+            val epoch = host.pointerEpoch()
+            val runnable = Runnable {
+                if (generation == timerGeneration && epoch == host.pointerEpoch() &&
+                    permittedOwner() == TouchOwner.REMOTE) r()
+            }
             main.postDelayed(runnable, ms)
             return runnable
         }
@@ -199,13 +232,8 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     var editor: LayoutEditor? = null
         set(v) {
             if (field === v) return
+            cancelPointerSequence()
             field = v
-            if (v != null) {
-                game.releaseAll()
-                gestures.cancel()
-                releaseMouseButtons()
-                freeIds.clear()
-            }
             updateCapture()
             gameLayer.invalidate()
         }
@@ -238,6 +266,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        cancelPointerSequence()
         _videoSurface.value = null
         host.onSurface(null)
     }
@@ -339,6 +368,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        if (oldw > 0 && oldh > 0 && (oldw != w || oldh != h)) cancelPointerSequence()
         if (!zoomed || scaleMode != ScaleMode.FIT || oldw == 0 || oldh == 0 || content.width() <= 0f) {
             fit()
             return
@@ -522,7 +552,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     /** 相对移动时抓住外接鼠标：系统指针隐藏，鼠标事件都交给 [onCapturedPointerEvent]（原始移动量） */
     private fun updateCapture() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val want = gestures.relative && mouseSeen && hasWindowFocus() && editor == null
+        val want = gestures.relative && mouseSeen && permittedOwner() == TouchOwner.REMOTE && editor == null
         if (want && !hasPointerCapture()) {
             requestPointerCapture()
         } else if (!want && hasPointerCapture()) {
@@ -542,7 +572,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     }
 
     override fun onCapturedPointerEvent(e: MotionEvent): Boolean {
-        if (!interactive || editor != null || !hasWindowFocus()) return false
+        if (permittedOwner() != TouchOwner.REMOTE || editor != null) return false
         if (touchpadScroll(e)) return true
         if (e.actionMasked == MotionEvent.ACTION_SCROLL) {
             scroll(e)
@@ -634,7 +664,27 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!interactive) return false
+        val action = e.actionMasked
+        val owner = permittedOwner()
+        val epoch = host.pointerEpoch()
+        if (sequence.invalid(owner, epoch)) cancelPointerSequence()
+        if (action == MotionEvent.ACTION_CANCEL) {
+            cancelPointerSequence()
+            return true
+        }
+        // Touch streams, including mouse DOWN/UP, never start opportunistically on MOVE or UP.
+        val route = sequence.accept(action == MotionEvent.ACTION_DOWN, action == MotionEvent.ACTION_UP, owner, epoch)
+            ?: return true
+        if (route == TouchOwner.VIEWPORT) {
+            if (action == MotionEvent.ACTION_UP) viewport.reset()
+            else {
+                val pts = (0 until e.pointerCount).filterNot {
+                    action == MotionEvent.ACTION_POINTER_UP && it == e.actionIndex
+                }.associate { e.getPointerId(it) to (e.getX(it) to e.getY(it)) }
+                viewport.sample(pts)
+            }
+            return true
+        }
         if (touchpadScroll(e)) return true
         val fromMouse = e.isFromSource(InputDevice.SOURCE_MOUSE)
         if (fromMouse) swipeWheel.pointerAt(e.x, e.y)
@@ -739,8 +789,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
      */
     fun setGame(layout: GameLayout?, mouse: VirtualMouse?) {
         if ((layout == null) != (game.layout == null) || (mouse == null) != (game.mouse == null)) {
-            gestures.cancel()
-            freeIds.clear()
+            cancelPointerSequence()
         }
         game.layout = layout
         game.applyMouse(mouse)
@@ -791,7 +840,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     }
 
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
-        if (!interactive) return super.onGenericMotionEvent(e)
+        if (permittedOwner() != TouchOwner.REMOTE) return super.onGenericMotionEvent(e)
         if (touchpadScroll(e)) return true
         if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
         // 鼠标指针停在哪（编辑方案时也记着）：被系统改成滑动的滚轮从这里开始
@@ -957,9 +1006,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         // 菜单、通知栏、切到后台：游戏按键按着的都松开（手指的抬起不一定会送到这里），切换着的也松开，
         // 不然角色会一直走下去；外接键盘按着的键也一样
         if (!hasWindowFocus) {
-            smooth.cancel()
-            game.releaseAll()
-            releaseMouseButtons()
+            cancelPointerSequence()
             host.keyboard.releaseKeys()
             imeBypass.clear()
         }
@@ -968,10 +1015,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     }
 
     override fun onDetachedFromWindow() {
-        smooth.cancel()
-        gestures.cancel()
-        game.releaseAll()
-        releaseMouseButtons()
+        cancelPointerSequence()
         super.onDetachedFromWindow()
     }
 

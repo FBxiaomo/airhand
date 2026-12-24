@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="home_relay_state_label">Relay: %1$s</string>
+    <string name="home_resume_screen">Resume</string>
+    <string name="home_code_invalid">Enter six digits. The first digit cannot be zero.</string>
+    <string name="home_cancel_wait">Cancel waiting</string>
+    <string name="home_cancel_connect">Cancel connection</string>
+</resources>

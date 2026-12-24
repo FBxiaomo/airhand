@@ -5,7 +5,7 @@
 //   以前这些都在托盘菜单里；
 // * 服务器：连接状态、地址和证书指纹（桌面版可以改）；
 // * 更新（桌面版，有更新源的构建才有）；
-// * 关于：版本、GitHub 仓库、配置文件、快捷键、卸载（macOS）、退出 Airhand。
+// * 关于：版本、GitHub 仓库、配置文件、快捷键、卸载（macOS）、退出 Motide。
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { api, toProblem, type HostState, type PrivacyChange, type Problem, type Relay, type ServerConfig, type UpdateChannel, type UpdateStatus } from "../lib/api";
 import { hostAction, trackAppearanceSave } from "../lib/actions";
@@ -41,6 +41,9 @@ import {
 import { Logo } from "./Logo";
 import { PairingCode } from "./PairingCode";
 import { PairingPolicy } from "./PairingPolicy";
+import { PairedDevices } from "./PairedDevices";
+import { Row } from "./SettingsRow";
+import "./ServerEditor.css";
 import { ToolbarPositionPicker } from "./SessionToolbar";
 import { RoutePreference } from "./Route";
 import { WallpaperPicker } from "./Wallpaper";
@@ -129,18 +132,6 @@ function Group({ title, children, foot }: { title?: string; children: ReactNode;
       <div className="rows">{children}</div>
       {foot && <div className="group-foot">{foot}</div>}
     </section>
-  );
-}
-
-function Row({ title, desc, children, stack }: { title: ReactNode; desc?: ReactNode; children?: ReactNode; stack?: boolean }) {
-  return (
-    <div className={`row ${stack ? "stack" : ""}`}>
-      <div className="row-text">
-        <div className="row-title">{title}</div>
-        {desc && <div className="row-desc">{desc}</div>}
-      </div>
-      {children && <div className="row-control">{children}</div>}
-    </div>
   );
 }
 
@@ -518,20 +509,9 @@ function HostPage({ host }: { host: HostState }) {
               {t("common.change")}
             </button>
           </Row>
-          {host.pairingStorageFailed && <p className="field-error" role="alert">{t("security.pairingStorageError")}</p>}
+          {host.pairingStorageFailed && <Row title={<div className="row-status warn" role="alert"><IconWarn size={14} />{t("security.pairingStorageError")}</div>} />}
           {host.customPairingSupported && <PairingPolicy host={host} />}
-          <Row
-            title={t("security.paired")}
-            desc={host.paired > 0 ? t("security.pairedCount", { n: host.paired }) : t("security.pairedNone")}
-          >
-            <button
-              className="danger-ghost small"
-              disabled={host.paired === 0}
-              onClick={() => store.setConfirm({ kind: "forgetPaired", n: host.paired })}
-            >
-              {t("security.forget")}
-            </button>
-          </Row>
+          <PairedDevices host={host} />
         </Group>
       )}
     </>
@@ -811,6 +791,19 @@ function ServerPage() {
   // null：列表；""：添加；其他：编辑该地址。
   const [editing, setEditing] = useState<string | null>(null);
   const editable = !!api.serverSettings;
+  const opener = useRef<HTMLButtonElement>(null);
+  const add = useRef<HTMLButtonElement>(null);
+  const closeEditor = () => {
+    setEditing(null);
+    requestAnimationFrame(() => {
+      const target = opener.current;
+      (target?.isConnected && !target.disabled ? target : add.current)?.focus({ preventScroll: true });
+    });
+  };
+  const openEditor = (address: string, button: HTMLButtonElement) => {
+    opener.current = button;
+    setEditing(address);
+  };
   return (
     <>
       <h1 className="page-title">{t("settings.server")}</h1>
@@ -840,47 +833,80 @@ function ServerPage() {
           const isHost = editable && r.server === hostServer;
           return (
             <Row key={r.server}
-              title={r.name || r.server}
+              className={`relay-settings-row${r.server === selected ? " relay-current" : ""}`}
+              title={<span className="relay-label">{r.name || r.server}</span>}
               desc={<>
-                {r.name && <span className="mono">{r.server}</span>}
+                {r.name && <span className="mono relay-address">{r.server}</span>}
+                <span className="relay-status">
+                  {r.link && <span className={`status-pill ${tone} ${r.status.state === "connecting" ? "trying" : ""}`}>
+                    <span className="dot" />{t(`server.short.${status}`)}
+                  </span>}
+                  {servers.length > 1 && r.server === selected && <span className="badge">{t(editable && rolesLinked ? "server.selectedBoth" : "server.selected")}</span>}
+                  {editable && !rolesLinked && servers.length > 1 && isHost && <span className="badge">{t("server.hostBadge")}</span>}
+                </span>
                 {!pinned && <span className="badge warn" title={t("server.unpinnedHint")}>{t("server.unpinned")}</span>}
                 {r.problem && <span className="block field-error">{problemText(r.problem)} · {t(r.status.state === "connecting" ? "server.retrying" : "server.retryLater")}</span>}
                 {editable && inUse && <span className="block">{t("server.inUse")}</span>}
               </>}>
-              {r.link && <span className={`status-pill ${tone} ${r.status.state === "connecting" ? "trying" : ""}`}>
-                <span className="dot" />{t(`server.short.${status}`)}
-              </span>}
-              {servers.length > 1 && (r.server === selected
-                ? <span className="badge">{t(editable && rolesLinked ? "server.selectedBoth" : "server.selected")}</span>
-                : <button className="ghost-btn small" disabled={busy || editing !== null}
-                    onClick={() => store.selectServer(r.server)}>{t(editable && rolesLinked ? "server.selectBoth" : "server.select")}</button>)}
-              {editable && !rolesLinked && servers.length > 1 && (isHost
-                ? <span className="badge">{t("server.hostBadge")}</span>
-                : <button className="ghost-btn small" disabled={busy || editing !== null}
-                    onClick={() => store.setHostServer(r.server)}>{t("server.setHost")}</button>)}
-              {editable && <button className="ghost-btn small" disabled={busy || editing !== null}
-                onClick={() => setEditing(r.server)}>{t("server.edit")}</button>}
+              {servers.length > 1 && r.server !== selected &&
+                <button className="ghost-btn small" disabled={busy}
+                    onClick={() => store.selectServer(r.server)}>{t(editable && rolesLinked ? "server.selectBoth" : "server.select")}</button>}
+              {editable && !rolesLinked && servers.length > 1 && !isHost &&
+                <button className="ghost-btn small" disabled={busy}
+                    onClick={() => store.setHostServer(r.server)}>{t("server.setHost")}</button>}
+              {editable && <button className="ghost-btn small" disabled={busy} aria-haspopup="dialog"
+                aria-label={t("server.editTarget", { target: r.name || r.server })}
+                onClick={(e) => openEditor(r.server, e.currentTarget)}>{t("server.edit")}</button>}
             </Row>
           );
         })}
-        {app && editable && (editing !== null ? (
-          <div className="row stack">
-            <ServerForm original={editing} onCancel={() => setEditing(null)} onSaved={(cfg, select) => {
-              store.configureServers(app, cfg, select);
-              setEditing(null);
-            }} />
-          </div>
-        ) : (
+        {app && editable && (
           <div className="row">
-            <button className="ghost-btn small" disabled={busy || servers.length > 16}
-              onClick={() => setEditing("")}>{t("server.add")}</button>
+            <button ref={add} className="ghost-btn small" disabled={busy || servers.length > 16} aria-haspopup="dialog"
+              onClick={(e) => openEditor("", e.currentTarget)}>{t("server.add")}</button>
           </div>
-        ))}
+        )}
       </Group>
+      {app && editable && editing !== null && (
+        <ServerEditorDialog original={editing} label={servers.find((r) => r.server === editing)?.name || editing}
+          onCancel={closeEditor} onSaved={(cfg, select) => {
+            store.configureServers(app, cfg, select);
+            closeEditor();
+          }} />
+      )}
       <Group foot={t("route.apply")}>
         <RoutePreference />
       </Group>
     </>
+  );
+}
+
+function ServerEditorDialog({ original, label, onCancel, onSaved }: {
+  original: string; label: string; onCancel: () => void;
+  onSaved: (cfg: ServerConfig, select?: string) => void;
+}) {
+  const t = useT();
+  const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+  useEffect(() => {
+    const dialog = ref.current!;
+    dialog.showModal();
+    return () => { dialog.close(); };
+  }, []);
+  return (
+    <dialog ref={ref} className="dialog relay-editor" aria-labelledby={titleId}
+      onCancel={(e) => { e.preventDefault(); if (!store.get().savingServers) onCancel(); }}>
+      <header className="relay-editor-heading">
+        <div className="relay-icon" aria-hidden="true"><IconServer size={20} /></div>
+        <div>
+          <h2 id={titleId} className="dialog-title" tabIndex={-1} autoFocus>
+            {original ? t("server.editTarget", { target: label }) : t("server.add")}
+          </h2>
+          {original && label !== original && <div className="mono relay-original">{original}</div>}
+        </div>
+      </header>
+      <ServerForm original={original} onCancel={onCancel} onSaved={onSaved} />
+    </dialog>
   );
 }
 
@@ -925,17 +951,13 @@ function ServerForm({ original, onCancel, onSaved }: {
   }, [settings, original, t]);
 
   if (!cfg) {
-    return error ? (
-      <div className="alert bad" role="alert">
-        <IconWarn size={16} />
-        <span className="alert-text">{problemText(error)}</span>
-        <button type="button" className="ghost-btn small" onClick={onCancel}>{t("confirm.cancel")}</button>
+    return <>
+      <div className="relay-editor-body" aria-busy={!error}>
+        {error ? <div className="alert bad" role="alert"><IconWarn size={16} /><span>{problemText(error)}</span></div>
+          : <div className="loading"><span className="spinner tiny" /></div>}
       </div>
-    ) : (
-      <div className="loading">
-        <span className="spinner tiny" />
-      </div>
-    );
+      <div className="form-actions relay-editor-actions"><span className="spacer" /><button type="button" className="ghost-btn" onClick={onCancel}>{t("confirm.cancel")}</button></div>
+    </>;
   }
 
   const primary = original === cfg.server;
@@ -985,11 +1007,11 @@ function ServerForm({ original, onCancel, onSaved }: {
         if (!removing) void save();
       }}
     >
-      <h3 className="row-title">{t(original ? "server.editExtra" : "server.add")}</h3>
+      <div className="relay-editor-body">
       <div className="field">
         <label className="field-label" htmlFor={nameId}>{t("server.name")}</label>
         <input id={nameId} name="name" className="text-input" value={name} maxLength={60}
-          autoComplete="off" autoFocus disabled={busy} onChange={(e) => setName(e.target.value)} />
+          autoComplete="off" disabled={busy} onChange={(e) => setName(e.target.value)} />
       </div>
       <div className="field">
         <label className="field-label" htmlFor={addressId}>
@@ -1071,7 +1093,7 @@ function ServerForm({ original, onCancel, onSaved }: {
 
       {inUse && <div className="field-hint">{t("server.inUse")}</div>}
       {primary && connectionChanged && <div className="field-hint">{t(cfg.hostServer === cfg.server ? "server.applyHint" : "server.applyHintController")}</div>}
-      {removing && <div className="alert warn" role="alert">{t("server.removeHint", { server: original })}</div>}
+
 
       {error && (
         <div className="alert bad" role="alert">
@@ -1080,7 +1102,9 @@ function ServerForm({ original, onCancel, onSaved }: {
         </div>
       )}
 
-      <div className="form-actions">
+      </div>
+      <div className="form-actions relay-editor-actions">
+      {removing && <div className="alert warn" role="alert">{t("server.removeHint", { server: original })}</div>}
         {primary && !isDefault && (
           <button
             type="button"
@@ -1304,7 +1328,8 @@ function UpdateButton({ u }: { u: UpdateStatus }) {
 
 // ───────────────────────── 关于 ─────────────────────────
 
-const PROJECT_URL = "https://github.com/sqlpxc/airhand";
+const PROJECT_URL = "https://github.com/FBxiaomo/airhand";
+const UPSTREAM_URL = "https://github.com/sqlpxc/airhand";
 
 function AboutPage() {
   const t = useT();
@@ -1317,7 +1342,7 @@ function AboutPage() {
       <div className="about-head">
         <Logo size={52} />
         <div>
-          <div className="about-name">Airhand</div>
+          <div className="about-name">Motide</div>
           <div className="row-desc">{t("about.tagline")}</div>
           <div className="row-desc">{t(web ? "about.web" : "about.desktop", { version: app?.version ?? "—" })}</div>
         </div>
@@ -1334,6 +1359,11 @@ function AboutPage() {
         >
           <CopyButton text={PROJECT_URL} />
         </Row>
+        <Row title={t("about.upstream")} desc={
+          <a className="text-btn" href={UPSTREAM_URL} target="_blank" rel="noopener noreferrer">
+            {UPSTREAM_URL}
+          </a>
+        } />
       </Group>
 
       {/* 设置、本机的控制码、我的设备都在这个文件里 */}

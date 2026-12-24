@@ -88,6 +88,7 @@ import app.airhand.android.ui.EditTextDialog
 import app.airhand.android.ui.Logo
 import app.airhand.android.ui.Messages
 import app.airhand.android.ui.OsAvatar
+import app.airhand.android.ui.UPSTREAM_URL
 import app.airhand.android.ui.PROJECT_URL
 import app.airhand.android.ui.ServerPill
 import app.airhand.android.ui.UpdateProxyDialog
@@ -618,6 +619,7 @@ private fun TvSettings(onBack: () -> Unit) {
         )
         Spacer(Modifier.height(12.dp))
         TvKey(PROJECT_URL, wide = true) { openProjectPage(ctx) }
+        TvKey(stringResource(R.string.motide_upstream_credit), wide = true) { openProjectPage(ctx, UPSTREAM_URL) }
     }
 }
 

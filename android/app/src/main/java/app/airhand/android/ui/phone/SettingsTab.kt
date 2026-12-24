@@ -2,6 +2,7 @@ package app.airhand.android.ui.phone
 
 import android.content.Intent
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -13,6 +14,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -47,6 +51,7 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
@@ -115,6 +120,7 @@ import app.airhand.android.ui.ChoiceDialog
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.EditTextDialog
 import app.airhand.android.ui.Messages
+import app.airhand.android.ui.UPSTREAM_URL
 import app.airhand.android.ui.PROJECT_URL
 import app.airhand.android.ui.QualityControls
 import app.airhand.android.ui.SectionTitle
@@ -140,6 +146,7 @@ internal enum class SettingsCategory(val label: Int) {
 }
 
 /** 分类始终可见，不用退回目录再切换。连接错误和崩溃提示直接定位到相关页。 */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, category: SettingsCategory, onCategory: (SettingsCategory) -> Unit) {
     val app = AirhandApp.instance
@@ -163,7 +170,15 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
         Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 24.dp)) {
             when (category) {
                 SettingsCategory.VIDEO -> {
-                    Spacer(Modifier.height(20.dp))
+                    val picture = remember { BringIntoViewRequester() }
+                    val audio = remember { BringIntoViewRequester() }
+                    SettingsJumpRow(
+                        listOf(
+                            stringResource(R.string.cat_video) to picture,
+                            stringResource(R.string.cat_audio) to audio,
+                        ),
+                    )
+                    SectionTitle(stringResource(R.string.cat_video), Modifier.bringIntoViewRequester(picture))
                     QualityControls(
                         q = s.quality(),
                         preferred = Codec.fromWire(s.codec),
@@ -171,14 +186,13 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                         onQuality = { q -> app.updateSettings { it.withQuality(q) } },
                         onCodec = { c -> app.updateSettings { it.copy(codec = c?.wire.orEmpty()) } },
                     )
-                    SectionTitle(stringResource(R.string.cat_video))
                     Toggle(Icons.Outlined.Speed, stringResource(R.string.show_stats), stringResource(R.string.show_stats_desc), s.showStats) { v ->
                         app.updateSettings { it.copy(showStats = v) }
                     }
                     Toggle(Icons.Outlined.StayCurrentLandscape, stringResource(R.string.auto_rotate), stringResource(R.string.auto_rotate_desc), s.autoRotate) { v ->
                         app.updateSettings { it.copy(autoRotate = v) }
                     }
-                    SectionTitle(stringResource(R.string.cat_audio))
+                    SectionTitle(stringResource(R.string.cat_audio), Modifier.bringIntoViewRequester(audio))
                     Toggle(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.play_audio), stringResource(R.string.play_audio_desc), s.audio) { v ->
                         app.updateSettings { it.copy(audio = v) }
                     }
@@ -187,12 +201,24 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     }
                 }
                 SettingsCategory.INPUT -> {
-                    SectionTitle(stringResource(R.string.cat_mouse_touch))
+                    val mouseTouch = remember { BringIntoViewRequester() }
+                    val mouseScroll = remember { BringIntoViewRequester() }
+                    val touchScroll = remember { BringIntoViewRequester() }
+                    val keyboard = remember { BringIntoViewRequester() }
+                    SettingsJumpRow(
+                        listOf(
+                            stringResource(R.string.cat_mouse_touch) to mouseTouch,
+                            stringResource(R.string.scroll_section_mouse) to mouseScroll,
+                            stringResource(R.string.scroll_section_touch) to touchScroll,
+                            stringResource(R.string.cat_keyboard) to keyboard,
+                        ),
+                    )
+                    SectionTitle(stringResource(R.string.cat_mouse_touch), Modifier.bringIntoViewRequester(mouseTouch))
                     Item(Icons.Outlined.Gesture, stringResource(R.string.touch_mode), touchModeName(s.touchMode)) { dialog = "mode" }
                     Toggle(Icons.Outlined.Mouse, stringResource(R.string.local_cursor), stringResource(R.string.local_cursor_desc), s.localCursor) { v ->
                         app.updateSettings { it.copy(localCursor = v) }
                     }
-                    SectionTitle(stringResource(R.string.scroll_section_mouse))
+                    SectionTitle(stringResource(R.string.scroll_section_mouse), Modifier.bringIntoViewRequester(mouseScroll))
                     Item(Icons.Outlined.Speed, stringResource(R.string.wheel_speed), stringResource(R.string.percent, s.wheelSpeed)) { dialog = "wheelSpeed" }
                     Item(Icons.Outlined.Mouse, stringResource(R.string.wheel_mode), wheelModeName(s.wheelMode)) { dialog = "wheelMode" }
                     Toggle(Icons.Outlined.Gesture, stringResource(R.string.smooth_wheel), stringResource(R.string.smooth_wheel_desc), s.smoothWheel) { v ->
@@ -201,12 +227,12 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     Toggle(Icons.Outlined.SwapVert, stringResource(R.string.reverse_wheel), stringResource(R.string.reverse_wheel_desc), s.reverseWheel) { v ->
                         app.updateSettings { it.copy(reverseWheel = v) }
                     }
-                    SectionTitle(stringResource(R.string.scroll_section_touch))
+                    SectionTitle(stringResource(R.string.scroll_section_touch), Modifier.bringIntoViewRequester(touchScroll))
                     Item(Icons.Outlined.TouchApp, stringResource(R.string.touch_scroll_speed), stringResource(R.string.percent, s.touchScrollSpeed)) { dialog = "touchScrollSpeed" }
                     Toggle(Icons.Outlined.Gesture, stringResource(R.string.touch_scroll_fling), stringResource(R.string.touch_scroll_fling_desc), s.touchScrollFling) { v ->
                         app.updateSettings { it.copy(touchScrollFling = v) }
                     }
-                    SectionTitle(stringResource(R.string.cat_keyboard))
+                    SectionTitle(stringResource(R.string.cat_keyboard), Modifier.bringIntoViewRequester(keyboard))
                     Toggle(Icons.Outlined.Keyboard, stringResource(R.string.double_tap_keyboard), stringResource(R.string.double_tap_keyboard_desc), s.doubleTapKeyboard) { v ->
                         app.updateSettings { it.copy(doubleTapKeyboard = v) }
                     }
@@ -221,7 +247,15 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     )
                 }
                 SettingsCategory.TERMINAL -> {
-                    SectionTitle(stringResource(R.string.terminal))
+                    val terminal = remember { BringIntoViewRequester() }
+                    val help = remember { BringIntoViewRequester() }
+                    SettingsJumpRow(
+                        listOf(
+                            stringResource(R.string.terminal) to terminal,
+                            stringResource(R.string.menu_help) to help,
+                        ),
+                    )
+                    SectionTitle(stringResource(R.string.terminal), Modifier.bringIntoViewRequester(terminal))
                     Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.terminal_font_size, s.terminalFont), modifier = Modifier.weight(1f))
                         fun resize(size: Int) {
@@ -236,7 +270,7 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                         }
                     }
                     Surface(color = Color(0xFF0B0D14), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                        Text("~ $ echo Airhand\nAirhand\n~ $ ▎", Modifier.padding(16.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
+                        Text("~ $ echo Motide\nMotide\n~ $ ▎", Modifier.padding(16.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
                             lineHeight = (s.terminalFont * 1.25f).sp, color = Color(0xFFE3E6EF))
                     }
                     Toggle(Icons.Outlined.Keyboard, stringResource(R.string.terminal_auto_keyboard), stringResource(R.string.terminal_auto_keyboard_desc), s.terminalAutoKeyboard) { v ->
@@ -245,11 +279,19 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     Toggle(Icons.Outlined.Vibration, stringResource(R.string.terminal_haptics), stringResource(R.string.terminal_haptics_desc), s.terminalHaptics) { v ->
                         app.updateSettings { it.copy(terminalHaptics = v) }
                     }
-                    SectionTitle(stringResource(R.string.menu_help))
+                    SectionTitle(stringResource(R.string.menu_help), Modifier.bringIntoViewRequester(help))
                     Text(stringResource(R.string.terminal_help), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium)
                 }
                 SettingsCategory.NETWORK_DEVICE -> {
-                    SectionTitle(stringResource(R.string.settings_server))
+                    val serverSection = remember { BringIntoViewRequester() }
+                    val deviceSection = remember { BringIntoViewRequester() }
+                    SettingsJumpRow(
+                        listOf(
+                            stringResource(R.string.settings_server) to serverSection,
+                            stringResource(R.string.settings_this_device) to deviceSection,
+                        ),
+                    )
+                    SectionTitle(stringResource(R.string.settings_server), Modifier.bringIntoViewRequester(serverSection))
                     for (relay in s.servers) {
                         val selected = relay == s.selectedRelay
                         val label = relay.label
@@ -281,7 +323,7 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     )
 
                     Item(Icons.Outlined.Speed, stringResource(R.string.route_preference), stringResource(Messages.routeName(s.route))) { dialog = "route" }
-                    SectionTitle(stringResource(R.string.settings_this_device))
+                    SectionTitle(stringResource(R.string.settings_this_device), Modifier.bringIntoViewRequester(deviceSection))
                     Item(Icons.Outlined.Smartphone, stringResource(R.string.device_name), app.settings.deviceName()) { dialog = "name" }
                     val saved = host.code ?: app.hostCodes.load()?.code?.toString()
                     Item(
@@ -298,9 +340,19 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     ) { dialog = "forgetPaired" }
                 }
                 SettingsCategory.ABOUT -> {
-                    SectionTitle(stringResource(R.string.settings_general))
+                    val general = remember { BringIntoViewRequester() }
+                    val data = remember { BringIntoViewRequester() }
+                    val about = remember { BringIntoViewRequester() }
+                    SettingsJumpRow(
+                        listOf(
+                            stringResource(R.string.settings_general) to general,
+                            stringResource(R.string.settings_data) to data,
+                            stringResource(R.string.settings_about) to about,
+                        ),
+                    )
+                    SectionTitle(stringResource(R.string.settings_general), Modifier.bringIntoViewRequester(general))
                     Item(Icons.Outlined.Language, stringResource(R.string.settings_language), languageName(language)) { dialog = "language" }
-                    SectionTitle(stringResource(R.string.settings_data))
+                    SectionTitle(stringResource(R.string.settings_data), Modifier.bringIntoViewRequester(data))
                     Item(
                         Icons.Outlined.DeleteSweep,
                         stringResource(R.string.clear_devices),
@@ -314,9 +366,10 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                         modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
                     )
 
-                    SectionTitle(stringResource(R.string.settings_about))
+                    SectionTitle(stringResource(R.string.settings_about), Modifier.bringIntoViewRequester(about))
                     Item(Icons.Outlined.Info, stringResource(R.string.version), stringResource(R.string.version_value, BuildConfig.VERSION_NAME, Native.protocolVersion()))
                     Item(Icons.Outlined.Link, "GitHub", PROJECT_URL) { openProjectPage(ctx) }
+                    Item(Icons.Outlined.Link, stringResource(R.string.motide_upstream_credit), UPSTREAM_URL) { openProjectPage(ctx, UPSTREAM_URL) }
                     if (app.updater.enabled) {
                         UpdateItems(update, s, onChannel = { dialog = "updateChannel" }, onProxy = { dialog = "updateProxy" }) { v ->
                             app.updateSettings { it.copy(checkUpdates = v) }
@@ -496,14 +549,14 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
             onDismiss = { dialog = null },
             onCopy = { text ->
                 dialog = null
-                app.clipboard.write(text, "Airhand crash log")
+                app.clipboard.write(text, "Motide crash log")
                 scope.launch { snackbar.showSnackbar(ctx.getString(R.string.copied)) }
             },
             onShare = { text ->
                 dialog = null
                 val send = Intent(Intent.ACTION_SEND)
                     .setType("text/plain")
-                    .putExtra(Intent.EXTRA_SUBJECT, "Airhand crash log")
+                    .putExtra(Intent.EXTRA_SUBJECT, "Motide crash log")
                     .putExtra(Intent.EXTRA_TEXT, text)
                 runCatching { ctx.startActivity(Intent.createChooser(send, null)) }
             },
@@ -547,6 +600,24 @@ private fun SettingsTabs(category: SettingsCategory, onCategory: (SettingsCatego
             ScrollableTabRow(selectedTabIndex = category.ordinal, edgePadding = 0.dp, tabs = tabs)
         } else {
             TabRow(selectedTabIndex = category.ordinal, tabs = tabs)
+        }
+    }
+}
+
+/** Compact section shortcuts keep long categories discoverable without changing any setting behavior. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SettingsJumpRow(sections: List<Pair<String, BringIntoViewRequester>>) {
+    val scope = rememberCoroutineScope()
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        sections.forEach { (label, requester) ->
+            AssistChip(
+                onClick = { scope.launch { requester.bringIntoView() } },
+                label = { Text(label, maxLines = 1) },
+            )
         }
     }
 }
@@ -802,8 +873,8 @@ internal fun SettingRow(
 ) {
     val colors = MaterialTheme.colorScheme
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         BoxWithConstraints(Modifier.fillMaxWidth()) {
             val showIcon = maxWidth >= 200.dp * LocalDensity.current.fontScale
@@ -816,7 +887,11 @@ internal fun SettingRow(
                 trailing()
             }
         }
-        Text(desc, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        Text(
+            desc,
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurfaceVariant,
+        )
         problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Brand.warn) }
     }
 }

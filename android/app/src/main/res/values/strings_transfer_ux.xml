@@ -1,0 +1,4 @@
+<resources>
+    <string name="transfer_session_active_hint">You can close this menu. Receiving continues while this session and file offer are active.</string>
+    <string name="transfer_session_expired">This offer expired. Ask the other device to share the files again.</string>
+</resources>

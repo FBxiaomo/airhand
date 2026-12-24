@@ -101,7 +101,7 @@ fn unauthorized() -> Response {
             WWW_AUTHENTICATE,
             HeaderValue::from_static(r#"Basic realm="Airhand", charset="UTF-8""#),
         )],
-        "Airhand: password required",
+        "Motide: password required",
     )
         .into_response()
 }

@@ -79,6 +79,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -165,7 +166,7 @@ internal val OsKind.deviceMode get() = if (this == OsKind.IOS) Mode.VIEW_ONLY el
  * 连接的过程留在这一页（按钮 / 设备上转圈），连上了才进入远程画面；连不上就在原地说明原因。
  * 连接过的设备不在线时，在设备上显示"等待上线"，对方一上线就自动连上。
  *
- * "终端"（连接方式、设备旁的图标或“更多”菜单）：不传画面，只在对方电脑上开一个终端（[TerminalActivity]），
+ * "终端"（连接方式或设备“更多”菜单）：不传画面，只在对方电脑上开一个终端（[TerminalActivity]），
  * 连接的过程和远程画面一样留在这一页。每台电脑的终端互不影响。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -389,8 +390,20 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
     fun androidx.compose.foundation.lazy.LazyListScope.deviceRows(rows: List<SavedDevice>) {
         items(rows, key = { it.id }) { d ->
             val os = OsKind.of(d.hostOs)
+            val resumable = current?.takeIf { it.code == d.code &&
+                (phase is RemoteSession.Phase.Live || phase is RemoteSession.Phase.Reconnecting) }
             DeviceRow(
                 d,
+                resume = resumable != null,
+                onPrimary = {
+                    if (resumable != null) {
+                        val latest = resumable.phase.value
+                        if (app.session.value === resumable &&
+                            (latest is RemoteSession.Phase.Live || latest is RemoteSession.Phase.Reconnecting)) {
+                            ctx.startActivity(Intent(ctx, SessionActivity::class.java))
+                        }
+                    } else go(d.code, os.deviceMode)
+                },
                 os = os,
                 online = presence[d.code],
                 connecting = busyCode == d.code || d.code in connectingTerminals,
@@ -427,7 +440,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     Text(stringResource(R.string.app_name), style = MaterialTheme.typography.titleLarge)
                 }
                 Box(Modifier.align(Alignment.CenterVertically)) {
-                    ServerPill(server) { serverDetails = true }
+                    ServerPill(server, explicitRelay = true) { serverDetails = true }
                 }
             }
         }
@@ -439,6 +452,7 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                     name = cardName(s.hostName.collectAsState().value.ifBlank { Code.format(s.code) }, s.server),
                     os = s.hostOs.collectAsState().value,
                     status = stringResource(when {
+                        phase is RemoteSession.Phase.Reconnecting -> R.string.session_reconnecting
                         s.access.collectAsState().value.viewOnly -> R.string.view_only
                         s.mode == Mode.EXTENSION -> R.string.extension_mode
                         else -> R.string.session_active
@@ -487,18 +501,9 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                         app.updateSettings { it.selectRelay(target) }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(if (formWaiting) R.string.device_waiting else R.string.home_code_hint), Modifier.weight(1f).padding(vertical = 10.dp), style = MaterialTheme.typography.labelLarge)
-                        if (formBusy) {
-                            TextButton(onClick = { cancel(code) }) {
-                                CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text(stringResource(R.string.cancel))
-                            }
-                        } else if (code.length == 6) {
-                            TextButton(onClick = { submit(code) }) {
-                                Text(stringResource(R.string.connect))
-                            }
-                        } else if (clipHasText) {
+                        Text(stringResource(R.string.home_code_hint), Modifier.weight(1f).padding(vertical = 10.dp),
+                            style = MaterialTheme.typography.labelLarge)
+                        if (!formBusy && clipHasText) {
                             TextButton(onClick = {
                                 val found = Code.find(app.clipboard.read())
                                 if (found != null) {
@@ -515,7 +520,8 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                             }
                         }
                     }
-                    val codeLabel = stringResource(R.string.connect_title)
+                    val invalidCode = code.length == 6 && Code.parse(code) == null
+                    val codeLabel = stringResource(R.string.home_code_hint)
                     CodeInput(
                         value = code,
                         onValueChange = {
@@ -527,18 +533,21 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                         },
                         onSubmit = { submit(it) },
                         enabled = !formBusy,
-                        isError = formError != null && errorCode == code,
+                        isError = invalidCode || (formError != null && errorCode == code),
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = codeLabel },
                     )
+                    if (invalidCode) Text(stringResource(R.string.home_code_invalid), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(top = 4.dp))
                     val currentMode = stringResource(when (selected) {
                         Mode.VIEW_ONLY -> R.string.view_only
                         Mode.EXTENSION -> R.string.extension_mode
                         null -> R.string.terminal_open
                         else -> R.string.control
                     })
-                    TextButton(onClick = { expandedModes = !expandedModes }, modifier = Modifier.fillMaxWidth()) {
+                    TextButton(onClick = { expandedModes = !expandedModes }, enabled = !formBusy, modifier = Modifier.fillMaxWidth()) {
                         Text(stringResource(R.string.home_options, currentMode), Modifier.weight(1f))
                         Text(stringResource(if (expandedModes) R.string.home_collapse else R.string.home_change))
+                        Icon(Icons.Outlined.ArrowDropDown, null, Modifier.size(20.dp).rotate(if (expandedModes) 180f else 0f))
                     }
                     if (expandedModes) {
                         ConnectionModes(
@@ -623,6 +632,19 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
                             ExtensionPositionPicker(position, enabled) { position = it }
                             if (sizeError) Text(stringResource(R.string.extension_invalid), color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    if (formBusy) {
+                        OutlinedButton(onClick = { cancel(code) }, modifier = Modifier.fillMaxWidth()) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(if (formWaiting) R.string.home_cancel_wait else R.string.home_cancel_connect))
+                        }
+                    } else {
+                        Button(onClick = { submit(code) }, enabled = Code.parse(code) != null,
+                            modifier = Modifier.fillMaxWidth()) {
+                            Text(stringResource(R.string.connect))
                         }
                     }
                     AnimatedVisibility(formError != null) {
@@ -1002,6 +1024,8 @@ private fun EmptyDevices() {
 @Composable
 private fun DeviceRow(
     d: SavedDevice,
+    resume: Boolean,
+    onPrimary: () -> Unit,
     os: OsKind,
     online: Boolean?,
     connecting: Boolean,
@@ -1019,7 +1043,11 @@ private fun DeviceRow(
 ) {
     val ctx = LocalContext.current
     val title = d.title().ifBlank { Code.format(d.code) }
-    val action = stringResource(if (os.deviceMode == Mode.VIEW_ONLY) R.string.view_only else R.string.control)
+    val action = stringResource(when {
+        resume -> R.string.home_resume_screen
+        os.deviceMode == Mode.VIEW_ONLY -> R.string.view_only
+        else -> R.string.control
+    })
     var menu by remember { mutableStateOf(false) }
     var group by remember { mutableStateOf<Int?>(null) }
     Row(
@@ -1033,9 +1061,7 @@ private fun DeviceRow(
     ) {
         Row(
             Modifier.weight(1f)
-                .clickable(enabled = !connecting && !waiting && !actionPending, role = Role.Button, onClickLabel = action) {
-                    onConnect(os.deviceMode)
-                }
+                .clickable(enabled = !connecting && !waiting && !actionPending, role = Role.Button, onClickLabel = action, onClick = onPrimary)
                 .padding(start = 12.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -1044,22 +1070,22 @@ private fun DeviceRow(
             Column(Modifier.weight(1f)) {
                 Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val ago = Messages.ago(ctx, d.lastUsed)
-                Row {
-                    Text("${Code.format(d.code)} · $action", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (ago.isNotBlank()) Text(" · $ago", style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val availability = when (online) {
+                    true -> stringResource(R.string.device_online)
+                    false -> stringResource(R.string.device_offline)
+                    null -> ""
                 }
+                val metadata = listOf(Code.format(d.code), availability, ago).filter { it.isNotBlank() }.joinToString(" · ")
+                Text(metadata, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 when {
                     waiting -> Text(stringResource(R.string.device_waiting), style = MaterialTheme.typography.bodySmall, color = Brand.warn)
                     error != null -> Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
             }
-        }
-        if (os.isComputer && !connecting && !waiting && !actionPending) {
-            IconButton(onClick = { onConnect(null) }) {
-                Icon(Icons.Outlined.Terminal, "$title · ${stringResource(R.string.terminal_open)}",
-                    modifier = Modifier.size(21.dp), tint = MaterialTheme.colorScheme.primary)
+            if (!connecting && !waiting && !actionPending) {
+                Text(action, modifier = Modifier.padding(horizontal = 6.dp),
+                    color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
             }
         }
         when {

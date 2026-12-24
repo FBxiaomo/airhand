@@ -122,7 +122,7 @@ A bare `airhand.exe` doesn't run without being installed: release builds ask you
 
 ## Updates
 
-Released builds of Airhand check GitHub Releases ([sqlpxc/airhand](https://github.com/sqlpxc/airhand/releases)) for new versions, tell you when there is one, and download and install it with one click. These options are under **Settings → Updates** in the main window (for Android and iOS see [Android](android.md#updates) and [iOS](ios.md#updates)):
+Released builds of Airhand check GitHub Releases ([FBxiaomo/airhand](https://github.com/FBxiaomo/airhand/releases)) for new versions, tell you when there is one, and download and install it with one click. These options are under **Settings → Updates** in the main window (for Android and iOS see [Android](android.md#updates) and [iOS](ios.md#updates)):
 
 - **Channel**: **Stable** (the default) only updates to released versions; **Pre-release** also updates to versions being tested (`-rc.N`, marked Pre-release on GitHub): new features sooner, possibly unstable. Updates only go forward: switching from pre-release back to stable doesn't downgrade, you get the next stable version that's newer than yours
 - **Check automatically** (on by default): a minute after starting, then every 6 hours; **Check for updates now** works any time. It uses GitHub's API without signing in (60 requests per hour per IP). If GitHub needs a proxy, set `HTTPS_PROXY`; on Windows the system proxy settings work too

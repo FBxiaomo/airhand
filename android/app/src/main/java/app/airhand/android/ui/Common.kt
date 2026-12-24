@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -77,6 +78,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import app.airhand.android.AirhandApp
 import app.airhand.android.R
+import app.airhand.android.core.Code
 import app.airhand.android.core.ExtensionResolution
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.ServerState
@@ -85,11 +87,12 @@ import app.airhand.android.ui.theme.Brand
 import app.airhand.android.ui.theme.Mono
 import kotlin.math.roundToInt
 
-internal const val PROJECT_URL = "https://github.com/sqlpxc/airhand"
+internal const val PROJECT_URL = "https://github.com/FBxiaomo/airhand"
+internal const val UPSTREAM_URL = "https://github.com/sqlpxc/airhand"
 
-internal fun openProjectPage(context: Context) {
+internal fun openProjectPage(context: Context, url: String = PROJECT_URL) {
     runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(PROJECT_URL)))
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
     }.onFailure {
         // 有些电视没有安装浏览器。
         Toast.makeText(context, R.string.open_link_failed, Toast.LENGTH_SHORT).show()
@@ -163,7 +166,7 @@ fun serverColor(s: ServerState): Color = when (s) {
 
 /** 与服务器的连接状态：小圆点 + 文字 */
 @Composable
-fun ServerPill(state: ServerState, onClick: (() -> Unit)? = null) {
+fun ServerPill(state: ServerState, explicitRelay: Boolean = false, onClick: (() -> Unit)? = null) {
     val text = when (state) {
         ServerState.Connected -> stringResource(R.string.server_online)
         ServerState.Connecting -> stringResource(R.string.connecting)
@@ -177,7 +180,7 @@ fun ServerPill(state: ServerState, onClick: (() -> Unit)? = null) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(8.dp).clip(CircleShape).background(serverColor(state)))
             Spacer(Modifier.width(8.dp))
-            Text(text, style = MaterialTheme.typography.labelMedium)
+            Text(if (explicitRelay) stringResource(R.string.home_relay_state_label, text) else text, style = MaterialTheme.typography.labelMedium)
         }
     }
 }
@@ -259,12 +262,13 @@ fun CodeInput(
     isError: Boolean = false,
     focusRequester: FocusRequester = remember { FocusRequester() },
 ) {
+    var focused by remember { mutableStateOf(false) }
     var tfv by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
     if (tfv.text != value) tfv = TextFieldValue(value, TextRange(value.length))
     BasicTextField(
         value = tfv,
         onValueChange = { v ->
-            val digits = v.text.filter { it.isDigit() }.take(6)
+            val digits = v.text.filter { it in '0'..'9' }.take(6)
             // 和输入框自己的上一个值比（`value` 要等重组才更新）：同一个值只通知一次
             val old = tfv.text
             tfv = TextFieldValue(digits, TextRange(digits.length))
@@ -275,10 +279,10 @@ fun CodeInput(
         enabled = enabled,
         singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword, imeAction = ImeAction.Go),
-        keyboardActions = KeyboardActions(onGo = { if (value.length == 6) onSubmit(value) }),
+        keyboardActions = KeyboardActions(onGo = { if (enabled && Code.parse(value) != null) onSubmit(value) }),
         cursorBrush = SolidColor(Color.Transparent),
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = Color.Transparent),
-        modifier = modifier.focusRequester(focusRequester),
+        modifier = modifier.focusRequester(focusRequester).onFocusChanged { focused = it.isFocused },
         decorationBox = { inner ->
             Box {
                 Box(Modifier.size(1.dp)) { inner() }
@@ -286,7 +290,7 @@ fun CodeInput(
                     for (i in 0 until 6) {
                         if (i == 3) Spacer(Modifier.width(6.dp))
                         val c = value.getOrNull(i)
-                        val active = i == value.length && enabled
+                        val active = focused && enabled && i == value.length.coerceAtMost(5)
                         val border = when {
                             isError -> MaterialTheme.colorScheme.error
                             active -> MaterialTheme.colorScheme.primary

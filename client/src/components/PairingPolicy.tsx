@@ -1,11 +1,19 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, type HostState, type PairingMode } from "../lib/api";
 import { validCustomPairing } from "../lib/connection-form";
 import { useT } from "../lib/i18n";
+import { GlassSelect } from "./LiquidGlass";
+import { IconKey, IconCheck } from "./Icons";
+import { Row } from "./SettingsRow";
+import { PairingCodeButton } from "./PairingCode";
 
 /** Fixed-code contents are loaded only on an explicit local reveal and never put in the shared store. */
 export function PairingPolicy({ host }: { host: HostState }) {
   const t = useT();
+  const id = useId();
+  const modeId = id + "-mode";
+  const customId = id + "-custom";
+  const confirmId = id + "-confirm";
   const settings = api.host;
   const active = host.pairingMode ?? "temporary";
   const remotelyControlled = host.controllers.length > 0;
@@ -73,47 +81,57 @@ export function PairingPolicy({ host }: { host: HostState }) {
     }
   };
   if (!host.customPairingSupported || !settings) return null;
-  if (remotelyControlled) return <p className="field-hint">{t("security.pairingRemoteLock")}</p>;
+  if (remotelyControlled) {
+    return <Row title={t("security.pairingMode")} desc={t("security.pairingRemoteLock")} />;
+  }
+  const saveButton = (
+    <button type="button" className="primary-btn small" disabled={busy || !valid || !changed}
+      aria-busy={busy} onClick={() => void save()}>
+      <IconCheck size={14} /> {t("security.savePairingPolicy")}
+    </button>
+  );
+  const errorText = error ? <span className="field-error" role="alert">{t("security.pairingPolicyError")}</span> : null;
   return (
-    <div className="form" aria-label={t("security.pairingMode")}>
-      <div className="field">
-        <label className="field-label" htmlFor="pairing-mode">{t("security.pairingMode")}</label>
-        <select className="text-input" id="pairing-mode" value={mode} disabled={busy}
-          onChange={(e) => { setMode(e.currentTarget.value as PairingMode); setCustom(""); setConfirm(""); hide(); }}>
+    <>
+      <Row title={t("security.pairingMode")} labelFor={modeId} descId={modeId + "-hint"}
+        desc={<>{t("security.pairingPolicyHint")}{!fixed && errorText && <><br />{errorText}</>}</>}
+        className="pairing-policy-options">
+        <GlassSelect icon={IconKey} id={modeId} name="pairingMode" value={mode} disabled={busy}
+          aria-describedby={modeId + "-hint"}
+          onChange={(e) => { setMode(e.currentTarget.value as PairingMode); setCustom(""); setConfirm(""); setError(false); hide(); }}>
           <option value="temporary">{t("security.pairingTemporary")}</option>
           <option value="custom">{t("security.pairingCustom")}</option>
           <option value="both">{t("security.pairingBoth")}</option>
-        </select>
-        <p className="field-hint">{t("security.pairingPolicyHint")}</p>
-      </div>
-      {fixed && <>
-        <div className="field">
-          <label className="field-label" htmlFor="custom-pairing">{t("security.customCode")}</label>
-          <input id="custom-pairing" aria-invalid={!!custom && !validCustomPairing(custom)}
-            type="password" className="text-input" autoComplete="new-password" autoCapitalize="characters" maxLength={16}
-            value={custom} disabled={busy} placeholder={host.hasCustomPairing ? "••••••••" : ""}
-            onChange={(e) => setCustom(e.currentTarget.value.toUpperCase())} />
-          <p className="field-hint">{t("security.customCodeHint")}</p>
+        </GlassSelect>
+        {!fixed && saveButton}
+      </Row>
+      {fixed && <div className="row stack pairing-policy-edit" aria-label={t("security.customCode")}>
+        <div className="row-text">
+          <label className="row-title" htmlFor={customId}>{t("security.customCode")}</label>
+          <div className="row-desc" id={customId + "-hint"}>{t("security.customCodeHint")}</div>
         </div>
-        {!!custom && <div className="field">
-          <label className="field-label" htmlFor="confirm-custom-pairing">{t("security.confirmCustomCode")}</label>
-          <input id="confirm-custom-pairing" aria-invalid={!!confirm && confirm !== custom}
-            type="password" className="text-input" autoComplete="new-password" autoCapitalize="characters"
-            maxLength={16} disabled={busy} value={confirm} onChange={(e) => setConfirm(e.currentTarget.value.toUpperCase())} />
-        </div>}
-        {host.hasCustomPairing && !host.pairingLocked && <div className="form-actions">
-          <button className="ghost-btn small" type="button" disabled={busy} onClick={() => void reveal()}>
-            {t(revealed ? "host.hidePairing" : "host.showPairing")}
-          </button>
-          {revealed && <span className="mono" aria-live="polite">{revealed}</span>}
-        </div>}
-      </>}
-      <div className="form-actions">
-        <button type="button" className="primary-btn small" disabled={busy || !valid || !changed} onClick={() => void save()}>
-          {t("security.savePairingPolicy")}
-        </button>
-      </div>
-      {error && <p className="field-error" role="alert">{t("security.pairingPolicyError")}</p>}
-    </div>
+        <div className="form">
+          <input id={customId} aria-invalid={!!custom && !validCustomPairing(custom)}
+            aria-describedby={customId + "-hint"} type="password" className="text-input"
+            autoComplete="new-password" autoCapitalize="characters" maxLength={16} spellCheck={false}
+            value={custom} disabled={busy} placeholder={host.hasCustomPairing ? "••••••••" : ""}
+            onChange={(e) => { setCustom(e.currentTarget.value.toUpperCase()); setError(false); hide(); }} />
+          {!!custom && <div className="field">
+            <label className="field-label" htmlFor={confirmId}>{t("security.confirmCustomCode")}</label>
+            <input id={confirmId} aria-invalid={!!confirm && confirm !== custom}
+              type="password" className="text-input" autoComplete="new-password" autoCapitalize="characters"
+              maxLength={16} disabled={busy} value={confirm} spellCheck={false}
+              onChange={(e) => setConfirm(e.currentTarget.value.toUpperCase())} />
+          </div>}
+          <div className="form-actions pairing-policy-actions">
+            {host.hasCustomPairing && !host.pairingLocked && <PairingCodeButton value={revealed}
+              action={t(revealed ? "host.hidePairing" : "host.showPairing")}
+              masked="•••• ••••" disabled={busy} onClick={() => void reveal()} />}
+            <div className="pairing-policy-save">{saveButton}</div>
+          </div>
+          {errorText}
+        </div>
+      </div>}
+    </>
   );
 }

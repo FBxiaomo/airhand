@@ -1,29 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 通知栏小图标（单色） -->
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="24dp"
-    android:height="24dp"
-    android:viewportWidth="800"
-    android:viewportHeight="800">
-    <group
-        android:translateX="-95"
-        android:translateY="-96">
-        <path
-            android:pathData="M 330 409 A 154 154 0 0 1 484 255"
-            android:strokeWidth="54"
-            android:strokeColor="#FFFFFF"
-            android:strokeLineCap="round" />
-        <path
-            android:pathData="M 226 409 A 258 258 0 0 1 484 151"
-            android:strokeWidth="54"
-            android:strokeColor="#FFFFFF"
-            android:strokeAlpha="0.6"
-            android:strokeLineCap="round" />
-        <path
-            android:pathData="M 484 409 L 484 783 L 583 700 L 645 846 L 708 820 L 645 674 L 770 674 Z"
-            android:fillColor="#FFFFFF"
-            android:strokeColor="#FFFFFF"
-            android:strokeWidth="44"
-            android:strokeLineJoin="round" />
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="124" android:viewportHeight="124">
+  <group android:translateY="12">
+    <group android:pivotX="62" android:pivotY="50" android:scaleX="1.09" android:scaleY="1.09">
+      <path android:fillColor="#FFFFFF" android:pathData="M16 22C31 22 43 19 52 27C60 34 62 44 57 55C48 75 32 79 14 76Q12 75 12 72L13 62Q13 59 16 59C29 60 39 55 46 45Q48 42 44 44C35 50 27 50 20 43C15 38 13 31 13 25Q13 22 16 22Z"/>
+      <group android:pivotX="62" android:pivotY="50" android:rotation="180"><path android:fillColor="#FFFFFF" android:pathData="M16 22C31 22 43 19 52 27C60 34 62 44 57 55C48 75 32 79 14 76Q12 75 12 72L13 62Q13 59 16 59C29 60 39 55 46 45Q48 42 44 44C35 50 27 50 20 43C15 38 13 31 13 25Q13 22 16 22Z"/></group>
     </group>
+  </group>
 </vector>

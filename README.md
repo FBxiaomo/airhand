@@ -1,14 +1,16 @@
-<p align="center"><img src="assets/icon.svg" width="96" alt="Airhand"></p>
+<p align="center"><img src="assets/icon.svg" width="96" alt="Motide"></p>
 
-<h1 align="center">Airhand</h1>
+<h1 align="center">Motide</h1>
 
 <p align="center"><b>High-performance, low-latency remote desktop</b><br>QUIC transport · hardware encoding and decoding · up to 120 fps<br>Windows · macOS · Linux · Android · iOS · browser</p>
 
 <p align="center"><b>English</b> · <a href="README.zh-CN.md">简体中文</a></p>
 
+**Project origin:** Motide is an independently maintained fork by [FBxiaomo](https://github.com/FBxiaomo/airhand), based on [Airhand](https://github.com/sqlpxc/airhand) by sqlpxc and contributors. It is not an official upstream release. The original [MIT license and copyright notice](LICENSE) are retained. Use this fork for [downloads](https://github.com/FBxiaomo/airhand/releases) and [issues](https://github.com/FBxiaomo/airhand/issues). Some packages and components retain the Airhand name for upgrade compatibility.
+
 ---
 
-Airhand is a **high-performance, low-latency** remote desktop: the screen is encoded on the GPU (AV1 / HEVC / H.264) at up to 120 fps and sent over QUIC; when the network slows down it skips to the latest frame instead of letting lag pile up; and the mouse pointer is drawn locally, so it moves without delay.
+Motide is a **high-performance, low-latency** remote desktop: the screen is encoded on the GPU (AV1 / HEVC / H.264) at up to 120 fps and sent over QUIC; when the network slows down it skips to the latest frame instead of letting lag pile up; and the mouse pointer is drawn locally, so it moves without delay.
 
 The same program is both the **host** (the device being controlled) and the **controller** (the device you control it from). The two sides meet through a **relay server** that you deploy yourself. It's small, and Docker Compose deploys it with one command. Enter the other side's 6-digit **control code** to connect.
 
@@ -50,10 +52,10 @@ See [How it works → Video](docs/architecture.md#video) for details.
 - **Audio**: the host's system audio plays on the controller (Opus + adaptive jitter buffer), with optional A/V sync for watching videos. The other way, the controller can send its microphone to meeting apps and voice typing on Windows, macOS 14.2+ and Linux (PipeWire) hosts, where it's the recording device **Airhand Microphone**: on Windows a virtual USB microphone plugged through [airhand-dock](https://github.com/sqlpxc/airhand-dock) and usbip-win2, like gamepads. [Details](docs/usage.md#microphone)
 - **USB video**: choose **Airhand Screen** in local OBS to capture the remote desktop, or forward your webcam to the host as **Airhand Camera**. Independent switches; no OBS plugin needed. [Details](docs/usage.md#usb-video)
 - **USB keyboard and mouse** (Windows): hosts with usbip-win2 use [airhand-dock](https://github.com/sqlpxc/airhand-dock) to plug in a virtual USB keyboard and mouse. Ordinary remote control still works without the driver. [Details](docs/usage.md#windows-installation)
-- **Gamepads**: gamepads on the controller (desktop and web consoles, Android phones and TVs, iPhone / iPad) are plugged into Windows and Linux hosts as wired Xbox 360 controllers through [airhand-dock](https://github.com/sqlpxc/airhand-dock), so every game sees a real gamepad, and games make your gamepad vibrate. Game keys on phones can be an on-screen gamepad too. Windows hosts need the [usbip-win2](https://github.com/vadimgrn/usbip-win2) driver, which the Airhand installer includes and offers to install. [Details](docs/usage.md#gamepads)
+- **Gamepads**: gamepads on the controller (desktop and web consoles, Android phones and TVs, iPhone / iPad) are plugged into Windows and Linux hosts as wired Xbox 360 controllers through [airhand-dock](https://github.com/sqlpxc/airhand-dock), so every game sees a real gamepad, and games make your gamepad vibrate. Game keys on phones can be an on-screen gamepad too. Windows hosts need the [usbip-win2](https://github.com/vadimgrn/usbip-win2) driver, which the Motide installer includes and offers to install. [Details](docs/usage.md#gamepads)
 - **Handy tools**: two-way clipboard sync (text, images between desktop apps, plus files and folders sent when you paste), typing the clipboard as keystrokes, system shortcuts (Win, Alt+Tab, Ctrl+Shift+Esc…), multiple monitors (switch between them, show and control several at once, or give each its own window to put on your own screens in full screen), keyboard lock in fullscreen (also in a window on the Windows desktop app), quality presets
-- **Secure by default**: sessions are end-to-end encrypted, so the relay server can't see the screen or keystrokes; the first connection needs the pairing code shown on the other computer's Airhand home page (it never goes through the server), and its identity is recognized afterwards; TLS 1.3 with certificate pinning, brute-force protection for control codes; the host always sees who is connected and can disconnect them with one click
-- **Leaves nothing behind**: when the window is closed the host is just a tray icon and doesn't keep a WebView running; settings are in `config.toml` (the main window size, Home wallpaper and optional privacy image are stored separately), other runtime files are deleted on exit, and nothing is left after [uninstalling](docs/usage.md#uninstalling) (Windows has an uninstaller, where you choose whether the virtual display driver goes too; macOS has "Uninstall Airhand…" in Settings → About, Linux takes two commands)
+- **Secure by default**: sessions are end-to-end encrypted, so the relay server can't see the screen or keystrokes; the first connection needs the pairing code shown on the other computer's Motide home page (it never goes through the server), and its identity is recognized afterwards; TLS 1.3 with certificate pinning, brute-force protection for control codes; the host always sees who is connected and can disconnect them with one click
+- **Leaves nothing behind**: when the window is closed the host is just a tray icon and doesn't keep a WebView running; settings are in `config.toml` (the main window size, Home wallpaper and optional privacy image are stored separately), other runtime files are deleted on exit, and nothing is left after [uninstalling](docs/usage.md#uninstalling) (Windows has an uninstaller, where you choose whether the virtual display driver goes too; macOS has "Uninstall Motide…" in Settings → About, Linux takes two commands)
 - **Automatic updates**: released builds check GitHub Releases for new versions, on the stable (default) or pre-release channel; computers download, verify and install them with one click (Windows, macOS, Linux), Android hands them to the system installer, iOS opens the download page. [Details](docs/usage.md#updates)
 - **English and Chinese**: follows the system language; notices from the other computer and the server also appear in **your** language
 
@@ -95,7 +97,7 @@ You need:
 ### 1. Deploy the relay server
 
 ```bash
-git clone https://github.com/sqlpxc/airhand.git
+git clone https://github.com/FBxiaomo/airhand.git
 cd airhand
 docker compose up -d
 docker compose logs airhand | grep fingerprint   # note the certificate's SHA-256 fingerprint
@@ -139,9 +141,9 @@ The server address and fingerprint can also be changed later in the app (Setting
 
 ### 3. Connect
 
-1. Install Airhand on both computers (on Windows run the installer: installing for all users needs administrator rights, installing just for yourself doesn't but can't control the lock screen and UAC prompts; on macOS grant the permissions it asks for the first time)
-2. On the computer **to be controlled**, open Airhand: its 6-digit **control code** is on the home page (also on the first line of the tray menu)
-3. On **your** computer, open Airhand and enter that code under "Connect to another device" on the home page (this computer can still be controlled meanwhile). The first time you connect to that computer, also enter the 6-digit **pairing code** shown under its control code; after that it isn't needed
+1. Install Motide on both computers (on Windows run the installer: installing for all users needs administrator rights, installing just for yourself doesn't but can't control the lock screen and UAC prompts; on macOS grant the permissions it asks for the first time)
+2. On the computer **to be controlled**, open Motide: its 6-digit **control code** is on the home page (also on the first line of the tray menu)
+3. On **your** computer, open Motide and enter that code under "Connect to another device" on the home page (this computer can still be controlled meanwhile). The first time you connect to that computer, also enter the 6-digit **pairing code** shown under its control code; after that it isn't needed
 
 The full guide is in [Usage](docs/usage.md).
 
@@ -174,7 +176,7 @@ Open `http://localhost:8080` on that machine, or `https://<its address>:8080` fr
 
 - Everything runs over TLS 1.3 (QUIC), and clients verify the server by its certificate fingerprint. A client built without a fingerprint remembers the server's certificate on its first connection and refuses a different one later, so only that first connection is unprotected; pin the fingerprint for releases
 - **End-to-end encryption**: the picture, sound, keyboard and mouse input and the clipboard are encrypted between the host and the controller, so the relay server can neither read nor alter them; it only knows who connected to whom, when, and how much traffic flowed. The web console is where end-to-end encryption ends, so the machine running it can see the picture
-- **Control code + pairing code**: the server knows every control code, so the first connection also needs the pairing code shown in the host's Airhand window (it never goes through the server, and pairing pauses after 5 wrong codes); the host then remembers that controller. The Windows host runs as SYSTEM, so whoever can connect controls the computer with administrator rights; the host's Airhand home page always shows who is connected and lets you disconnect them or change the control code or pairing code (the tray menu also shows when someone is connected)
+- **Control code + pairing code**: the server knows every control code, so the first connection also needs the pairing code shown in the host's Motide window (it never goes through the server, and pairing pauses after 5 wrong codes); the host then remembers that controller. The Windows host runs as SYSTEM, so whoever can connect controls the computer with administrator rights; the host's Motide home page always shows who is connected and lets you disconnect them or change the control code or pairing code (the tray menu also shows when someone is connected)
 
 See [Security](docs/security.md) for details.
 

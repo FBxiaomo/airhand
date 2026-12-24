@@ -1685,6 +1685,14 @@ label.row-title {
   max-width: 100%;
   flex-wrap: wrap;
 }
+/* Pairing policy uses the same settings rows and glass select as the rest of Settings. */
+.pairing-policy-options { flex-wrap: wrap; }
+.pairing-policy-options .row-text { min-width: min(14rem, 100%); }
+.pairing-policy-options .row-control { min-width: 0; justify-content: flex-end; }
+.pairing-policy-options .glass-select { min-width: min(11.5rem, 100%); }
+.pairing-policy-edit .text-input { width: 100%; min-width: 0; }
+.pairing-policy-actions { flex-wrap: wrap; }
+.pairing-policy-save { margin-inline-start: auto; }
 .privacy-options .row-desc { margin: 0; }
 .refresh-gpu { width: 38px; height: 38px; border-radius: 50%; }
 .route-options {

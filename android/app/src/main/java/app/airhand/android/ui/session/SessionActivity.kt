@@ -67,6 +67,7 @@ import androidx.lifecycle.lifecycleScope
 import app.airhand.android.AirhandApp
 import app.airhand.android.R
 import app.airhand.android.controller.Gamepads
+import app.airhand.android.controller.isInputRelease
 import app.airhand.android.controller.PadState
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.Code
@@ -80,6 +81,7 @@ import app.airhand.android.ui.Messages
 import app.airhand.android.ui.theme.AirhandTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 
@@ -108,6 +110,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     private val landscape = mutableStateOf(true)
     private var localOrientation: Int? = ActivityInfo.SCREEN_ORIENTATION_SENSOR
     private var manualLandscape: Boolean? = null
+    private var rotationWatch: kotlinx.coroutines.Job? = null
 
     /** 这台设备接着的手柄：对方能接时插到对方电脑上（见 [Gamepads]） */
     private var gamepads: Gamepads? = null
@@ -238,11 +241,19 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     override fun canSendKeyboardInput(): Boolean =
         !compact.value && started.value && resumed && focused.value && session?.let { app.session.value === it && it.canSendInput() } == true
 
+    override fun canNavigateViewport(): Boolean =
+        !compact.value && started.value && resumed && focused.value &&
+            session?.let { app.session.value === it && it.mode != RemoteSession.Mode.TV &&
+                it.viewOnly && it.phase.value == RemoteSession.Phase.Live && it.frameReady.value } == true
+
+    override fun pointerEpoch(): Long = session?.gestureEpoch ?: -1L
+
     private fun releaseKeyboardCapture() {
         if (::view.isInitialized) view.releaseHardwareKeys() else keyboard.releaseKeys()
     }
 
     private fun updateKeyCapture() {
+        if (::view.isInitialized) view.reconcilePointerAccess()
         if (canSendKeyboardInput()) InputService.setKeyFilter(filteredKeys, ::releaseKeyboardCapture)
         else {
             InputService.clearKeyFilter(filteredKeys)
@@ -257,7 +268,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
 
     override val keyboard = KeyboardController(
         swapCtrlCommand = { session?.let { it.os == OsKind.MAC && it.swapCtrlCommand.value } == true },
-    ) { events -> session?.input(events, true) }
+    ) { events -> onInput(events, true) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -418,22 +429,26 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         val size = session?.extension
         val manual = manualLandscape ?: size?.takeUnless { it.follow || it.width == it.height }?.landscape
         val local = localOrientation
-        if (local != null && manual == null) {
-            requestedOrientation = local
-            landscape.value = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-            return
-        }
-        val wantLandscape = manual ?: orientation.landscape
-        landscape.value = wantLandscape
-        requestedOrientation = if (wantLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        val desired = if (local != null && manual == null) local
+            else if (manual ?: orientation.landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+        // Actual configuration, not a requested orientation, determines the UI in multi-window
+        // and on devices which ignore orientation locks.
+        landscape.value = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (requestedOrientation != desired) {
+            view.cancelPointerSequence()
+            try {
+                requestedOrientation = desired
+            } catch (error: IllegalStateException) {
+                manualLandscape = null
+                android.util.Log.w("airhand", "Orientation request unavailable", error)
+            }
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (::view.isInitialized) view.cancelPointerSequence()
         if (!AirhandApp.isTv(this)) {
             landscape.value = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
         }
@@ -444,8 +459,28 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
         val s = session
         val display = s?.extensionDisplay?.value
         if (s != null && display?.canRotate == true) {
+            if (rotationWatch?.isActive == true || s.phase.value != RemoteSession.Phase.Live) return
+            val target = !display.size.landscape
+            val restoreFollow = display.size.follow
             s.followExtension(false)
-            s.orientExtension(!display.size.landscape)
+            view.cancelPointerSequence()
+            s.orientExtension(target)
+            rotationWatch = lifecycleScope.launch {
+                val result = kotlinx.coroutines.withTimeoutOrNull(3500L) {
+                    combine(s.extensionDisplay, s.phase) { state, phase ->
+                        when {
+                            phase != RemoteSession.Phase.Live || state?.canRotate != true -> false
+                            state.size.landscape == target -> true
+                            else -> null
+                        }
+                    }.filterNotNull().first()
+                }
+                if (result != true && app.session.value === s && s.phase.value == RemoteSession.Phase.Live) {
+                    if (restoreFollow) s.followExtension(true)
+                    if (resumed && !compact.value) Toast.makeText(this@SessionActivity,
+                        R.string.session_rotation_unconfirmed, Toast.LENGTH_SHORT).show()
+                }
+            }
             return
         }
         if (localOrientation != null) {
@@ -479,6 +514,7 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     override fun onPause() {
         pipRequested = false
         resumed = false
+        if (::view.isInitialized) view.cancelPointerSequence()
         updateKeyCapture()
         super.onPause()
     }
@@ -557,15 +593,18 @@ class SessionActivity : AirhandActivity(), RemoteView.Host {
     }
 
     override fun onInput(events: List<Any>, now: Boolean) {
-        session?.input(events, now)
+        val s = session ?: return
+        if (app.session.value !== s) return
+        val allowed = if (canSendKeyboardInput()) events else events.filter(::isInputRelease)
+        if (allowed.isNotEmpty()) s.input(allowed, now)
     }
 
     override fun onToggleKeyboard() {
-        if (!compact.value) keyboardOpen.value = !keyboardOpen.value
+        if (canSendKeyboardInput()) keyboardOpen.value = !keyboardOpen.value
     }
 
     override fun onScreenPad(state: PadState?, rumble: Boolean) {
-        if (!compact.value) gamepads?.screen(state, rumble)
+        if (!compact.value && (canSendKeyboardInput() || state == null || state == PadState())) gamepads?.screen(state, rumble)
     }
 
     override fun onMouseMoved(mouse: VirtualMouse) {
@@ -584,6 +623,12 @@ fun SessionStatus(session: RemoteSession, big: Boolean, onExit: () -> Unit): Boo
     val frameReady by session.frameReady.collectAsState()
     val name by session.hostName.collectAsState()
     val extension = session.extensionDisplay.collectAsState().value?.state
+    val waiting = phase == RemoteSession.Phase.Live && !frameReady &&
+        (session.extension == null || extension == ExtensionState.ON)
+    val waitingLong by androidx.compose.runtime.produceState(false, session, waiting) {
+        value = false
+        if (waiting) { kotlinx.coroutines.delay(3000); value = true }
+    }
     val who = name.ifBlank { Code.format(session.code) }
     LaunchedEffect(phase) { if (phase is RemoteSession.Phase.Closed) onExit() }
 
@@ -602,7 +647,8 @@ fun SessionStatus(session: RemoteSession, big: Boolean, onExit: () -> Unit): Boo
                 val starting = hint == R.string.extension_starting
                 St(starting, ctx.getString(R.string.extension_mode), ctx.getString(hint), false, !starting, true)
             }
-            !frameReady -> St(true, ctx.getString(R.string.session_waiting_video), null, false, false, false)
+            !frameReady -> St(true, ctx.getString(R.string.session_waiting_video),
+                if (waitingLong) ctx.getString(R.string.session_waiting_pointer_paused) else null, false, false, false)
             else -> null
         }
         is RemoteSession.Phase.Reconnecting -> St(true, ctx.getString(R.string.session_reconnecting), Messages.problem(ctx, p.reason), false, false, true)
@@ -654,7 +700,7 @@ fun SessionStatus(session: RemoteSession, big: Boolean, onExit: () -> Unit): Boo
                     Button(onClick = onExit, modifier = Modifier.focusRequester(focus), shape = RoundedCornerShape(24.dp)) {
                         Text(stringResource(R.string.back))
                     }
-                } else if (s.scrim) {
+                } else if (s.scrim || waiting && waitingLong) {
                     if (phase is RemoteSession.Phase.WaitingHost) {
                         OutlinedButton(onClick = { session.retryNow() }) { Text(stringResource(R.string.retry)) }
                         Spacer(Modifier.height(8.dp))

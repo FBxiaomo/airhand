@@ -52,7 +52,6 @@ import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardHide
-import androidx.compose.material.icons.outlined.LinkOff
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.StayCurrentLandscape
@@ -125,7 +124,11 @@ import app.airhand.android.data.WheelMode
 import app.airhand.android.host.InputService
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.Messages
-import app.airhand.android.ui.OsAvatar
+import androidx.compose.material.icons.outlined.AspectRatio
+import app.airhand.android.ui.SessionChoiceGrid
+import app.airhand.android.ui.SessionControlCell
+import app.airhand.android.ui.QuickCellTier
+import app.airhand.android.ui.SessionControlMetrics
 import app.airhand.android.ui.QualityControls
 import app.airhand.android.ui.ToggleRow
 import app.airhand.android.ui.phone.AccessibilityGuide
@@ -209,7 +212,6 @@ fun PhoneSession(
 
     var mode by remember(os) { mutableStateOf(initialMode(settings.touchMode, os)) }
     var menu by remember { mutableStateOf(false) }
-    val filePicker = rememberClipboardFilePicker(session) { menu = false }
     var menuAtEnd by rememberSaveable { mutableStateOf(true) }
     // 键盘换成了快捷键面板（控制电脑时）；关了键盘再打开是系统键盘
     var shortcutsOpen by remember { mutableStateOf(false) }
@@ -291,7 +293,7 @@ fun PhoneSession(
             keyboardOpen.value = false
             editor = null
         }
-        view.gestures.cancel()
+        view.cancelPointerSequence()
         view.gestures.mode = gm
         view.showCursor = !compact && !access.viewOnly && (gm == Gestures.Mode.TRACKPAD || gm == Gestures.Mode.TOUCH)
     }
@@ -431,7 +433,7 @@ fun PhoneSession(
                     visible = !menu,
                     bottomInset = barBottom + keysBar,
                     onOpen = {
-                        view.gestures.cancel()
+                        view.cancelPointerSequence()
                         keyboardOpen.value = false
                         menu = true
                     },
@@ -470,13 +472,13 @@ fun PhoneSession(
 
     if (menu && !compact) {
         val close = { menu = false }
-        SessionMenu(session, os, menuAtEnd, gameOn, onDismiss = close) { page ->
+        SessionMenu(session, os, menuAtEnd, gameOn, onDismiss = close, onDisconnect = { close(); confirmExit = true }) { page ->
             when (page) {
                 SessionPage.QUICK -> {
                     QuickControls(
-                        session, name, landscape, mode,
+                        session, landscape, mode,
                         onMode = { mode = it; close() },
-                        onFit = if (view.zoomed) ({ view.fit(); close() }) else null,
+                        onFit = { view.fit(); close() },
                         onRotate = { close(); onRotate() },
                         onKeyboard = { close(); keyboardOpen.value = true },
                         onPip = onPip?.takeIf {
@@ -484,7 +486,6 @@ fun PhoneSession(
                         }?.let { openPip ->
                             { close(); openPip() }
                         },
-                        onDisconnect = { close(); confirmExit = true },
                         extra = {
                             if (settings.navKeys && navActions.isNotEmpty()) AndroidNavBar(navActions, session::system, Modifier)
                             messages.forEach { (key, text) ->
@@ -497,8 +498,16 @@ fun PhoneSession(
                 }
                 SessionPage.VIDEO -> VideoCategoryPage(session, settings, app::updateSettings)
                 SessionPage.AUDIO -> AudioPage(session)
-                SessionPage.DISPLAYS -> Displays(session, onDone = close)
-                SessionPage.CLIPBOARD -> ClipboardActions(session, filePicker, onDone = close)
+                SessionPage.DISPLAYS -> {
+                    val screens by session.displays.collectAsState()
+                    if (screens.size > 1 && session.mode != RemoteSession.Mode.EXTENSION) Displays(session, onDone = close)
+                    if (!access.viewOnly) {
+                        SessionDisplayTools(session)
+                        virtual?.let { VirtualDisplayRow(session, it) }
+                        if (privacy != null) Privacy(session, os)
+                    }
+                }
+                SessionPage.CLIPBOARD -> ClipboardActions(session, onDone = close)
                 SessionPage.FILES -> MobileFileCenter(session)
                 SessionPage.MOUSE_TOUCH -> MouseTouchCategoryPage(session, os, settings, mouse, app::updateSettings)
                 SessionPage.KEYBOARD -> KeyboardCategoryPage(
@@ -619,9 +628,11 @@ private fun CompactStatsHud(session: RemoteSession) {
 @Composable
 private fun QuickQuality(session: RemoteSession) {
     val q by session.quality.collectAsState()
+    val preset = Preset.match(q)
+    val current = preset?.let { presetName(it) } ?: stringResource(R.string.quality_custom)
     SessionOptions(
-        stringResource(R.string.menu_quality),
-        listOf(Preset.SMOOTH, Preset.BALANCED, Preset.HD).map { it to presetName(it) },
+        stringResource(R.string.session_quick_quality_current, current),
+        listOf(Preset.BALANCED, Preset.SMOOTH, Preset.HD).map { it to presetName(it) },
         Preset.match(q),
     ) { preset -> session.setQuality(preset.quality(q.codec)) }
 }
@@ -629,30 +640,10 @@ private fun QuickQuality(session: RemoteSession) {
 /** A plain heading above single-selection buttons: the heading is never a fourth option. */
 @Composable
 private fun <T> SessionOptions(heading: String, choices: List<Pair<T, String>>, current: T?, select: (T) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+    Column(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = SessionControlMetrics.gap),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(heading, style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val stack = maxWidth < 68.dp * choices.size * LocalDensity.current.fontScale
-            val item = @Composable { value: T, label: String, mod: Modifier ->
-                val selected = value == current
-                val shape = RoundedCornerShape(12.dp)
-                Box(mod.heightIn(min = 48.dp).clip(shape)
-                    .background(if (selected) colors.primary.copy(alpha = 0.18f) else colors.onSurface.copy(alpha = 0.065f))
-                    .then(if (selected) Modifier.border(1.dp, colors.primary.copy(alpha = 0.65f), shape) else Modifier)
-                    .selectable(selected, role = Role.RadioButton) { select(value) }
-                    .padding(horizontal = 4.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-                    Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center,
-                        color = if (selected) colors.primary else colors.onSurface)
-                }
-            }
-            if (stack) Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                choices.forEach { (value, label) -> item(value, label, Modifier.fillMaxWidth()) }
-            } else Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                choices.forEach { (value, label) -> item(value, label, Modifier.weight(1f)) }
-            }
-        }
+        Text(heading, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SessionChoiceGrid(choices, choices.firstOrNull { it.first == current }, label = { it.second }) { select(it.first) }
     }
 }
 
@@ -683,66 +674,49 @@ private fun HudItem(label: String, value: String) {
 @Composable
 private fun QuickControls(
     session: RemoteSession,
-    name: String,
     landscape: Boolean,
     mode: UiMode,
     onMode: (UiMode) -> Unit,
-    onFit: (() -> Unit)?,
+    onFit: () -> Unit,
     onRotate: () -> Unit,
     onKeyboard: () -> Unit,
     onPip: (() -> Unit)?,
-    onDisconnect: () -> Unit,
     extra: @Composable () -> Unit,
 ) {
-    val stats by session.stats.collectAsState()
-    val video by session.videoSize.collectAsState()
-    val encoder by session.encoder.collectAsState()
     val audioOn by session.audioOn.collectAsState()
-    val hostOs by session.hostOs.collectAsState()
-    val safety by session.safety.collectAsState()
-    val privacy by session.privacyState.collectAsState()
     val extension by session.extensionDisplay.collectAsState()
     val rotateFromLandscape = extension?.takeIf { it.canRotate }?.size?.landscape ?: landscape
     val access by session.access.collectAsState()
 
-    Row(Modifier.padding(start = 16.dp, top = 18.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-        OsAvatar(hostOs, 40.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(name.ifBlank { Code.format(session.code) }, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            safety?.let {
-                Text(
-                    stringResource(R.string.session_safety, it),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+    QuickQuality(session)
+    HorizontalDivider(Modifier.padding(start = SessionControlMetrics.inset, end = SessionControlMetrics.inset, bottom = 8.dp),
+        thickness = Dp.Hairline, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+    QuickRow(minRowWidth = if (access.viewOnly) 154.dp else 224.dp) { cell ->
+        if (!access.viewOnly) Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell, onClick = onKeyboard)
+        Action(
+            if (audioOn) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
+            stringResource(if (audioOn) R.string.menu_sound_on else R.string.menu_sound_off),
+            cell, active = audioOn,
+        ) { session.setAudio(!audioOn) }
+        Action(if (rotateFromLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
+            stringResource(if (rotateFromLandscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
+            cell, onClick = onRotate)
+    }
+    if (!access.viewOnly) {
+        HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp),
+            thickness = Dp.Hairline, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+        val trackpadHint = stringResource(R.string.mode_trackpad_short)
+        val touchHint = stringResource(if (session.os == OsKind.ANDROID) R.string.mode_touch_phone_short else R.string.mode_touch_short)
+        QuickRow(minRowWidth = 180.dp, choices = true) { cell ->
+            ModeCard(Icons.Outlined.Mouse, stringResource(R.string.mode_trackpad), trackpadHint, mode == UiMode.TRACKPAD, cell) {
+                onMode(UiMode.TRACKPAD)
+            }
+            ModeCard(Icons.Outlined.TouchApp, stringResource(R.string.mode_touch), touchHint, mode == UiMode.TOUCH, cell) {
+                onMode(UiMode.TOUCH)
             }
         }
     }
-    QuickQuality(session)
-    val stream = listOfNotNull(
-        if (access.viewOnly && access.locked == null) stringResource(R.string.view_only) else null,
-        if (session.extension != null) stringResource(R.string.extension_mode) else null,
-        encoder?.codec?.label,
-        (video ?: stats?.takeIf { it.width > 0 }?.let { it.width to it.height })?.let { "${it.first}×${it.second}" },
-        stats?.let { "${it.fps.roundToInt()} fps" },
-    ).joinToString(" · ")
-    val connection = stats?.let { st ->
-        listOfNotNull(
-            stringResource(if (st.direct) R.string.path_direct else R.string.path_relayed),
-            st.rttMs?.let { stringResource(R.string.latency_ms, it.roundToInt()) },
-            if (st.kbps >= 1000) "%.1f Mbps".format(st.kbps / 1000) else "${st.kbps.roundToInt()} kbps",
-        ).joinToString(" · ")
-    }
-    Text(
-        listOfNotNull(stream.ifEmpty { Code.format(session.code) }, connection,
-            stats?.route?.let { Messages.routeDetails(LocalContext.current, it) }).joinToString("\n"),
-        Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-
-    // 键盘按钮和操作方式会随观看状态增减，把开关放在它们前面，切换时位置不跳动。
+    MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc), onClick = onFit)
     if (access.locked != null) {
         val colors = MaterialTheme.colorScheme
         ToggleRow(
@@ -758,32 +732,27 @@ private fun QuickControls(
             onChange = session::setViewOnly,
         )
     }
-    QuickRow(minRowWidth = if (access.viewOnly) 132.dp else 196.dp) { cell, stacked ->
-        if (!access.viewOnly) Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell, stacked, onClick = onKeyboard)
-        Action(
-            if (audioOn) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
-            stringResource(if (audioOn) R.string.menu_sound_on else R.string.menu_sound_off),
-            cell, stacked,
-            active = audioOn,
-        ) { session.setAudio(!audioOn) }
-        Action(
-            if (rotateFromLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
-            stringResource(if (rotateFromLandscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
-            cell, stacked,
-            onClick = onRotate,
-        )
+    if (onPip != null) MenuRow(stringResource(R.string.session_pip), stringResource(R.string.session_pip_desc), onClick = onPip)
+    val hostName by session.hostName.collectAsState()
+    val safety by session.safety.collectAsState()
+    val stats by session.stats.collectAsState()
+    Text(hostName.ifBlank { Code.format(session.code) }, Modifier.padding(horizontal = 16.dp),
+        style = MaterialTheme.typography.titleSmall)
+    safety?.let {
+        Text(stringResource(R.string.session_safety, it), Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodySmall)
     }
-    if (!access.viewOnly) {
-        Spacer(Modifier.height(12.dp))
-        QuickRow(minRowWidth = 192.dp) { cell, stacked ->
-            ModeCard(Icons.Outlined.Mouse, stringResource(R.string.mode_trackpad), stringResource(R.string.mode_trackpad_short), mode == UiMode.TRACKPAD, cell, stacked) {
-                onMode(UiMode.TRACKPAD)
-            }
-            ModeCard(Icons.Outlined.TouchApp, stringResource(R.string.mode_touch),
-                stringResource(if (session.os == OsKind.ANDROID) R.string.mode_touch_phone_short else R.string.mode_touch_short),
-                mode == UiMode.TOUCH, cell, stacked) { onMode(UiMode.TOUCH) }
-        }
+    val ctx = LocalContext.current
+    stats?.route?.let { Messages.routeDetails(ctx, it) }?.let { description ->
+        Text(description, Modifier.padding(horizontal = 16.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    extra()
+}
+
+@Composable
+private fun SessionDisplayTools(session: RemoteSession) {
+    val extension by session.extensionDisplay.collectAsState()
     extension?.takeIf { it.state == ExtensionState.ON }?.let { display ->
         if (display.positionSupported) {
             ExtensionPositionPicker(display.size.position, display.canMove,
@@ -803,24 +772,6 @@ private fun QuickControls(
                 Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.bodySmall,
             )
         }
-    }
-    if (onFit != null) MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc), onClick = onFit)
-    if (onPip != null) MenuRow(stringResource(R.string.session_pip), stringResource(R.string.session_pip_desc), onClick = onPip)
-    val virtual by session.virtualDisplay.collectAsState()
-    virtual?.let { VirtualDisplayRow(session, it) }
-    if (privacy != null) Privacy(session, session.os)
-    extra()
-    val danger = MaterialTheme.colorScheme.error
-    Row(
-        Modifier.fillMaxWidth().padding(start = 14.dp, top = 12.dp, end = 14.dp)
-            .clip(RoundedCornerShape(14.dp)).background(danger.copy(alpha = 0.1f))
-            .clickable(onClick = onDisconnect).padding(vertical = 14.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Outlined.LinkOff, null, Modifier.size(20.dp), tint = danger)
-        Spacer(Modifier.width(8.dp))
-        Text(stringResource(R.string.disconnect), style = MaterialTheme.typography.labelLarge, color = danger)
     }
 }
 
@@ -849,38 +800,23 @@ private fun AudioPage(session: RemoteSession) {
 
 /** 窄侧栏或大字体下改成整行按钮，图标移到文字旁边。 */
 @Composable
-private fun QuickRow(minRowWidth: Dp, content: @Composable (cell: Modifier, stacked: Boolean) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+private fun QuickRow(minRowWidth: Dp, choices: Boolean = false, content: @Composable (cell: Modifier) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset)
+        .then(if (choices) Modifier.selectableGroup() else Modifier)) {
         if (maxWidth < minRowWidth * LocalDensity.current.fontScale) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.fillMaxWidth(), true) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.fillMaxWidth()) }
         } else {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                content(Modifier.weight(1f).fillMaxHeight(), false)
+                content(Modifier.weight(1f).fillMaxHeight())
             }
         }
     }
 }
 
 @Composable
-private fun ModeCard(icon: ImageVector, title: String, desc: String, selected: Boolean, modifier: Modifier, stacked: Boolean, onClick: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) Brand.accent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.075f),
-        border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, c.primary) else null,
-        modifier = modifier,
-    ) {
-        val tint = if (selected) c.primary else c.onSurfaceVariant
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (stacked) Icon(icon, null, tint = tint)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!stacked) Icon(icon, null, tint = tint)
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                Text(desc, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-            }
-        }
-    }
+private fun ModeCard(icon: ImageVector, title: String, desc: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    SessionControlCell(title, modifier, selected = selected, role = Role.RadioButton,
+        icon = icon, tier = QuickCellTier.MODE, detail = desc, onClick = onClick)
 }
 
 @Composable
@@ -888,29 +824,10 @@ private fun Action(
     icon: ImageVector,
     label: String,
     modifier: Modifier,
-    stacked: Boolean,
     active: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val c = MaterialTheme.colorScheme
-    val button = modifier.clip(RoundedCornerShape(14.dp))
-        .background(if (active) c.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.075f))
-        .clickable(onClick = onClick)
-    val content = @Composable {
-        Icon(icon, null, tint = if (active) c.primary else c.onSurface)
-        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
-    }
-    if (stacked) {
-        Row(
-            button.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) { content() }
-    } else {
-        Column(
-            button.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-        ) { content() }
-    }
+    SessionControlCell(label, modifier, selected = active, icon = icon, tier = QuickCellTier.TOOL, onClick = onClick)
 }
 
 /** 控制 Mac 时互换外接键盘的 Ctrl 和 ⌘：只换键盘上的键，下面的快捷键和键盘上方的特殊键不变。按设备记住 */
@@ -1114,13 +1031,23 @@ fun actionLabel(a: SystemAction): String = stringResource(
 
 @Composable
 private fun SystemActions(actions: List<SystemAction>, onSend: (SystemAction) -> Unit) {
+    var lockConfirmation by remember { mutableStateOf(false) }
+    if (lockConfirmation && SystemAction.LOCK_SCREEN in actions) {
+        ConfirmDialog(
+            title = actionLabel(SystemAction.LOCK_SCREEN),
+            text = stringResource(R.string.session_confirm_lock),
+            confirm = actionLabel(SystemAction.LOCK_SCREEN),
+            onDismiss = { lockConfirmation = false },
+            onConfirm = { lockConfirmation = false; onSend(SystemAction.LOCK_SCREEN) },
+        )
+    }
     actions.forEach { a ->
         Text(
             actionLabel(a),
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onSend(a) }
+                .clickable { if (a == SystemAction.LOCK_SCREEN) lockConfirmation = true else onSend(a) }
                 .padding(horizontal = 24.dp, vertical = 14.dp),
         )
     }
@@ -1163,6 +1090,12 @@ private fun VideoCategoryPage(
     val q by session.quality.collectAsState()
     val hello by session.hello.collectAsState()
     val encoder by session.encoder.collectAsState()
+    SessionOptions(
+        stringResource(R.string.show_stats),
+        listOf(0 to stringResource(R.string.session_hud_off),
+            1 to stringResource(R.string.session_stats_compact), 2 to stringResource(R.string.session_stats_full)),
+        if (!settings.showStats) 0 else if (settings.compactStats) 1 else 2,
+    ) { mode -> onUpdate { it.copy(showStats = mode != 0, compactStats = if (mode == 0) it.compactStats else mode == 1) } }
     QualityControls(
         q = q,
         preferred = Codec.fromWire(settings.codec),
@@ -1171,6 +1104,11 @@ private fun VideoCategoryPage(
         onCodec = session::setCodec,
         inSession = true,
     )
+    TextButton(
+        onClick = session::saveCurrentQualityAsDefault,
+        enabled = settings.quality(q.codec) != q,
+        modifier = Modifier.padding(horizontal = 12.dp),
+    ) { Text(stringResource(R.string.session_quality_save_default)) }
     encoder?.let { e ->
         Text(
             stringResource(R.string.encoder_info, e.codec.label, e.width, e.height, e.name, stringResource(if (e.hardware) R.string.hardware else R.string.software)),
@@ -1179,16 +1117,6 @@ private fun VideoCategoryPage(
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         )
     }
-    ToggleRow(
-        title = stringResource(R.string.show_stats),
-        desc = stringResource(R.string.session_stats_hint),
-        checked = settings.showStats,
-    ) { v -> onUpdate { it.copy(showStats = v) } }
-    SessionOptions(
-        stringResource(R.string.session_stats_format),
-        listOf(false to stringResource(R.string.session_stats_full), true to stringResource(R.string.session_stats_compact)),
-        settings.compactStats,
-    ) { compact -> onUpdate { it.copy(compactStats = compact) } }
     if (session.extension == null) ToggleRow(
         title = stringResource(R.string.auto_rotate),
         desc = stringResource(R.string.auto_rotate_desc),
@@ -1208,8 +1136,8 @@ private fun VirtualMouseOptions(code: String, mouse: VirtualMouse) {
     if (mouse.enabled) {
         val size = VirtualMouse.SIZE
         val opacity = VirtualMouse.OPACITY
-        PercentSliderRow(stringResource(R.string.game_size), mouse.size, size.first, size.last, 5) { save(mouse.copy(size = it)) }
-        PercentSliderRow(stringResource(R.string.game_opacity), mouse.opacity, opacity.first, opacity.last, 5) { save(mouse.copy(opacity = it)) }
+        PercentSliderRow(stringResource(R.string.game_size), mouse.size, size.first, size.last, 5, VirtualMouse().size) { save(mouse.copy(size = it)) }
+        PercentSliderRow(stringResource(R.string.game_opacity), mouse.opacity, opacity.first, opacity.last, 5, VirtualMouse().opacity) { save(mouse.copy(opacity = it)) }
     }
 }
 
@@ -1226,59 +1154,6 @@ private fun MouseTouchCategoryPage(
     val mouseLock by session.mouseLock.collectAsState()
     val lockable = os != OsKind.ANDROID && os != OsKind.IOS
 
-    if (lockable) {
-        VirtualMouseOptions(session.deviceId, mouse)
-        ToggleRow(
-            title = stringResource(if (mouseLock) R.string.menu_mouse_lock_on else R.string.menu_mouse_lock_off),
-            desc = stringResource(R.string.menu_mouse_lock_desc),
-            checked = mouseLock,
-        ) { v -> session.mouseLock.value = v }
-    }
-    ToggleRow(
-        title = stringResource(R.string.local_cursor),
-        desc = stringResource(R.string.local_cursor_desc),
-        checked = settings.localCursor,
-    ) { v -> onUpdate { it.copy(localCursor = v) } }
-
-    MenuSection(stringResource(R.string.scroll_section_mouse))
-    PercentSliderRow(
-        label = stringResource(R.string.wheel_speed),
-        value = settings.wheelSpeed,
-        min = Settings.WHEEL_SPEED_MIN,
-        max = Settings.WHEEL_SPEED_MAX,
-        step = Settings.WHEEL_SPEED_STEP,
-    ) { v -> onUpdate { it.copy(wheelSpeed = v) } }
-    Text(
-        stringResource(R.string.wheel_mode),
-        style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 4.dp),
-    )
-    FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        WheelMode.entries.forEach { m ->
-            FilterChip(
-                selected = settings.wheelMode == m,
-                onClick = { onUpdate { it.copy(wheelMode = m) } },
-                label = { Text(wheelModeName(m)) },
-            )
-        }
-    }
-    Text(
-        wheelModeDesc(settings.wheelMode),
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
-    )
-    ToggleRow(
-        title = stringResource(R.string.smooth_wheel),
-        desc = stringResource(R.string.smooth_wheel_desc),
-        checked = settings.smoothWheel,
-    ) { v -> onUpdate { it.copy(smoothWheel = v) } }
-    ToggleRow(
-        title = stringResource(R.string.reverse_wheel),
-        desc = stringResource(R.string.reverse_wheel_desc),
-        checked = settings.reverseWheel,
-    ) { v -> onUpdate { it.copy(reverseWheel = v) } }
-
     MenuSection(stringResource(R.string.scroll_section_touch))
     PercentSliderRow(
         label = stringResource(R.string.touch_scroll_speed),
@@ -1286,12 +1161,72 @@ private fun MouseTouchCategoryPage(
         min = Settings.TOUCH_SCROLL_MIN,
         max = Gestures.maxScrollPercent(LocalDensity.current.density, Settings.TOUCH_SCROLL_STEP),
         step = Settings.TOUCH_SCROLL_STEP,
+        defaultValue = Settings().touchScrollSpeed,
     ) { v -> onUpdate { it.copy(touchScrollSpeed = v) } }
     ToggleRow(
         title = stringResource(R.string.touch_scroll_fling),
         desc = stringResource(R.string.touch_scroll_fling_desc),
         checked = settings.touchScrollFling,
     ) { v -> onUpdate { it.copy(touchScrollFling = v) } }
+    if (lockable) VirtualMouseOptions(session.deviceId, mouse)
+    ToggleRow(
+        title = stringResource(R.string.local_cursor),
+        desc = stringResource(R.string.local_cursor_desc),
+        checked = settings.localCursor,
+    ) { v -> onUpdate { it.copy(localCursor = v) } }
+
+    var external by rememberSaveable { mutableStateOf(false) }
+    TextButton(onClick = { external = !external }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
+        Text(stringResource(if (external) R.string.session_external_hide else R.string.session_external_show))
+    }
+    if (external) {
+        if (lockable) {
+            ToggleRow(
+                title = stringResource(if (mouseLock) R.string.menu_mouse_lock_on else R.string.menu_mouse_lock_off),
+                desc = stringResource(R.string.menu_mouse_lock_desc),
+                checked = mouseLock,
+            ) { v -> session.mouseLock.value = v }
+        }
+        MenuSection(stringResource(R.string.scroll_section_mouse))
+        PercentSliderRow(
+            label = stringResource(R.string.wheel_speed),
+            value = settings.wheelSpeed,
+            min = Settings.WHEEL_SPEED_MIN,
+            max = Settings.WHEEL_SPEED_MAX,
+            step = Settings.WHEEL_SPEED_STEP,
+            defaultValue = Settings().wheelSpeed,
+        ) { v -> onUpdate { it.copy(wheelSpeed = v) } }
+        Text(
+            stringResource(R.string.wheel_mode),
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp, bottom = 4.dp),
+        )
+        FlowRow(Modifier.padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WheelMode.entries.forEach { m ->
+                FilterChip(
+                    selected = settings.wheelMode == m,
+                    onClick = { onUpdate { it.copy(wheelMode = m) } },
+                    label = { Text(wheelModeName(m)) },
+                )
+            }
+        }
+        Text(
+            wheelModeDesc(settings.wheelMode),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp),
+        )
+        ToggleRow(
+            title = stringResource(R.string.smooth_wheel),
+            desc = stringResource(R.string.smooth_wheel_desc),
+            checked = settings.smoothWheel,
+        ) { v -> onUpdate { it.copy(smoothWheel = v) } }
+        ToggleRow(
+            title = stringResource(R.string.reverse_wheel),
+            desc = stringResource(R.string.reverse_wheel_desc),
+            checked = settings.reverseWheel,
+        ) { v -> onUpdate { it.copy(reverseWheel = v) } }
+    }
 }
 
 /** 键盘与输入（双击侧边线开关键盘、Mac 互换 Ctrl/⌘、快捷键/系统操作） */
@@ -1319,7 +1254,7 @@ private fun KeyboardCategoryPage(
         SystemActions(actions, onSendAction)
     } else {
         if (os == OsKind.MAC) SwapCtrlCommand(session)
-        Shortcuts(os, onSendCombo)
+        Shortcuts(os, onSendCombo, panel = true)
     }
 
 }
@@ -1340,7 +1275,7 @@ private fun ExternalKeyboardCapture() {
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
         )
     } else {
-        MenuRow(stringResource(R.string.hardware_keys_enable), stringResource(R.string.hardware_keys_enable_desc)) {
+        MenuRow(stringResource(R.string.session_keyboard_service_off), stringResource(R.string.hardware_keys_enable_desc)) {
             guide = true
         }
     }
@@ -1366,6 +1301,7 @@ private fun GamepadSection(session: RemoteSession, os: OsKind) {
         warning = s != GamepadSupport.READY,
         onChange = session::setGamepadEnabled,
     )
+    MenuSection(stringResource(R.string.session_gamepad_devices, pads.size))
     Text(
         if (pads.isEmpty()) {
             stringResource(R.string.gamepad_none)
@@ -1397,7 +1333,7 @@ private fun MenuSection(title: String) {
  * 设置每改一次就写一次文件，拖一下不该写几十次
  */
 @Composable
-private fun PercentSliderRow(label: String, value: Int, min: Int, max: Int, step: Int, onChange: (Int) -> Unit) {
+private fun PercentSliderRow(label: String, value: Int, min: Int, max: Int, step: Int, defaultValue: Int? = null, onChange: (Int) -> Unit) {
     var shown by remember(value, min, max) { mutableIntStateOf(value.coerceIn(min, max)) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
@@ -1414,12 +1350,16 @@ private fun PercentSliderRow(label: String, value: Int, min: Int, max: Int, step
             onValueChangeFinished = { if (shown != value) onChange(shown) },
             valueRange = min.toFloat()..max.toFloat(),
         )
+        defaultValue?.takeIf { it in min..max }?.let { default ->
+            TextButton(onClick = { shown = default; onChange(default) }, enabled = shown != default) {
+                Text(stringResource(R.string.session_restore_percent, default))
+            }
+        }
     }
 }
 
 @Composable
-private fun ClipboardActions(session: RemoteSession, filePicker: ClipboardFilePickerState, onDone: () -> Unit) {
-    DisposableEffect(session) { onDispose { filePicker.onMenuHidden() } }
+private fun ClipboardActions(session: RemoteSession, onDone: () -> Unit) {
     val app = AirhandApp.instance
     val ctx = LocalContext.current
     fun withText(f: (String) -> Unit) {
@@ -1440,10 +1380,7 @@ private fun ClipboardActions(session: RemoteSession, filePicker: ClipboardFilePi
     MenuRow(stringResource(R.string.clipboard_type), stringResource(R.string.clipboard_type_desc)) {
         withText { session.typeText(it) }
     }
-    MenuRow(
-        stringResource(R.string.clipboard_files_send), stringResource(filePicker.hint),
-        enabled = filePicker.enabled, onClick = filePicker.onClick,
-    )
+
 }
 
 /**

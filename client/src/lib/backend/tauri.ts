@@ -96,6 +96,7 @@ const serverSettings: ServerSettings = {
 const host: LocalHost = {
   setPairingPolicy: (mode, custom) => invoke<void>("set_pairing_policy", { mode, custom }),
   revealCustomPairing: () => invoke<string | null>("reveal_custom_pairing"),
+  forgetPairedDevice: (key, since) => invoke<void>("forget_paired_device", { key, since }),
   state: () => invoke<HostState>("host_state"),
   readTerminal: (number, offset) => invoke<TerminalChunk | null>("read_terminal", { number, offset }),
   virtualDisplayGpus: () => invoke<string[]>("virtual_display_gpus"),

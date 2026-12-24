@@ -1,0 +1,4 @@
+<resources>
+    <string name="transfer_session_active_hint">可以关闭菜单；只要本次连接和文件分享仍然有效，接收就会继续。</string>
+    <string name="transfer_session_expired">原文件分享已失效。如需继续，请让对方重新分享文件。</string>
+</resources>

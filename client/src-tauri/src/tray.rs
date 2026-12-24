@@ -2,12 +2,12 @@
 //! `SettingsView.tsx`）。
 //!
 //! * 第一行是本机的控制码（没连上服务器时是现在的状态），一眼看得到；
-//! * 打开 Airhand（Windows / Linux 上单击图标也是）、复制控制码；
+//! * 打开 Motide（Windows / Linux 上单击图标也是）、复制控制码；
 //! * 有人在控制本机时：谁在控制、一键全部断开；
-//! * 有要处理的事（macOS 没给权限、被控端服务没运行、配对暂停了）：一项"打开 Airhand 处理"；
+//! * 有要处理的事（macOS 没给权限、被控端服务没运行、配对暂停了）：一项"打开 Motide 处理"；
 //! * 找到了新版本：一项"更新"；
 //! * 结束远程后锁屏；macOS 还有不自动睡眠、远程控制时暂停隔空投送；
-//! * 卸载 Airhand（macOS 的 App）、退出 Airhand。
+//! * 卸载 Motide（macOS 的 App）、退出 Motide。
 //!
 //! 被控端一直运行，打开主窗口也不停：菜单和图标显示的总是被控端的状态（主窗口的控制端自己显示它和服务器的连接）。
 
@@ -90,9 +90,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<TrayIcon> {
     let builder = builder.temp_dir_path(crate::ephemeral::process_dir().join("tray"));
     builder
         .icon(icon_offline())
-        .tooltip("Airhand")
+        .tooltip("Motide")
         .menu(&build_menu(app, &st)?)
-        // macOS 的菜单栏图标点一下就是菜单（菜单里有"打开 Airhand"）；Windows / Linux 左键单击打开主窗口，右键是菜单
+        // macOS 的菜单栏图标点一下就是菜单（菜单里有"打开 Motide"）；Windows / Linux 左键单击打开主窗口，右键是菜单
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, event| crate::on_menu(app, event.id().as_ref()))
         .on_tray_icon_event(|tray, event| {
@@ -193,12 +193,12 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
             app,
             "attention",
             tr!(
-                "⚠ 有需要处理的问题，打开 Airhand 查看",
-                "⚠ Something needs your attention, open Airhand"
+                "⚠ 有需要处理的问题，打开 Motide 查看",
+                "⚠ Something needs your attention, open Motide"
             ),
         )?)?;
     }
-    menu.append(&item(app, "open", tr!("打开 Airhand", "Open Airhand"))?)?;
+    menu.append(&item(app, "open", tr!("打开 Motide", "Open Motide"))?)?;
     if host_known(st) && st.host.server == ServerState::Connected && st.host.code.is_some() {
         menu.append(&item(app, "copy_code", tr!("复制控制码", "Copy control code"))?)?;
     }
@@ -226,10 +226,10 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
         menu.append(&item(
             app,
             "uninstall",
-            tr!("卸载 Airhand…", "Uninstall Airhand…"),
+            tr!("卸载 Motide…", "Uninstall Motide…"),
         )?)?;
     }
-    menu.append(&item(app, "quit", tr!("退出 Airhand", "Quit Airhand"))?)?;
+    menu.append(&item(app, "quit", tr!("退出 Motide", "Quit Motide"))?)?;
     Ok(menu)
 }
 
@@ -413,7 +413,7 @@ pub fn refresh(app: &AppHandle, st: &AppStatus) {
         icon_offline()
     }));
     let controllers = st.host.controllers.len();
-    let mut tip = format!("Airhand · {}", headline(st));
+    let mut tip = format!("Motide · {}", headline(st));
     if host_known(st) && controllers > 0 {
         tip = format!("{tip}\n{}", controlled_by(st));
     }

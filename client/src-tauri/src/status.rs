@@ -58,6 +58,9 @@ pub struct HostStatus {
     /// 配对过的控制端有几个
     #[serde(default)]
     pub paired: usize,
+    /// Local trust records; None means an older host service does not expose them.
+    #[serde(default)]
+    pub paired_devices: Option<Vec<airhand_link::host::Paired>>,
     /// 远程控制结束后锁屏（托盘菜单里切换，见 `host::ending`）。`None`：还不知道（被控端还没启动、
     /// 托盘还没连上服务里的被控端、服务里的被控端是旧版本），托盘里不显示这一项
     #[serde(default)]
@@ -119,6 +122,7 @@ impl Default for HostStatus {
             pairing_storage_failed: false,
             pairing_locked: false,
             paired: 0,
+            paired_devices: None,
             lock_on_end: None,
             prevent_sleep: None,
             remote_terminal: None,
@@ -192,6 +196,7 @@ pub struct HostView {
     pub pairing_storage_failed: bool,
     pub pairing_locked: bool,
     pub paired: usize,
+    pub paired_devices: Option<Vec<airhand_link::host::Paired>>,
     pub controllers: Vec<ControllerView>,
     /// 开机 / 登录时自动启动。`None`：这里没有这一项（Linux、调试构建）
     pub autostart: Option<AutostartView>,
@@ -289,6 +294,7 @@ impl HostView {
             pairing_storage_failed: h.pairing_storage_failed,
             pairing_locked: h.pairing_locked,
             paired: h.paired,
+            paired_devices: h.paired_devices.clone(),
             controllers: h
                 .controllers
                 .iter()
