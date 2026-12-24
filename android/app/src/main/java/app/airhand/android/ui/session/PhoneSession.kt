@@ -124,6 +124,10 @@ import app.airhand.android.data.WheelMode
 import app.airhand.android.host.InputService
 import app.airhand.android.ui.ConfirmDialog
 import app.airhand.android.ui.Messages
+import androidx.compose.material.icons.outlined.AspectRatio
+import app.airhand.android.ui.SessionChoiceGrid
+import app.airhand.android.ui.SessionControlCell
+import app.airhand.android.ui.SessionControlMetrics
 import app.airhand.android.ui.QualityControls
 import app.airhand.android.ui.ToggleRow
 import app.airhand.android.ui.phone.AccessibilityGuide
@@ -635,30 +639,10 @@ private fun QuickQuality(session: RemoteSession) {
 /** A plain heading above single-selection buttons: the heading is never a fourth option. */
 @Composable
 private fun <T> SessionOptions(heading: String, choices: List<Pair<T, String>>, current: T?, select: (T) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+    Column(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = SessionControlMetrics.gap),
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(heading, style = MaterialTheme.typography.titleSmall, color = colors.onSurfaceVariant)
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val stack = maxWidth < 68.dp * choices.size * LocalDensity.current.fontScale
-            val item = @Composable { value: T, label: String, mod: Modifier ->
-                val selected = value == current
-                val shape = RoundedCornerShape(12.dp)
-                Box(mod.heightIn(min = 48.dp).clip(shape)
-                    .background(if (selected) colors.primary.copy(alpha = 0.18f) else colors.onSurface.copy(alpha = 0.065f))
-                    .then(if (selected) Modifier.border(1.dp, colors.primary.copy(alpha = 0.65f), shape) else Modifier)
-                    .selectable(selected, role = Role.RadioButton) { select(value) }
-                    .padding(horizontal = 4.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
-                    Text(label, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center,
-                        color = if (selected) colors.primary else colors.onSurface)
-                }
-            }
-            if (stack) Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                choices.forEach { (value, label) -> item(value, label, Modifier.fillMaxWidth()) }
-            } else Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                choices.forEach { (value, label) -> item(value, label, Modifier.weight(1f)) }
-            }
-        }
+        Text(heading, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        SessionChoiceGrid(choices, choices.firstOrNull { it.first == current }, label = { it.second }) { select(it.first) }
     }
 }
 
@@ -704,33 +688,46 @@ private fun QuickControls(
     val access by session.access.collectAsState()
 
     QuickQuality(session)
-    QuickRow(minRowWidth = if (access.viewOnly) 132.dp else 196.dp) { cell, stacked ->
-        if (!access.viewOnly) Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell, stacked, onClick = onKeyboard)
+    QuickRow(minRowWidth = if (access.viewOnly) 240.dp else 180.dp) { cell ->
+        if (!access.viewOnly) Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell, onClick = onKeyboard)
         Action(
             if (audioOn) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
             stringResource(if (audioOn) R.string.menu_sound_on else R.string.menu_sound_off),
-            cell, stacked,
-            active = audioOn,
+            cell, active = audioOn,
         ) { session.setAudio(!audioOn) }
-        Action(
-            if (rotateFromLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
-            stringResource(if (rotateFromLandscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
-            cell, stacked,
-            onClick = onRotate,
-        )
-    }
-    if (!access.viewOnly) {
-        Spacer(Modifier.height(12.dp))
-        QuickRow(minRowWidth = 192.dp) { cell, stacked ->
-            ModeCard(Icons.Outlined.Mouse, stringResource(R.string.mode_trackpad), stringResource(R.string.mode_trackpad_short), mode == UiMode.TRACKPAD, cell, stacked) {
-                onMode(UiMode.TRACKPAD)
-            }
-            ModeCard(Icons.Outlined.TouchApp, stringResource(R.string.mode_touch),
-                stringResource(if (session.os == OsKind.ANDROID) R.string.mode_touch_phone_short else R.string.mode_touch_short),
-                mode == UiMode.TOUCH, cell, stacked) { onMode(UiMode.TOUCH) }
+        if (access.viewOnly) {
+            Action(Icons.Outlined.AspectRatio, stringResource(R.string.menu_fit), cell, onClick = onFit)
+            Action(if (rotateFromLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
+                stringResource(if (rotateFromLandscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
+                cell, onClick = onRotate)
         }
     }
-    MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc), onClick = onFit)
+    if (!access.viewOnly) {
+        Spacer(Modifier.height(SessionControlMetrics.gap))
+        QuickRow(minRowWidth = 180.dp) { cell ->
+            Action(Icons.Outlined.AspectRatio, stringResource(R.string.menu_fit), cell, onClick = onFit)
+            Action(if (rotateFromLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
+                stringResource(if (rotateFromLandscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
+                cell, onClick = onRotate)
+        }
+        Text(stringResource(R.string.touch_mode),
+            Modifier.padding(start = SessionControlMetrics.inset, top = 12.dp, bottom = 6.dp, end = SessionControlMetrics.inset),
+            style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val trackpadHint = stringResource(R.string.mode_trackpad_short)
+        val touchHint = stringResource(if (session.os == OsKind.ANDROID) R.string.mode_touch_phone_short else R.string.mode_touch_short)
+        QuickRow(minRowWidth = 180.dp, choices = true) { cell ->
+            ModeCard(Icons.Outlined.Mouse, stringResource(R.string.mode_trackpad), trackpadHint, mode == UiMode.TRACKPAD, cell) {
+                onMode(UiMode.TRACKPAD)
+            }
+            ModeCard(Icons.Outlined.TouchApp, stringResource(R.string.mode_touch), touchHint, mode == UiMode.TOUCH, cell) {
+                onMode(UiMode.TOUCH)
+            }
+        }
+        Text(if (mode == UiMode.TRACKPAD) trackpadHint else touchHint,
+            Modifier.padding(start = SessionControlMetrics.inset, end = SessionControlMetrics.inset, top = 4.dp),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    Spacer(Modifier.height(SessionControlMetrics.gap))
     if (access.locked != null) {
         val colors = MaterialTheme.colorScheme
         ToggleRow(
@@ -814,38 +811,23 @@ private fun AudioPage(session: RemoteSession) {
 
 /** 窄侧栏或大字体下改成整行按钮，图标移到文字旁边。 */
 @Composable
-private fun QuickRow(minRowWidth: Dp, content: @Composable (cell: Modifier, stacked: Boolean) -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+private fun QuickRow(minRowWidth: Dp, choices: Boolean = false, content: @Composable (cell: Modifier) -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset)
+        .then(if (choices) Modifier.selectableGroup() else Modifier)) {
         if (maxWidth < minRowWidth * LocalDensity.current.fontScale) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.fillMaxWidth(), true) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.fillMaxWidth()) }
         } else {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                content(Modifier.weight(1f).fillMaxHeight(), false)
+                content(Modifier.weight(1f).fillMaxHeight())
             }
         }
     }
 }
 
 @Composable
-private fun ModeCard(icon: ImageVector, title: String, desc: String, selected: Boolean, modifier: Modifier, stacked: Boolean, onClick: () -> Unit) {
-    val c = MaterialTheme.colorScheme
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(16.dp),
-        color = if (selected) Brand.accent.copy(alpha = 0.26f) else Color.White.copy(alpha = 0.075f),
-        border = if (selected) androidx.compose.foundation.BorderStroke(1.dp, c.primary) else null,
-        modifier = modifier,
-    ) {
-        val tint = if (selected) c.primary else c.onSurfaceVariant
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (stacked) Icon(icon, null, tint = tint)
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (!stacked) Icon(icon, null, tint = tint)
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                Text(desc, style = MaterialTheme.typography.bodySmall, color = c.onSurfaceVariant)
-            }
-        }
-    }
+private fun ModeCard(icon: ImageVector, title: String, desc: String, selected: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    SessionControlCell(title, modifier.semantics { stateDescription = desc }, selected = selected,
+        role = Role.RadioButton, icon = icon, onClick = onClick)
 }
 
 @Composable
@@ -853,29 +835,10 @@ private fun Action(
     icon: ImageVector,
     label: String,
     modifier: Modifier,
-    stacked: Boolean,
     active: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val c = MaterialTheme.colorScheme
-    val button = modifier.clip(RoundedCornerShape(14.dp))
-        .background(if (active) c.primary.copy(alpha = 0.16f) else Color.White.copy(alpha = 0.075f))
-        .clickable(onClick = onClick)
-    val content = @Composable {
-        Icon(icon, null, tint = if (active) c.primary else c.onSurface)
-        Text(label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center)
-    }
-    if (stacked) {
-        Row(
-            button.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) { content() }
-    } else {
-        Column(
-            button.padding(vertical = 10.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
-        ) { content() }
-    }
+    SessionControlCell(label, modifier, selected = active, icon = icon, onClick = onClick)
 }
 
 /** 控制 Mac 时互换外接键盘的 Ctrl 和 ⌘：只换键盘上的键，下面的快捷键和键盘上方的特殊键不变。按设备记住 */

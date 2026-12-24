@@ -4,6 +4,7 @@ import android.text.format.Formatter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.airhand.android.AirhandApp
 import app.airhand.android.R
+import app.airhand.android.ui.SessionControlMetrics
 import app.airhand.android.controller.MobileFileTransfers
 import app.airhand.android.controller.ReceiveState
 import app.airhand.android.controller.RemoteSession
@@ -148,7 +150,8 @@ internal fun MobileFileCenter(session: RemoteSession) {
         }
         Text(stringResource(R.string.transfer_center_description), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Button(onClick = picker.onClick, enabled = eligible && picker.enabled) {
+        Button(modifier = Modifier.fillMaxWidth().heightIn(min = SessionControlMetrics.height),
+            shape = SessionControlMetrics.shape, onClick = picker.onClick, enabled = eligible && picker.enabled) {
             Text(stringResource(R.string.clipboard_files_send))
         }
         Text(stringResource(picker.hint), style = MaterialTheme.typography.bodySmall)
@@ -211,7 +214,8 @@ internal fun MobileFileCenter(session: RemoteSession) {
                         }
                     }
                 }
-                Button(enabled = selected.isNotEmpty() && !transfer.busy,
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = SessionControlMetrics.height),
+                    shape = SessionControlMetrics.shape, enabled = selected.isNotEmpty() && !transfer.busy,
                     onClick = { queue.start(current, selected.toList()) }) {
                     Text(stringResource(R.string.transfer_center_download, selected.size))
                 }

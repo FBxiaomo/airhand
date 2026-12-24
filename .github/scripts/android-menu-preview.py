@@ -125,7 +125,17 @@ def run():
             try:
                 cmd=shell("am","start","-S","-W","-n",COMP,"--es","page",page)
                 if "Error" in cmd or "Exception" in cmd: raise RuntimeError("Preview Activity launch failed")
-                confirm_page(page)
+                root=confirm_page(page)
+                controls=[]
+                for node in root.iter("node"):
+                    if node.get("package")!=PKG or node.get("clickable")!="true": continue
+                    coords=list(map(int,re.findall(r"\d+",node.get("bounds",""))))
+                    if len(coords)!=4: continue
+                    x,y,r,bottom=coords
+                    if r<=x or bottom<=y: continue
+                    name=" / ".join(dict.fromkeys(v for child in node.iter("node") for k in ("text","content-desc") if (v:=child.get(k,"").strip())))
+                    controls.append(dict(label=name,bounds=coords,width=r-x,height=bottom-y,selected=node.get("selected"),enabled=node.get("enabled")))
+                result.setdefault("controlBounds",{})[page]=controls
                 time.sleep(.35)
                 b=adb("exec-out","screencap","-p");w,h=verify_png(b)
                 digest=hashlib.sha256(b).hexdigest()

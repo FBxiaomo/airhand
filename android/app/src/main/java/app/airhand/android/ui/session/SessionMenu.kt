@@ -95,6 +95,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import app.airhand.android.R
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.OsKind
+import app.airhand.android.ui.SessionControlMetrics
 import app.airhand.android.ui.theme.Brand
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -326,14 +327,15 @@ private fun RailTab(tab: SessionTab, selected: Boolean, marked: Boolean, compact
 @Composable
 private fun PageTabs(pages: List<SessionPage>, current: SessionPage, onSelect: (SessionPage) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(12.dp).background(Color.Black.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+        Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = SessionControlMetrics.gap)
+            .background(Color.Black.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
             .padding(3.dp).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (page in pages) {
             val active = page == current
             Box(
-                Modifier.weight(1f).heightIn(min = 42.dp).clip(RoundedCornerShape(13.dp))
+                Modifier.weight(1f).heightIn(min = SessionControlMetrics.height).clip(SessionControlMetrics.shape)
                     .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                     .selectable(active, role = Role.Tab) { onSelect(page) },
                 contentAlignment = Alignment.Center,
@@ -341,7 +343,7 @@ private fun PageTabs(pages: List<SessionPage>, current: SessionPage, onSelect: (
                 Text(
                     stringResource(page.title), textAlign = TextAlign.Center,
                     color = if (active) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = if (pages.size == 3) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                 )
             }

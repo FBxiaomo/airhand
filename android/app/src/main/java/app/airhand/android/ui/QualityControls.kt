@@ -116,7 +116,8 @@ internal fun QualityControls(
                 style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
             if (preset == null) Text(stringResource(R.string.quality_custom), style = MaterialTheme.typography.labelLarge, color = colors.primary)
         }
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (inSession) SessionChoiceGrid(Preset.entries, preset, label = { presetName(it) }) { onQuality(it.quality(q.codec)) }
+        else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Preset.entries.forEach { p ->
                 FilterChip(selected = p == preset, onClick = { onQuality(p.quality(q.codec)) }, label = { Text(presetName(p)) })
             }
@@ -129,8 +130,12 @@ internal fun QualityControls(
             horizontalPadding = 0.dp,
         ) { onQuality(q.copy(adaptive = it)) }
         Text(stringResource(R.string.codec), style = MaterialTheme.typography.titleSmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            (listOf<Codec?>(null) + Codec.ANDROID).forEach { c ->
+        val codecs = listOf<Codec?>(null) + Codec.ANDROID
+        if (inSession) SessionChoiceGrid(codecs, preferred, label = { codec ->
+            when (codec) { null -> stringResource(R.string.quality_auto); Codec.H265 -> "HEVC"; else -> codec.label }
+        }, enabled = { it == null || it in available }, onSelect = onCodec)
+        else FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            codecs.forEach { c ->
                 FilterChip(
                     selected = preferred == c,
                     enabled = c == null || c in available,
