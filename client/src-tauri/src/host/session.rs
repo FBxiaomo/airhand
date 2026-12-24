@@ -592,6 +592,9 @@ impl Desktop {
             // 启动、热插拔、被防窥打断或创建失败时停掉管线，绝不改看主屏。
             let next: Vec<_> = extension.into_iter().map(StreamView::display).collect();
             if now != self.displays || next != self.view {
+                if let Some(input) = &mut self.injector {
+                    input.invalidate_view();
+                }
                 self.displays = now;
                 self.apply_view(next).await;
                 self.out.send(&self.displays_msg())?;
@@ -756,6 +759,14 @@ impl Desktop {
         capture::Source::Display(index)
     }
 
+    async fn desktop_input(_tablet: bool) -> (InjectorThread, bool) {
+        #[cfg(windows)]
+        if _tablet {
+            return InjectorThread::tablet().await;
+        }
+        (InjectorThread::new(), false)
+    }
+
     fn enable_input(&mut self, injector: InjectorThread) {
         self.injector = Some(injector);
         #[cfg(target_os = "linux")]
@@ -804,7 +815,7 @@ impl Desktop {
             .iter()
             .filter_map(|v| self.displays.get(v.display as usize).cloned())
             .collect();
-        if ds.is_empty() {
+        if ds.is_empty() && self.extension.is_none() {
             vec![fallback_display()]
         } else {
             ds
@@ -947,7 +958,8 @@ impl Desktop {
                 self.presence.confirmed(self.session_id, false);
             } else {
                 if self.injector.is_none() {
-                    self.enable_input(InjectorThread::new());
+                    let (input, _) = Self::desktop_input(self.extension.is_some()).await;
+                    self.enable_input(input);
                 }
                 #[cfg(windows)]
                 if let Some(injector) = &mut self.injector {
@@ -1038,6 +1050,16 @@ impl Platform for Desktop {
             ?view,
             "desktop session starting"
         );
+        #[cfg(target_os = "linux")]
+        let waiting = wayland::active();
+        #[cfg(not(target_os = "linux"))]
+        let waiting = false;
+        let mut touch = false;
+        if !waiting && !self.view_only {
+            let (input, available) = Self::desktop_input(self.extension.is_some()).await;
+            self.enable_input(input);
+            touch = available;
+        }
         self.out.send(&HostMsg::Hello(HostHello {
             hostname,
             os,
@@ -1046,8 +1068,8 @@ impl Platform for Desktop {
             current_display: view.first().map_or(0, |v| v.display),
             codecs,
             platform: PLATFORM,
-            // 桌面被控端只有鼠标键盘：不接收触摸，也没有手机那样的系统操作（快捷键由控制端发按键）
-            touch: false,
+            // Only an initialized tablet session advertises native touch.
+            touch,
             actions: Vec::new(),
             shown: view.iter().map(|v| v.display).collect(),
             // 每个显示器一路：采集、编码各是各的（硬件编码器同时开不了那么多时自己退回软件编码）
@@ -1055,15 +1077,8 @@ impl Platform for Desktop {
         }))?;
         // 门户的屏幕列表要等本机用户选好才有，先发 Hello，不让授权对话框阻塞握手。
         #[cfg(target_os = "linux")]
-        let waiting = wayland::active();
-        #[cfg(not(target_os = "linux"))]
-        let waiting = false;
-        #[cfg(target_os = "linux")]
         if waiting {
             self.sharing = Some(wayland::Sharing::new(start.view, start.audio));
-        }
-        if !waiting && !self.view_only {
-            self.enable_input(InjectorThread::new());
         }
         if self.displays.is_empty() && !waiting {
             self.out.send(&notice(Notice::NoDisplays))?;
@@ -1171,6 +1186,7 @@ impl Platform for Desktop {
             }
             Request::View(_) | Request::Privacy(_) | Request::Extend(_)
                 if self.extension.is_some() => {}
+            Request::Input(_) if self.view_only || self.identity.is_some() => {}
             Request::Input(_) if self.extension.is_some() && self.view.is_empty() => {}
             // 只有 ScreenCast 的会话只能看，手柄和麦克风也不能用来操作本机。
             Request::Input(_) | Request::Mic(_) if self.injector.is_none() => {}
@@ -1293,6 +1309,9 @@ impl Platform for Desktop {
                     self.extension = Some(size);
                     self.send_display_status(Some(ExtensionState::Starting))?;
                     // 即便显示器编号不变也要停掉旧采集、释放输入。等新尺寸枚举到后再开。
+                    if let Some(input) = &mut self.injector {
+                        input.invalidate_view();
+                    }
                     self.apply_view(Vec::new()).await;
                     self.refresh_displays().await?;
                 }

@@ -480,8 +480,8 @@
     <string name="virtual_failed">Couldn’t apply this resolution. Try another size.</string>
     <string name="virtual_scale_failed">Windows couldn’t apply this scale. Try the recommended value or check custom scaling in Windows.</string>
     <string name="virtual_shared">Changes are unavailable while multiple controllers share the display.</string>
-    <string name="extension_mode">Extend display</string>
-    <string name="extension_short">Extend</string>
+    <string name="extension_mode">Tablet mode</string>
+    <string name="extension_short">Tablet</string>
     <string name="extension_resolution">Second display resolution</string>
     <string name="extension_local">Match this screen</string>
     <string name="extension_custom">Custom</string>
@@ -870,4 +870,9 @@
     <string name="session_pip_failed">Picture-in-picture is unavailable. Check the system permission and try again.</string>
     <string name="pairing_start_failed">Unable to start secure sharing. Check the relay and pairing settings.</string>
     <string name="motide_upstream_credit">Upstream: Airhand by sqlpxc (MIT)</string>
+    <string name="mode_touch_tablet_short">Tap, swipe or hold</string>
+    <string name="tablet_touch_upgrade">Native tablet touch is unavailable on this computer. Update Motide on Windows; mouse and trackpad still work.</string>
+    <string name="tablet_touch_unsupported">Native tablet touch is available with supported Windows hosts. Mouse and trackpad still work.</string>
+    <string name="g_tablet_swipe">Scroll or drag directly on the second display</string>
+    <string name="g_tablet_hold">Press and hold directly on the second display</string>
 </resources>

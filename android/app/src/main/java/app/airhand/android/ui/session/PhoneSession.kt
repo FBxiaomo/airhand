@@ -118,7 +118,6 @@ import app.airhand.android.data.SavedShortcut
 import app.airhand.android.data.ShortcutDefaults
 import app.airhand.android.data.ShortcutProfile
 import app.airhand.android.data.ShortcutProfiles
-import app.airhand.android.data.TouchMode
 import app.airhand.android.data.VirtualMouse
 import app.airhand.android.data.WheelMode
 import app.airhand.android.host.InputService
@@ -141,23 +140,6 @@ import app.airhand.android.ui.theme.Brand
 import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.math.roundToInt
-
-/** 手机上看到的操作方式：触控板 / 触屏（控制手机时"触屏"就是直通） */
-private enum class UiMode { TRACKPAD, TOUCH }
-
-/** 实际的手势方式："触屏"在对方是手机时是直通，对方能接收多点触摸时每个手指都传过去 */
-private fun gestureMode(m: UiMode, os: OsKind, touch: Boolean) = when {
-    m == UiMode.TRACKPAD -> Gestures.Mode.TRACKPAD
-    touch -> Gestures.Mode.MULTITOUCH
-    os == OsKind.ANDROID || os == OsKind.IOS -> Gestures.Mode.PASSTHROUGH
-    else -> Gestures.Mode.TOUCH
-}
-
-private fun initialMode(setting: TouchMode, os: OsKind) = when (setting) {
-    TouchMode.TRACKPAD -> UiMode.TRACKPAD
-    TouchMode.TOUCH -> UiMode.TOUCH
-    TouchMode.AUTO -> if (os == OsKind.ANDROID || os == OsKind.IOS) UiMode.TOUCH else UiMode.TRACKPAD
-}
 
 /**
  * 手机上的远程画面。
@@ -210,7 +192,11 @@ fun PhoneSession(
     val touch = hello?.touch == true
     val actions = if (access.viewOnly) emptyList() else hello?.actions ?: emptyList()
 
-    var mode by remember(os) { mutableStateOf(initialMode(settings.touchMode, os)) }
+    // Only an extension session with an explicitly touch-capable Windows host defaults to real tablet input.
+    // A legacy host still uses the older mouse/trackpad behavior and never receives unsupported touch events.
+    val tablet = session.mode == RemoteSession.Mode.EXTENSION
+    val nativeTablet = isNativeTablet(tablet, os, touch)
+    var mode by remember(session, os, nativeTablet) { mutableStateOf(initialMode(settings.touchMode, os, nativeTablet)) }
     var menu by remember { mutableStateOf(false) }
     var menuAtEnd by rememberSaveable { mutableStateOf(true) }
     // 键盘换成了快捷键面板（控制电脑时）；关了键盘再打开是系统键盘
@@ -244,8 +230,9 @@ fun PhoneSession(
             }
         }
     }
-    val gm = gestureMode(mode, os, touch)
-    val tipKey = gm.name.lowercase()
+    val gm = gestureMode(mode, os, if (tablet) nativeTablet else touch)
+    val nativeTabletInput = nativeTablet && gm == Gestures.Mode.MULTITOUCH
+    val tipKey = if (nativeTabletInput) "native-tablet" else gm.name.lowercase()
     val showTips = !access.viewOnly && phase == RemoteSession.Phase.Live && frameReady && video != null && tipKey !in settings.tipsSeen
 
     // 游戏按键：只在控制电脑时有（手机那边是触摸，没有键盘可按）
@@ -284,10 +271,12 @@ fun PhoneSession(
         view.setTouchScroll(settings.touchScrollSpeed, settings.touchScrollFling)
     }
     // 相对移动按对方屏幕的像素换算
-    LaunchedEffect(displays, currentDisplay) {
-        displays.firstOrNull { it.index == currentDisplay }?.let { view.setRemoteSize(it.width, it.height) }
+    val selectedDisplay = displays.firstOrNull { it.index == currentDisplay }
+    LaunchedEffect(session, selectedDisplay, currentDisplay, extension) {
+        if (tablet) view.cancelPointerSequence()
+        selectedDisplay?.let { view.setRemoteSize(it.width, it.height) }
     }
-    LaunchedEffect(gm, access.viewOnly, compact) {
+    LaunchedEffect(session, gm, access.viewOnly, compact) {
         view.interactive = !compact && !access.viewOnly
         if (compact || access.viewOnly) {
             keyboardOpen.value = false
@@ -446,7 +435,7 @@ fun PhoneSession(
 
             if (showTips && !covered) {
                 BackHandler(enabled = !menu) { app.updateSettings { it.copy(tipsSeen = it.tipsSeen + tipKey) } }
-                GestureTips(gm, onDone = {
+                GestureTips(gm, nativeTabletInput, onDone = {
                     app.updateSettings { it.copy(tipsSeen = it.tipsSeen + tipKey) }
                 })
             } else if (showGameTips) {
@@ -477,6 +466,7 @@ fun PhoneSession(
                 SessionPage.QUICK -> {
                     QuickControls(
                         session, landscape, mode,
+                        tablet = tablet, nativeTablet = nativeTablet, hostOs = os, hostReady = hello != null,
                         onMode = { mode = it; close() },
                         onFit = { view.fit(); close() },
                         onRotate = { close(); onRotate() },
@@ -530,7 +520,7 @@ fun PhoneSession(
                     desc = stringResource(R.string.session_nav_hint),
                     checked = settings.navKeys,
                 ) { v -> app.updateSettings { it.copy(navKeys = v) } }
-                SessionPage.HELP -> GestureHelp(gm)
+                SessionPage.HELP -> GestureHelp(gm, nativeTabletInput)
             }
         }
     }
@@ -676,6 +666,10 @@ private fun QuickControls(
     session: RemoteSession,
     landscape: Boolean,
     mode: UiMode,
+    tablet: Boolean,
+    nativeTablet: Boolean,
+    hostOs: OsKind,
+    hostReady: Boolean,
     onMode: (UiMode) -> Unit,
     onFit: () -> Unit,
     onRotate: () -> Unit,
@@ -706,7 +700,11 @@ private fun QuickControls(
         HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp),
             thickness = Dp.Hairline, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
         val trackpadHint = stringResource(R.string.mode_trackpad_short)
-        val touchHint = stringResource(if (session.os == OsKind.ANDROID) R.string.mode_touch_phone_short else R.string.mode_touch_short)
+        val touchHint = stringResource(when {
+            nativeTablet -> R.string.mode_touch_tablet_short
+            session.os == OsKind.ANDROID -> R.string.mode_touch_phone_short
+            else -> R.string.mode_touch_short
+        })
         QuickRow(minRowWidth = 180.dp, choices = true) { cell ->
             ModeCard(Icons.Outlined.Mouse, stringResource(R.string.mode_trackpad), trackpadHint, mode == UiMode.TRACKPAD, cell) {
                 onMode(UiMode.TRACKPAD)
@@ -714,6 +712,14 @@ private fun QuickControls(
             ModeCard(Icons.Outlined.TouchApp, stringResource(R.string.mode_touch), touchHint, mode == UiMode.TOUCH, cell) {
                 onMode(UiMode.TOUCH)
             }
+        }
+        if (tablet && hostReady && !nativeTablet) {
+            Text(
+                stringResource(if (hostOs == OsKind.WINDOWS) R.string.tablet_touch_upgrade else R.string.tablet_touch_unsupported),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp),
+            )
         }
     }
     MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc), onClick = onFit)
@@ -1445,7 +1451,13 @@ internal fun MenuRow(title: String, desc: String, enabled: Boolean = true, onCli
 
 // ───────────────────────────── 手势说明 ─────────────────────────────
 
-private fun gestureList(mode: Gestures.Mode): List<Pair<Int, Int>> = when (mode) {
+private fun gestureList(mode: Gestures.Mode, nativeTablet: Boolean): List<Pair<Int, Int>> = if (nativeTablet) listOf(
+    R.string.g_tap to R.string.g_click_there,
+    R.string.g_slide to R.string.g_tablet_swipe,
+    R.string.g_long_press to R.string.g_tablet_hold,
+    R.string.g_fingers to R.string.g_fingers_desc,
+    R.string.g_menu_keyboard to R.string.g_keyboard,
+) else when (mode) {
     Gestures.Mode.TRACKPAD -> listOf(
         R.string.g_slide to R.string.g_move_pointer,
         R.string.g_tap to R.string.g_left_click,
@@ -1480,8 +1492,8 @@ private fun gestureList(mode: Gestures.Mode): List<Pair<Int, Int>> = when (mode)
 }
 
 @Composable
-private fun GestureHelp(mode: Gestures.Mode) {
-    gestureList(mode).forEach { (g, a) ->
+private fun GestureHelp(mode: Gestures.Mode, nativeTablet: Boolean) {
+    gestureList(mode, nativeTablet).forEach { (g, a) ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(g), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(0.42f))
             Text(stringResource(a), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.58f))
@@ -1497,7 +1509,7 @@ private fun GestureHelp(mode: Gestures.Mode) {
 
 /** 第一次用某种操作方式时的手势说明 */
 @Composable
-private fun GestureTips(mode: Gestures.Mode, onDone: () -> Unit) {
+private fun GestureTips(mode: Gestures.Mode, nativeTablet: Boolean, onDone: () -> Unit) {
     Box(
         Modifier
             .fillMaxSize()
@@ -1509,7 +1521,7 @@ private fun GestureTips(mode: Gestures.Mode, onDone: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp)) {
                 Text(
                     stringResource(
-                        when (mode) {
+                        if (nativeTablet) R.string.extension_mode else when (mode) {
                             Gestures.Mode.TRACKPAD -> R.string.tips_trackpad
                             Gestures.Mode.TOUCH -> R.string.tips_touch
                             Gestures.Mode.PASSTHROUGH, Gestures.Mode.MULTITOUCH -> R.string.tips_passthrough
@@ -1519,7 +1531,7 @@ private fun GestureTips(mode: Gestures.Mode, onDone: () -> Unit) {
                     modifier = Modifier.padding(horizontal = 16.dp),
                 )
                 Spacer(Modifier.height(8.dp))
-                GestureHelp(mode)
+                GestureHelp(mode, nativeTablet)
                 Button(onClick = onDone, modifier = Modifier.align(Alignment.End).padding(horizontal = 20.dp)) {
                     Text(stringResource(R.string.got_it))
                 }

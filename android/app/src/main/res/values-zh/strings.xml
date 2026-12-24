@@ -471,8 +471,8 @@
     <string name="virtual_failed">无法应用此分辨率。请尝试其他尺寸。</string>
     <string name="virtual_scale_failed">Windows 未能应用此缩放。请尝试推荐值，或检查系统自定义缩放。</string>
     <string name="virtual_shared">多台控制端共用时不能更改虚拟屏。</string>
-    <string name="extension_mode">扩展屏幕</string>
-    <string name="extension_short">扩展屏幕</string>
+    <string name="extension_mode">平板模式</string>
+    <string name="extension_short">平板模式</string>
     <string name="extension_resolution">扩展屏分辨率</string>
     <string name="extension_local">使用本机屏幕分辨率</string>
     <string name="extension_custom">自定义</string>
@@ -861,4 +861,9 @@
     <string name="session_pip_failed">系统暂不能打开远程小窗，请检查画中画权限后重试。</string>
     <string name="pairing_start_failed">无法启动安全共享，请检查服务器和配对设置。</string>
     <string name="motide_upstream_credit">基于 sqlpxc 的 Airhand（MIT）</string>
+    <string name="mode_touch_tablet_short">单指滑动、点击、长按</string>
+    <string name="tablet_touch_upgrade">当前电脑不支持原生触控，请更新 Windows 端 Motide，仍可使用鼠标和触控板。</string>
+    <string name="tablet_touch_unsupported">原生平板触控需支持该功能的 Windows 电脑。仍可使用鼠标和触控板。</string>
+    <string name="g_tablet_swipe">直接在扩展屏上滑动或拖动</string>
+    <string name="g_tablet_hold">直接在扩展屏上长按</string>
 </resources>

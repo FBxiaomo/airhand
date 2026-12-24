@@ -3,6 +3,7 @@
 //! 每个会话已有自己的注入线程（见 `thread`）。共用一套设备和按键计数，在同一把锁下按顺序交给
 //! USB 或 SendInput，不再另排一个取消不了的输入队列。按下时选定路径，松开时仍走原路。
 
+mod tablet;
 mod text;
 mod usb;
 mod window;
@@ -324,9 +325,32 @@ pub struct WinInjector {
     shared: Option<Arc<Mutex<Shared>>>,
     own: HashSet<Control>,
     batch: Vec<INPUT>,
+    tablet: Option<tablet::Tablet>,
 }
 
 impl WinInjector {
+    pub(super) fn enable_tablet(&mut self) -> bool {
+        self.tablet = crate::host::desktop::follow()
+            .then(|| crate::host::desktop::user_desktop())
+            .filter(|allowed| *allowed)
+            .and_then(|_| tablet::Tablet::new());
+        self.tablet.is_some()
+    }
+
+    pub(super) fn tablet_active(&self) -> bool {
+        self.tablet.as_ref().is_some_and(tablet::Tablet::active)
+    }
+
+    pub(super) fn tablet_tick(&mut self) {
+        if let Some(tablet) = &mut self.tablet {
+            if crate::host::desktop::follow() && crate::host::desktop::user_desktop() {
+                tablet.tick();
+            } else {
+                tablet.clear();
+            }
+        }
+    }
+
     /// 握手经控制端确认之后提前插好，重放的握手不引起插拔。
     pub(super) fn prepare(&mut self) {
         self.shared.get_or_insert_with(Shared::get);
@@ -338,6 +362,11 @@ impl WinInjector {
         // SendInput 也必须跟随当前输入桌面。
         let on_desktop = crate::host::desktop::follow();
         let allow_usb = shared.usb.is_some() && usb::allowed(on_desktop);
+        if let Some(tablet) = &mut self.tablet
+            && !(on_desktop && crate::host::desktop::user_desktop())
+        {
+            tablet.clear();
+        }
         for ev in events {
             let device = shared.device().filter(|_| allow_usb);
             match ev {
@@ -402,9 +431,21 @@ impl WinInjector {
                     wait_usb(shared.device());
                     text::send(text, shared.held.keys());
                 }
-                InputEvent::ReleaseAll => release(&mut shared, &mut self.own, &mut self.batch),
-                InputEvent::Touch { .. }
-                | InputEvent::System { .. }
+                InputEvent::ReleaseAll => {
+                    if let Some(tablet) = &mut self.tablet {
+                        tablet.clear();
+                    }
+                    release(&mut shared, &mut self.own, &mut self.batch);
+                }
+                InputEvent::Touch { id, phase, x, y } => {
+                    if on_desktop
+                        && crate::host::desktop::user_desktop()
+                        && let Some(tablet) = &mut self.tablet
+                    {
+                        tablet.touch(display, *id, *phase, *x, *y);
+                    }
+                }
+                InputEvent::System { .. }
                 | InputEvent::Gamepad { .. }
                 | InputEvent::GamepadRemoved { .. } => {}
             }
@@ -413,6 +454,9 @@ impl WinInjector {
     }
 
     pub fn release_all(&mut self) {
+        if let Some(tablet) = &mut self.tablet {
+            tablet.clear();
+        }
         if let Some(shared) = &self.shared
             && !self.own.is_empty()
         {
