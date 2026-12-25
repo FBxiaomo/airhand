@@ -41,6 +41,21 @@ pub struct Injector {
 }
 
 impl Injector {
+    #[cfg(windows)]
+    pub(super) fn enable_tablet(&mut self) -> bool {
+        self.inner.enable_tablet()
+    }
+
+    #[cfg(windows)]
+    pub(super) fn tablet_active(&self) -> bool {
+        self.inner.tablet_active()
+    }
+
+    #[cfg(windows)]
+    pub(super) fn tablet_tick(&mut self) {
+        self.inner.tablet_tick();
+    }
+
     pub fn new() -> Self {
         Self {
             #[cfg(windows)]

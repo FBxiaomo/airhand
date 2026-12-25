@@ -412,6 +412,36 @@ class GesturesTest {
     }
 
     @Test
+    fun tabletTapSwipeAndLongPressPassThroughWithoutMouseOrWheel() {
+        g.mode = Gestures.Mode.MULTITOUCH
+        g.down(p(100f, 100f), 0)
+        g.up(p(100f, 100f), 70)
+        g.down(p(200f, 200f), 100)
+        g.move(listOf(p(200f, 350f)), 160)
+        g.up(p(200f, 350f), 180)
+        g.down(p(400f, 250f), 220)
+        timers.advance(900)
+        // Long press stays down on the host; no synthetic mouse right click.
+        assertEquals("touch 0 down 0.40 0.50", log.last())
+        g.up(p(400f, 250f), 1120)
+        assertEquals(listOf(
+            "touch 0 down 0.10 0.20", "touch 0 up 0.10 0.20",
+            "touch 0 down 0.20 0.40", "touch 0 move 0.20 0.70", "touch 0 up 0.20 0.70",
+            "touch 0 down 0.40 0.50", "touch 0 up 0.40 0.50",
+        ), log)
+    }
+
+    @Test
+    fun tabletCancelledContactDoesNotReappearAfterFingerLift() {
+        g.mode = Gestures.Mode.MULTITOUCH
+        g.down(p(100f, 100f), 0)
+        g.cancel()
+        g.move(listOf(p(200f, 200f)), 50)
+        g.up(p(200f, 200f), 100)
+        assertEquals(listOf("touch 0 down 0.10 0.20", "touch 0 cancel 0.10 0.20"), log)
+    }
+
+    @Test
     fun multitouchPassesEveryFingerThrough() {
         g.mode = Gestures.Mode.MULTITOUCH
         g.down(p(400f, 250f, id = 5), 0)

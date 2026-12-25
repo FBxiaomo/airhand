@@ -445,48 +445,6 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             }
         }
 
-        val s = session
-        if (s != null && (phase is RemoteSession.Phase.Live || phase is RemoteSession.Phase.Reconnecting)) {
-            item {
-                ActiveSessionCard(
-                    name = cardName(s.hostName.collectAsState().value.ifBlank { Code.format(s.code) }, s.server),
-                    os = s.hostOs.collectAsState().value,
-                    status = stringResource(when {
-                        phase is RemoteSession.Phase.Reconnecting -> R.string.session_reconnecting
-                        s.access.collectAsState().value.viewOnly -> R.string.view_only
-                        s.mode == Mode.EXTENSION -> R.string.extension_mode
-                        else -> R.string.session_active
-                    }),
-                    onOpen = { ctx.startActivity(Intent(ctx, SessionActivity::class.java)) },
-                    onDisconnect = { app.endSession(s) },
-                )
-            }
-        }
-        for ((t, p) in phases) {
-            if (p !is RemoteSession.Phase.Live && p !is RemoteSession.Phase.Reconnecting &&
-                p !is RemoteSession.Phase.Ended && !(p is RemoteSession.Phase.WaitingHost && t.presented)
-            ) continue
-            item(key = "terminal-${t.deviceId}") {
-                val count = t.tabs.collectAsState().value.size
-                ActiveSessionCard(
-                    name = cardName(t.hostName.collectAsState().value.ifBlank { Code.format(t.code) }, t.server),
-                    os = t.hostOs.collectAsState().value,
-                    status = when (p) {
-                        is RemoteSession.Phase.Ended -> stringResource(R.string.session_ended)
-                        is RemoteSession.Phase.Reconnecting -> stringResource(R.string.session_reconnecting)
-                        is RemoteSession.Phase.WaitingHost -> stringResource(R.string.device_waiting)
-                        else -> stringResource(R.string.terminal_active, count)
-                    },
-                    action = stringResource(R.string.disconnect),
-                    onOpen = { showTerminal(t) },
-                    onDisconnect = { closingTerminal = t },
-                )
-            }
-        }
-        if (devices.isNotEmpty()) {
-            item(key = "recent-title") { SectionTitle(stringResource(R.string.home_recent)) }
-            deviceRows(devices.take(1))
-        }
         item(key = "connect") {
             Card(
                 Modifier
@@ -663,6 +621,48 @@ fun ConnectTab(modifier: Modifier, snackbar: SnackbarHostState, onOpenSettings: 
             item(key = "server-error") { ServerProblemCard(serverError, onOpenSettings) }
         }
 
+        val s = session
+        if (s != null && (phase is RemoteSession.Phase.Live || phase is RemoteSession.Phase.Reconnecting)) {
+            item {
+                ActiveSessionCard(
+                    name = cardName(s.hostName.collectAsState().value.ifBlank { Code.format(s.code) }, s.server),
+                    os = s.hostOs.collectAsState().value,
+                    status = stringResource(when {
+                        phase is RemoteSession.Phase.Reconnecting -> R.string.session_reconnecting
+                        s.access.collectAsState().value.viewOnly -> R.string.view_only
+                        s.mode == Mode.EXTENSION -> R.string.extension_mode
+                        else -> R.string.session_active
+                    }),
+                    onOpen = { ctx.startActivity(Intent(ctx, SessionActivity::class.java)) },
+                    onDisconnect = { app.endSession(s) },
+                )
+            }
+        }
+        for ((t, p) in phases) {
+            if (p !is RemoteSession.Phase.Live && p !is RemoteSession.Phase.Reconnecting &&
+                p !is RemoteSession.Phase.Ended && !(p is RemoteSession.Phase.WaitingHost && t.presented)
+            ) continue
+            item(key = "terminal-${t.deviceId}") {
+                val count = t.tabs.collectAsState().value.size
+                ActiveSessionCard(
+                    name = cardName(t.hostName.collectAsState().value.ifBlank { Code.format(t.code) }, t.server),
+                    os = t.hostOs.collectAsState().value,
+                    status = when (p) {
+                        is RemoteSession.Phase.Ended -> stringResource(R.string.session_ended)
+                        is RemoteSession.Phase.Reconnecting -> stringResource(R.string.session_reconnecting)
+                        is RemoteSession.Phase.WaitingHost -> stringResource(R.string.device_waiting)
+                        else -> stringResource(R.string.terminal_active, count)
+                    },
+                    action = stringResource(R.string.disconnect),
+                    onOpen = { showTerminal(t) },
+                    onDisconnect = { closingTerminal = t },
+                )
+            }
+        }
+        if (devices.isNotEmpty()) {
+            item(key = "recent-title") { SectionTitle(stringResource(R.string.home_recent)) }
+            deviceRows(devices.take(1))
+        }
         if (devices.size != 1) item(key = "devices-title") { SectionTitle(stringResource(if (devices.isEmpty()) R.string.my_devices else R.string.home_more_devices)) }
         if (devices.isEmpty()) {
             item { EmptyDevices() }

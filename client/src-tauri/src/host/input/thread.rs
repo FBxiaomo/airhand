@@ -33,6 +33,10 @@ const TEXT_PIECE: usize = 512;
 pub(super) trait Inject {
     #[cfg(windows)]
     fn prepare(&mut self) {}
+    fn tablet_active(&self) -> bool {
+        false
+    }
+    fn tablet_tick(&mut self) {}
     fn handle(&mut self, events: &[InputEvent], display: &DisplayInfo);
     fn release_all(&mut self);
 }
@@ -41,6 +45,15 @@ impl Inject for Injector {
     #[cfg(windows)]
     fn prepare(&mut self) {
         self.inner.prepare();
+    }
+
+    #[cfg(windows)]
+    fn tablet_active(&self) -> bool {
+        Injector::tablet_active(self)
+    }
+    #[cfg(windows)]
+    fn tablet_tick(&mut self) {
+        Injector::tablet_tick(self);
     }
 
     fn handle(&mut self, events: &[InputEvent], display: &DisplayInfo) {
@@ -57,6 +70,7 @@ enum Job {
     Prepare,
     Input {
         events: Vec<InputEvent>,
+        generation: usize,
         /// 每一路画面对应的显示器（见 [`display_for`]）
         displays: Vec<DisplayInfo>,
         /// 这一批的 [`cost`]
@@ -71,6 +85,7 @@ struct Shared {
     queued: AtomicUsize,
     /// 会话结束了：排着的不再注入
     closed: AtomicBool,
+    display_generation: AtomicUsize,
 }
 
 /// 一个会话的注入线程（见模块说明）。丢掉时松开所有按键
@@ -85,6 +100,19 @@ pub struct InjectorThread {
 impl InjectorThread {
     pub fn new() -> Self {
         Self::spawn(Injector::new)
+    }
+
+    /// A synthetic touch device is owned by this session's worker. Advertising
+    /// the capability must wait for successful device creation, not an OS guess.
+    #[cfg(windows)]
+    pub async fn tablet() -> (Self, bool) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let worker = Self::spawn(move || {
+            let mut input = Injector::new();
+            let _ = tx.send(input.enable_tablet());
+            input
+        });
+        (worker, rx.await.unwrap_or(false))
     }
 
     #[cfg(windows)]
@@ -113,6 +141,7 @@ impl InjectorThread {
         let shared = Arc::new(Shared {
             queued: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
+            display_generation: AtomicUsize::new(0),
         });
         let sh = shared.clone();
         let spawned = std::thread::Builder::new()
@@ -153,6 +182,7 @@ impl InjectorThread {
         self.dropping = false;
         self.shared.queued.fetch_add(cost, Ordering::AcqRel);
         self.send(Job::Input {
+            generation: self.shared.display_generation.load(Ordering::Acquire),
             events,
             displays: displays.to_vec(),
             cost,
@@ -174,6 +204,15 @@ impl InjectorThread {
     pub fn cancel(&mut self) {
         self.shared.closed.store(true, Ordering::Release);
         self.tx = None;
+    }
+
+    /// Drop queued input captured against an obsolete virtual display; release
+    /// active contacts before accepting events for the new layout.
+    pub fn invalidate_view(&mut self) {
+        self.shared
+            .display_generation
+            .fetch_add(1, Ordering::AcqRel);
+        self.release_all();
     }
 
     fn send(&mut self, job: Job) {
@@ -210,7 +249,33 @@ fn cost(events: &[InputEvent]) -> usize {
 
 /// 注入线程：按顺序注入，直到会话结束
 fn run<I: Inject>(mut injector: I, jobs: mpsc::Receiver<Job>, shared: &Shared) {
-    while let Ok(job) = jobs.recv() {
+    // Windows requires continuing updates for a stationary finger (long press).
+    // Sleep indefinitely for ordinary sessions or when every contact is up.
+    use std::time::{Duration, Instant};
+    let interval = Duration::from_millis(40);
+    let mut next_tick = Instant::now() + interval;
+    let mut generation = 0;
+    loop {
+        if shared.closed.load(Ordering::Acquire) {
+            break;
+        }
+        let job = if injector.tablet_active()
+            && generation == shared.display_generation.load(Ordering::Acquire)
+        {
+            if Instant::now() >= next_tick {
+                injector.tablet_tick();
+                next_tick = Instant::now() + interval;
+            }
+            match jobs.recv_timeout(next_tick.saturating_duration_since(Instant::now())) {
+                Ok(job) => job,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else {
+            let Ok(job) = jobs.recv() else { break };
+            next_tick = Instant::now() + interval;
+            job
+        };
         if shared.closed.load(Ordering::Acquire) {
             break;
         }
@@ -218,14 +283,18 @@ fn run<I: Inject>(mut injector: I, jobs: mpsc::Receiver<Job>, shared: &Shared) {
             #[cfg(windows)]
             Job::Prepare => injector.prepare(),
             Job::Input {
+                generation,
                 events,
                 displays,
                 cost,
             } => {
-                inject(&mut injector, &events, &displays, shared);
+                inject(&mut injector, &events, &displays, shared, generation);
                 shared.queued.fetch_sub(cost, Ordering::AcqRel);
             }
-            Job::ReleaseAll => injector.release_all(),
+            Job::ReleaseAll => {
+                injector.release_all();
+                generation = shared.display_generation.load(Ordering::Acquire);
+            }
         }
     }
     injector.release_all();
@@ -247,9 +316,14 @@ fn inject<I: Inject>(
     events: &[InputEvent],
     displays: &[DisplayInfo],
     shared: &Shared,
+    generation: usize,
 ) {
+    let obsolete = || {
+        shared.closed.load(Ordering::Acquire)
+            || shared.display_generation.load(Ordering::Acquire) != generation
+    };
     for event in events {
-        if shared.closed.load(Ordering::Acquire) {
+        if obsolete() {
             return;
         }
         let display = display_for(event, displays);
@@ -259,7 +333,7 @@ fn inject<I: Inject>(
         };
         let mut rest = text.as_str();
         while !rest.is_empty() {
-            if shared.closed.load(Ordering::Acquire) {
+            if obsolete() {
                 return;
             }
             let end = rest
@@ -376,6 +450,21 @@ mod tests {
     }
 
     /// 多屏：绝对移动按它说的那一路画面的显示器换算，没有那一路时按第 0 路；别的事件按第 0 路
+    #[test]
+    fn stale_display_jobs_are_dropped_before_new_input() {
+        let (mut thread, probe) = start();
+        let ds = [display()];
+        thread.handle(vec![key("KeyA", true)], &ds);
+        assert_eq!(probe.next(), Call::Input(vec![key("KeyA", true)]));
+        thread.handle(vec![text("obsolete")], &ds);
+        thread.invalidate_view();
+        thread.handle(vec![text("fresh")], &ds);
+        probe.permit(1);
+        assert_eq!(probe.next(), Call::ReleaseAll);
+        assert_eq!(probe.next(), Call::Input(vec![text("fresh")]));
+        probe.permit(1);
+    }
+
     #[test]
     fn moves_use_the_display_of_their_stream() {
         let second = DisplayInfo {
