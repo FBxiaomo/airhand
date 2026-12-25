@@ -54,7 +54,11 @@
     <string name="control_hint">查看对方屏幕，操作远程设备。</string>
     <string name="settings_media">影音</string>
     <string name="settings_input">操作</string>
-    <string name="settings_network">网络</string>
+    <string name="settings_controls">操控</string>
+    <string name="settings_connection">连接</string>
+    <string name="update_group">软件更新</string>
+    <string name="terminal_usage_help">使用帮助</string>
+    <string name="terminal_font_label">字号</string>
     <string name="quality_custom">自定义</string>
     <string name="quality_presets">画质预设</string>
     <string name="quality_auto">自动</string>
@@ -123,10 +127,7 @@
     <string name="connected_can_view">对方能看到这台手机的屏幕。</string>
     <string name="connected_text">%1$s来自 %2$s。安全码 %3$s：中间没有人的话，对方显示的是同一个。</string>
     <string name="settings_paired">配对过的设备</string>
-    <string name="settings_paired_none">还没有（第一次连接本机的设备要输入配对码）</string>
-    <plurals name="settings_paired_count">
-        <item quantity="other">%1$d 台设备只用控制码就能连本机 · 点一下忘掉它们</item>
-    </plurals>
+    <string name="settings_paired_none">尚未配对</string>
     <string name="share_viewers">正在查看本机</string>
     <string name="share_no_viewers">还没有人连接</string>
     <string name="share_kick_all">全部断开</string>
@@ -194,7 +195,7 @@
     <string name="cat_keyboard">键盘与输入</string>
     <string name="cat_on_screen_keys">屏幕按键</string>
     <string name="menu_gaming">游戏</string>
-    <string name="on_screen_keys_game_note">控制电脑时，在菜单 → 游戏里设置手柄和屏幕按键。每台电脑分别记住布局。</string>
+    <string name="on_screen_keys_game_note">手柄和屏幕按键在会话菜单 → 游戏里设置，按电脑分别记忆。</string>
     <string name="settings_server">服务器</string>
     <string name="server_share_role">用于共享本机</string>
     <string name="server_sharing_via">共享本机服务器：%1$s</string>
@@ -203,7 +204,7 @@
     <string name="server_name">备注名（可选）</string>
     <string name="server_name_hint">仅用于显示，不改变连接设置。</string>
     <string name="server_duplicate">已添加这个服务器地址</string>
-    <string name="server_multi_hint">在“远程”页切换服务器和设备列表，不影响已打开的会话。列表会标注用于共享本机的服务器。</string>
+    <string name="server_multi_hint">在“远程”页切换服务器，不影响已打开的会话。</string>
     <string name="server_in_use">备注名可随时修改。请先断开此服务器上的会话或停止共享，再修改连接设置或移除服务器。</string>
     <string name="server_remove">移除服务器</string>
     <string name="server_remove_text">移除 %1$s 和它的证书记录？重新添加同一地址后，已保存的设备会再次显示。</string>
@@ -219,8 +220,7 @@
     <string name="settings_this_device">本机</string>
     <string name="device_name">设备名称</string>
     <string name="device_name_hint">连接时对方看到的名字</string>
-    <string name="settings_current_code">当前 %1$s · 更换后旧控制码立即失效</string>
-    <string name="settings_no_code">还没有控制码（第一次共享时分配）</string>
+    <string name="settings_no_code">首次共享时分配</string>
     <string name="settings_code_reset">下次共享时会分配新的控制码</string>
     <string name="default_quality">默认画质</string>
     <string name="touch_mode">操作方式</string>
@@ -239,19 +239,19 @@
     <string name="host_mute">被控端静音</string>
     <string name="host_mute_desc">只静音对方的默认输出，不关闭声音传输。断开后自动恢复</string>
     <string name="host_mute_failed">未能静音，请检查对方的默认输出设备</string>
-    <string name="av_sync_desc">看视频时让画面与声音对齐，会增加操作延迟；播放声音时生效</string>
+    <string name="av_sync_desc">对齐音画，会增加操作延迟；播放声音时生效</string>
     <string name="show_stats">顶部显示状态信息</string>
-    <string name="show_stats_desc">在远程画面上方显示走的路、编码格式、帧率、分辨率、码率、解码器、延迟和卡顿帧</string>
+    <string name="show_stats_desc">画面顶部显示线路、编码、帧率与延迟等信息</string>
     <string name="auto_rotate">重力感应自动旋转</string>
     <string name="auto_rotate_desc">自动跟随手机横竖屏方向，仍可在菜单中手动切换</string>
     <string name="double_tap_keyboard">双击侧边线开关键盘</string>
-    <string name="double_tap_keyboard_desc">双击侧边细线显示或收起键盘，单击或向内滑动打开菜单</string>
+    <string name="double_tap_keyboard_desc">双击侧边线开关键盘，单击或向内滑动打开菜单</string>
     <string name="nav_keys">控制手机时显示导航键</string>
     <string name="nav_keys_desc">@string/session_nav_hint</string>
     <string name="local_cursor">拖动窗口时显示本地光标</string>
-    <string name="local_cursor_desc">对方拖动、缩放窗口时会把光标画进画面里。打开时照样画本机的光标，跟手不延迟；关闭时只看画面里的那个</string>
+    <string name="local_cursor_desc">拖动窗口时叠加本机光标，跟手不延迟</string>
     <string name="reverse_wheel">反转鼠标滚轮</string>
-    <string name="reverse_wheel_desc">外接鼠标的滚轮往反方向滚，屏幕上的双指滑动不变</string>
+    <string name="reverse_wheel_desc">外接鼠标滚轮反向滚动，屏幕双指滑动不变</string>
     <string name="wheel_speed">鼠标滚轮速度</string>
     <string name="wheel_mode">鼠标滚轮模式</string>
     <string name="wheel_mode_adaptive">自适应加速（推荐）</string>
@@ -259,7 +259,7 @@
     <string name="wheel_mode_linear">固定线性</string>
     <string name="wheel_mode_linear_desc">每格滚轮固定步进距离</string>
     <string name="smooth_wheel">鼠标平滑滚动</string>
-    <string name="smooth_wheel_desc">将离散滚轮拆成平滑微步发送，控 Mac 时更接近触控板手感</string>
+    <string name="smooth_wheel_desc">滚轮拆成平滑微步发送，控 Mac 更接近触控板手感</string>
     <string name="touch_scroll_speed">双指滑动速度</string>
     <string name="touch_scroll_fling">双指滑动惯性</string>
     <string name="touch_scroll_fling_desc">双指松手后继续惯性滚动；关闭则松手即停</string>
@@ -270,7 +270,7 @@
     <string name="clear_devices">清除已保存的设备</string>
     <string name="clear_devices_desc">共 %1$d 台</string>
     <string name="clear_devices_confirm">将清除所有服务器上的已保存设备，包括已移除的服务器。</string>
-    <string name="data_note">所有数据（设置、保存的设备、本机控制码、崩溃日志）只保存在本应用的私有目录里，不会备份到其他地方，卸载应用时一并删除。</string>
+    <string name="data_note">数据仅保存在应用私有目录，不会备份，卸载时一并删除。</string>
     <string name="settings_about">关于</string>
     <string name="version">版本</string>
     <string name="version_value">%1$s · 协议版本 %2$d</string>
@@ -317,7 +317,7 @@
     <string name="update_proxy_hint">第三方仅下载具有可信 SHA-256 和大小的安装包，可看到 IP、版本和平台。更新检查和签名清单始终直连 GitHub；无法取得摘要时回退直连；GitHub 更新检查失败时，镜像无法提供更新。</string>
     <string name="update_proxy_format">填写支持公开 GitHub 发布文件的 HTTPS 前缀，不能含账号、密码、查询参数或片段。</string>
     <string name="update_auto">自动检查更新</string>
-    <string name="update_auto_desc">打开 Motide 时检查（最多 6 小时一次）。点了“更新”才会安装</string>
+    <string name="update_auto_desc">打开应用时自动检查（最多 6 小时一次），确认后才安装</string>
     <string name="update_found">Motide 有新版本 %1$s</string>
     <string name="update_now">更新</string>
     <string name="update_problem_network">无法访问更新源（%1$s）</string>

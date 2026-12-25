@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.airhand.android.R
 import app.airhand.android.core.Codec
@@ -106,11 +108,12 @@ internal fun QualityControls(
     onQuality: (Quality) -> Unit,
     onCodec: (Codec?) -> Unit,
     inSession: Boolean = false,
+    horizontalPadding: Dp = 16.dp,
 ) {
     val colors = MaterialTheme.colorScheme
     val preset = Preset.match(q)
     var editing by rememberSaveable { mutableStateOf<QualityParameter?>(null) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(if (inSession) R.string.quality_presets else R.string.default_quality),
                 style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -123,13 +126,20 @@ internal fun QualityControls(
             }
         }
         QualityFields(q, inSession) { editing = it }
-        ToggleRow(
+        if (inSession) ToggleRow(
             title = stringResource(R.string.quality_adaptive),
             desc = stringResource(R.string.quality_adaptive_hint),
             checked = q.adaptive,
             horizontalPadding = 0.dp,
         ) { onQuality(q.copy(adaptive = it)) }
-        Text(stringResource(R.string.codec), style = MaterialTheme.typography.titleSmall)
+        else Toggle(
+            Icons.Outlined.Speed,
+            stringResource(R.string.quality_adaptive),
+            stringResource(R.string.quality_adaptive_hint),
+            q.adaptive,
+            horizontalPadding = 0.dp,
+        ) { onQuality(q.copy(adaptive = it)) }
+        Text(stringResource(R.string.codec), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
         val codecs = listOf<Codec?>(null) + Codec.ANDROID
         if (inSession) SessionChoiceGrid(codecs, preferred, label = { codec ->
             when (codec) { null -> stringResource(R.string.quality_auto); Codec.H265 -> "HEVC"; else -> codec.label }

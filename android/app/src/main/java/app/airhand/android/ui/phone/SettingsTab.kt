@@ -6,32 +6,35 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.BugReport
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.Dns
 import androidx.compose.material.icons.outlined.Gesture
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.FormatSize
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Link
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Navigation
@@ -50,19 +53,18 @@ import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material.icons.automirrored.outlined.VolumeUp
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
@@ -88,6 +90,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -123,7 +126,8 @@ import app.airhand.android.ui.Messages
 import app.airhand.android.ui.UPSTREAM_URL
 import app.airhand.android.ui.PROJECT_URL
 import app.airhand.android.ui.QualityControls
-import app.airhand.android.ui.SectionTitle
+import app.airhand.android.ui.SettingRow
+import app.airhand.android.ui.Toggle
 import app.airhand.android.ui.UpdateProxyDialog
 import app.airhand.android.ui.languageName
 import app.airhand.android.ui.openProjectPage
@@ -138,15 +142,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal enum class SettingsCategory(val label: Int) {
-    VIDEO(R.string.settings_media),
-    INPUT(R.string.settings_input),
+    MEDIA(R.string.settings_media),
+    CONTROLS(R.string.settings_controls),
     TERMINAL(R.string.terminal),
-    NETWORK_DEVICE(R.string.settings_network),
-    ABOUT(R.string.settings_about),
+    CONNECTION(R.string.settings_connection),
+    GENERAL(R.string.settings_general),
 }
 
-/** 分类始终可见，不用退回目录再切换。连接错误和崩溃提示直接定位到相关页。 */
-@OptIn(ExperimentalFoundationApi::class)
+/** 一级分类页签 + 分组卡片，不再叠第二排跳转按钮。连接错误和崩溃提示直接定位到相关页。 */
 @Composable
 internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, category: SettingsCategory, onCategory: (SettingsCategory) -> Unit) {
     val app = AirhandApp.instance
@@ -167,224 +170,237 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
     }
     Column(modifier) {
         SettingsTabs(category, onCategory)
-        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 24.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(scroll).padding(bottom = 28.dp)) {
             when (category) {
-                SettingsCategory.VIDEO -> {
-                    val picture = remember { BringIntoViewRequester() }
-                    val audio = remember { BringIntoViewRequester() }
-                    SettingsJumpRow(
-                        listOf(
-                            stringResource(R.string.cat_video) to picture,
-                            stringResource(R.string.cat_audio) to audio,
-                        ),
+                SettingsCategory.MEDIA -> {
+                    SettingsGroup(
+                        stringResource(R.string.cat_video),
+                        {
+                            Column(Modifier.padding(top = 8.dp)) {
+                                QualityControls(
+                                    q = s.quality(),
+                                    preferred = Codec.fromWire(s.codec),
+                                    available = VideoDecoder.decodable,
+                                    onQuality = { q -> app.updateSettings { it.withQuality(q) } },
+                                    onCodec = { c -> app.updateSettings { it.copy(codec = c?.wire.orEmpty()) } },
+                                )
+                            }
+                        },
+                        {
+                            Toggle(Icons.Outlined.Visibility, stringResource(R.string.show_stats), stringResource(R.string.show_stats_desc), s.showStats) { v ->
+                                app.updateSettings { it.copy(showStats = v) }
+                            }
+                        },
+                        {
+                            Toggle(Icons.Outlined.StayCurrentLandscape, stringResource(R.string.auto_rotate), stringResource(R.string.auto_rotate_desc), s.autoRotate) { v ->
+                                app.updateSettings { it.copy(autoRotate = v) }
+                            }
+                        },
                     )
-                    SectionTitle(stringResource(R.string.cat_video), Modifier.bringIntoViewRequester(picture))
-                    QualityControls(
-                        q = s.quality(),
-                        preferred = Codec.fromWire(s.codec),
-                        available = VideoDecoder.decodable,
-                        onQuality = { q -> app.updateSettings { it.withQuality(q) } },
-                        onCodec = { c -> app.updateSettings { it.copy(codec = c?.wire.orEmpty()) } },
+                    SettingsGroup(
+                        stringResource(R.string.cat_audio),
+                        {
+                            Toggle(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.play_audio), stringResource(R.string.play_audio_desc), s.audio) { v ->
+                                app.updateSettings { it.copy(audio = v) }
+                            }
+                        },
+                        {
+                            Toggle(Icons.Outlined.Sync, stringResource(R.string.av_sync), stringResource(R.string.av_sync_desc), s.avSync) { v ->
+                                app.updateSettings { it.copy(avSync = v) }
+                            }
+                        },
                     )
-                    Toggle(Icons.Outlined.Speed, stringResource(R.string.show_stats), stringResource(R.string.show_stats_desc), s.showStats) { v ->
-                        app.updateSettings { it.copy(showStats = v) }
-                    }
-                    Toggle(Icons.Outlined.StayCurrentLandscape, stringResource(R.string.auto_rotate), stringResource(R.string.auto_rotate_desc), s.autoRotate) { v ->
-                        app.updateSettings { it.copy(autoRotate = v) }
-                    }
-                    SectionTitle(stringResource(R.string.cat_audio), Modifier.bringIntoViewRequester(audio))
-                    Toggle(Icons.AutoMirrored.Outlined.VolumeUp, stringResource(R.string.play_audio), stringResource(R.string.play_audio_desc), s.audio) { v ->
-                        app.updateSettings { it.copy(audio = v) }
-                    }
-                    Toggle(Icons.Outlined.Sync, stringResource(R.string.av_sync), stringResource(R.string.av_sync_desc), s.avSync) { v ->
-                        app.updateSettings { it.copy(avSync = v) }
-                    }
                 }
-                SettingsCategory.INPUT -> {
-                    val mouseTouch = remember { BringIntoViewRequester() }
-                    val mouseScroll = remember { BringIntoViewRequester() }
-                    val touchScroll = remember { BringIntoViewRequester() }
-                    val keyboard = remember { BringIntoViewRequester() }
-                    SettingsJumpRow(
-                        listOf(
-                            stringResource(R.string.cat_mouse_touch) to mouseTouch,
-                            stringResource(R.string.scroll_section_mouse) to mouseScroll,
-                            stringResource(R.string.scroll_section_touch) to touchScroll,
-                            stringResource(R.string.cat_keyboard) to keyboard,
-                        ),
+                SettingsCategory.CONTROLS -> {
+                    SettingsGroup(
+                        stringResource(R.string.cat_mouse_touch),
+                        {
+                            Item(Icons.Outlined.Gesture, stringResource(R.string.touch_mode), value = touchModeName(s.touchMode)) { dialog = "mode" }
+                        },
+                        {
+                            Toggle(Icons.Outlined.Mouse, stringResource(R.string.local_cursor), stringResource(R.string.local_cursor_desc), s.localCursor) { v ->
+                                app.updateSettings { it.copy(localCursor = v) }
+                            }
+                        },
+                        {
+                            Item(Icons.Outlined.TouchApp, stringResource(R.string.touch_scroll_speed), trailingValue = stringResource(R.string.percent, s.touchScrollSpeed)) {
+                                dialog = "touchScrollSpeed"
+                            }
+                        },
+                        {
+                            Toggle(Icons.Outlined.Gesture, stringResource(R.string.touch_scroll_fling), stringResource(R.string.touch_scroll_fling_desc), s.touchScrollFling) { v ->
+                                app.updateSettings { it.copy(touchScrollFling = v) }
+                            }
+                        },
                     )
-                    SectionTitle(stringResource(R.string.cat_mouse_touch), Modifier.bringIntoViewRequester(mouseTouch))
-                    Item(Icons.Outlined.Gesture, stringResource(R.string.touch_mode), touchModeName(s.touchMode)) { dialog = "mode" }
-                    Toggle(Icons.Outlined.Mouse, stringResource(R.string.local_cursor), stringResource(R.string.local_cursor_desc), s.localCursor) { v ->
-                        app.updateSettings { it.copy(localCursor = v) }
-                    }
-                    SectionTitle(stringResource(R.string.scroll_section_mouse), Modifier.bringIntoViewRequester(mouseScroll))
-                    Item(Icons.Outlined.Speed, stringResource(R.string.wheel_speed), stringResource(R.string.percent, s.wheelSpeed)) { dialog = "wheelSpeed" }
-                    Item(Icons.Outlined.Mouse, stringResource(R.string.wheel_mode), wheelModeName(s.wheelMode)) { dialog = "wheelMode" }
-                    Toggle(Icons.Outlined.Gesture, stringResource(R.string.smooth_wheel), stringResource(R.string.smooth_wheel_desc), s.smoothWheel) { v ->
-                        app.updateSettings { it.copy(smoothWheel = v) }
-                    }
-                    Toggle(Icons.Outlined.SwapVert, stringResource(R.string.reverse_wheel), stringResource(R.string.reverse_wheel_desc), s.reverseWheel) { v ->
-                        app.updateSettings { it.copy(reverseWheel = v) }
-                    }
-                    SectionTitle(stringResource(R.string.scroll_section_touch), Modifier.bringIntoViewRequester(touchScroll))
-                    Item(Icons.Outlined.TouchApp, stringResource(R.string.touch_scroll_speed), stringResource(R.string.percent, s.touchScrollSpeed)) { dialog = "touchScrollSpeed" }
-                    Toggle(Icons.Outlined.Gesture, stringResource(R.string.touch_scroll_fling), stringResource(R.string.touch_scroll_fling_desc), s.touchScrollFling) { v ->
-                        app.updateSettings { it.copy(touchScrollFling = v) }
-                    }
-                    SectionTitle(stringResource(R.string.cat_keyboard), Modifier.bringIntoViewRequester(keyboard))
-                    Toggle(Icons.Outlined.Keyboard, stringResource(R.string.double_tap_keyboard), stringResource(R.string.double_tap_keyboard_desc), s.doubleTapKeyboard) { v ->
-                        app.updateSettings { it.copy(doubleTapKeyboard = v) }
-                    }
-                    Toggle(Icons.Outlined.Navigation, stringResource(R.string.nav_keys), stringResource(R.string.nav_keys_desc), s.navKeys) { v ->
-                        app.updateSettings { it.copy(navKeys = v) }
-                    }
-                    Text(
-                        stringResource(R.string.on_screen_keys_game_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
+                    SettingsGroup(
+                        stringResource(R.string.scroll_section_mouse),
+                        {
+                            Item(Icons.Outlined.Speed, stringResource(R.string.wheel_speed), trailingValue = stringResource(R.string.percent, s.wheelSpeed)) {
+                                dialog = "wheelSpeed"
+                            }
+                        },
+                        {
+                            Item(Icons.Outlined.Mouse, stringResource(R.string.wheel_mode), value = wheelModeName(s.wheelMode)) { dialog = "wheelMode" }
+                        },
+                        {
+                            Toggle(Icons.Outlined.Gesture, stringResource(R.string.smooth_wheel), stringResource(R.string.smooth_wheel_desc), s.smoothWheel) { v ->
+                                app.updateSettings { it.copy(smoothWheel = v) }
+                            }
+                        },
+                        {
+                            Toggle(Icons.Outlined.SwapVert, stringResource(R.string.reverse_wheel), stringResource(R.string.reverse_wheel_desc), s.reverseWheel) { v ->
+                                app.updateSettings { it.copy(reverseWheel = v) }
+                            }
+                        },
                     )
+                    SettingsGroup(
+                        stringResource(R.string.cat_keyboard),
+                        {
+                            Toggle(Icons.Outlined.Keyboard, stringResource(R.string.double_tap_keyboard), stringResource(R.string.double_tap_keyboard_desc), s.doubleTapKeyboard) { v ->
+                                app.updateSettings { it.copy(doubleTapKeyboard = v) }
+                            }
+                        },
+                        {
+                            Toggle(Icons.Outlined.Navigation, stringResource(R.string.nav_keys), stringResource(R.string.nav_keys_desc), s.navKeys) { v ->
+                                app.updateSettings { it.copy(navKeys = v) }
+                            }
+                        },
+                    )
+                    SettingsFootnote(stringResource(R.string.on_screen_keys_game_note))
                 }
                 SettingsCategory.TERMINAL -> {
-                    val terminal = remember { BringIntoViewRequester() }
-                    val help = remember { BringIntoViewRequester() }
-                    SettingsJumpRow(
-                        listOf(
-                            stringResource(R.string.terminal) to terminal,
-                            stringResource(R.string.menu_help) to help,
-                        ),
+                    val colors = MaterialTheme.colorScheme
+                    fun resize(size: Int) {
+                        app.updateSettings { it.copy(terminalFont = size) }
+                        app.terminals.value.forEach { it.setFont(size) }
+                    }
+                    Spacer(Modifier.height(14.dp))
+                    SettingsCard {
+                        SettingRow(Icons.Outlined.FormatSize, stringResource(R.string.terminal_font_label), "", horizontalPadding = 16.dp) {
+                            Surface(color = colors.surfaceContainerHigh, shape = RoundedCornerShape(14.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    IconButton(enabled = s.terminalFont > Settings.TERMINAL_FONT_MIN, onClick = { resize(s.terminalFont - 1) }) {
+                                        Icon(Icons.Outlined.Remove, stringResource(R.string.terminal_font_smaller), Modifier.size(18.dp))
+                                    }
+                                    Text("${s.terminalFont}", style = MaterialTheme.typography.titleSmall, color = colors.onSurface)
+                                    IconButton(enabled = s.terminalFont < Settings.TERMINAL_FONT_MAX, onClick = { resize(s.terminalFont + 1) }) {
+                                        Icon(Icons.Outlined.Add, stringResource(R.string.terminal_font_larger), Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+                        Surface(color = Color(0xFF0B0D14), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth()) {
+                            Text("~ $ echo Motide\nMotide\n~ $ \u258e", Modifier.padding(14.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
+                                lineHeight = (s.terminalFont * 1.25f).sp, color = Color(0xFFE3E6EF))
+                        }
+                    }
+                    SettingsGroup(
+                        null,
+                        { Toggle(Icons.Outlined.Keyboard, stringResource(R.string.terminal_auto_keyboard), stringResource(R.string.terminal_auto_keyboard_desc), s.terminalAutoKeyboard) { v ->
+                            app.updateSettings { it.copy(terminalAutoKeyboard = v) } } },
+                        { Toggle(Icons.Outlined.Vibration, stringResource(R.string.terminal_haptics), stringResource(R.string.terminal_haptics_desc), s.terminalHaptics) { v ->
+                            app.updateSettings { it.copy(terminalHaptics = v) } } },
                     )
-                    SectionTitle(stringResource(R.string.terminal), Modifier.bringIntoViewRequester(terminal))
-                    Row(Modifier.padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(stringResource(R.string.terminal_font_size, s.terminalFont), modifier = Modifier.weight(1f))
-                        fun resize(size: Int) {
-                            app.updateSettings { it.copy(terminalFont = size) }
-                            app.terminals.value.forEach { it.setFont(size) }
-                        }
-                        IconButton(enabled = s.terminalFont > Settings.TERMINAL_FONT_MIN, onClick = { resize(s.terminalFont - 1) }) {
-                            Icon(Icons.Outlined.Remove, stringResource(R.string.terminal_font_smaller))
-                        }
-                        IconButton(enabled = s.terminalFont < Settings.TERMINAL_FONT_MAX, onClick = { resize(s.terminalFont + 1) }) {
-                            Icon(Icons.Outlined.Add, stringResource(R.string.terminal_font_larger))
-                        }
-                    }
-                    Surface(color = Color(0xFF0B0D14), shape = RoundedCornerShape(14.dp), modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth()) {
-                        Text("~ $ echo Motide\nMotide\n~ $ ▎", Modifier.padding(16.dp), fontFamily = Mono, fontSize = s.terminalFont.sp,
-                            lineHeight = (s.terminalFont * 1.25f).sp, color = Color(0xFFE3E6EF))
-                    }
-                    Toggle(Icons.Outlined.Keyboard, stringResource(R.string.terminal_auto_keyboard), stringResource(R.string.terminal_auto_keyboard_desc), s.terminalAutoKeyboard) { v ->
-                        app.updateSettings { it.copy(terminalAutoKeyboard = v) }
-                    }
-                    Toggle(Icons.Outlined.Vibration, stringResource(R.string.terminal_haptics), stringResource(R.string.terminal_haptics_desc), s.terminalHaptics) { v ->
-                        app.updateSettings { it.copy(terminalHaptics = v) }
-                    }
-                    SectionTitle(stringResource(R.string.menu_help), Modifier.bringIntoViewRequester(help))
-                    Text(stringResource(R.string.terminal_help), Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodyMedium)
+                    SettingsGroup(
+                        null,
+                        { Item(Icons.AutoMirrored.Outlined.HelpOutline, stringResource(R.string.terminal_usage_help)) { dialog = "terminalHelp" } },
+                    )
                 }
-                SettingsCategory.NETWORK_DEVICE -> {
-                    val serverSection = remember { BringIntoViewRequester() }
-                    val deviceSection = remember { BringIntoViewRequester() }
-                    SettingsJumpRow(
-                        listOf(
-                            stringResource(R.string.settings_server) to serverSection,
-                            stringResource(R.string.settings_this_device) to deviceSection,
-                        ),
-                    )
-                    SectionTitle(stringResource(R.string.settings_server), Modifier.bringIntoViewRequester(serverSection))
-                    for (relay in s.servers) {
-                        val selected = relay == s.selectedRelay
-                        val label = relay.label
-                        val detail = listOfNotNull(
-                            relay.server.takeUnless { it == label },
-                            listOfNotNull(
-                                if (relay.server == s.server) stringResource(R.string.server_share_role) else null,
-                                if (selected) Messages.server(ctx, server) else null,
-                            ).joinToString(" · ").takeIf { it.isNotEmpty() },
-                            when {
-                                relay.fingerprint.isNotBlank() -> "${stringResource(R.string.server_fingerprint)} · ${relay.fingerprint.take(16)}…"
-                                relay.remembered != null -> stringResource(R.string.fingerprint_learned, "${relay.remembered.take(16)}…")
-                                else -> stringResource(R.string.fingerprint_none)
-                            },
-                        ).joinToString("\n")
-                        Item(Icons.Outlined.Dns, label, detail) { editingServer = relay.server }
-                    }
-                    if (s.relays.size < Relay.MAX_EXTRA) {
-                        TextButton(onClick = { editingServer = "" }, modifier = Modifier.padding(horizontal = 16.dp)) {
-                            Icon(Icons.Outlined.Add, null)
-                            Text(stringResource(R.string.server_add))
+                SettingsCategory.CONNECTION -> {
+                    val serverRows = buildList<@Composable () -> Unit> {
+                        for (relay in s.servers) {
+                            add {
+                                val label = relay.label
+                                val detail = listOfNotNull(
+                                    relay.server.takeUnless { it == label },
+                                    listOfNotNull(
+                                        if (relay.server == s.server) stringResource(R.string.server_share_role) else null,
+                                        if (relay == s.selectedRelay) Messages.server(ctx, server) else null,
+                                    ).joinToString(" · ").takeIf { it.isNotEmpty() },
+                                    when {
+                                        relay.fingerprint.isNotBlank() -> "${stringResource(R.string.server_fingerprint)} \u00b7 ${relay.fingerprint.take(12)}\u2026"
+                                        relay.remembered != null -> stringResource(R.string.fingerprint_learned, "${relay.remembered.take(12)}\u2026")
+                                        else -> stringResource(R.string.fingerprint_none)
+                                    },
+                                ).joinToString("\n")
+                                Item(Icons.Outlined.Dns, label, value = detail, maxLines = 3) { editingServer = relay.server }
+                            }
+                        }
+                        if (s.relays.size < Relay.MAX_EXTRA) {
+                            add { Item(Icons.Outlined.Add, stringResource(R.string.server_add), accent = true, arrow = false) { editingServer = "" } }
+                        }
+                        add {
+                            Item(Icons.Outlined.Speed, stringResource(R.string.route_preference), trailingValue = stringResource(Messages.routeName(s.route))) {
+                                dialog = "route"
+                            }
                         }
                     }
-                    Text(
-                        stringResource(R.string.server_multi_hint),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp),
-                    )
-
-                    Item(Icons.Outlined.Speed, stringResource(R.string.route_preference), stringResource(Messages.routeName(s.route))) { dialog = "route" }
-                    SectionTitle(stringResource(R.string.settings_this_device), Modifier.bringIntoViewRequester(deviceSection))
-                    Item(Icons.Outlined.Smartphone, stringResource(R.string.device_name), app.settings.deviceName()) { dialog = "name" }
+                    SettingsGroup(stringResource(R.string.settings_server), *serverRows.toTypedArray())
+                    SettingsFootnote(stringResource(R.string.server_multi_hint))
                     val saved = host.code ?: app.hostCodes.load()?.code?.toString()
-                    Item(
-                        Icons.Outlined.Refresh,
-                        stringResource(R.string.share_new_code),
-                        if (saved != null) stringResource(R.string.settings_current_code, Code.format(saved)) else stringResource(R.string.settings_no_code),
-                        enabled = saved != null,
-                    ) { dialog = "newCode" }
-                    Item(
-                        Icons.Outlined.VerifiedUser,
-                        stringResource(R.string.settings_paired),
-                        if (paired > 0) pluralStringResource(R.plurals.settings_paired_count, paired, paired) else stringResource(R.string.settings_paired_none),
-                        enabled = paired > 0,
-                    ) { dialog = "forgetPaired" }
+                    SettingsGroup(
+                        stringResource(R.string.settings_this_device),
+                        {
+                            Item(Icons.Outlined.Smartphone, stringResource(R.string.device_name), trailingValue = app.settings.deviceName()) { dialog = "name" }
+                        },
+                        {
+                            Item(
+                                Icons.Outlined.Refresh,
+                                stringResource(R.string.share_new_code),
+                                trailingValue = if (saved != null) Code.format(saved) else stringResource(R.string.settings_no_code),
+                                enabled = saved != null,
+                            ) { dialog = "newCode" }
+                        },
+                        {
+                            Item(
+                                Icons.Outlined.VerifiedUser,
+                                stringResource(R.string.settings_paired),
+                                trailingValue = if (paired > 0) paired.toString() else stringResource(R.string.settings_paired_none),
+                                enabled = paired > 0,
+                            ) { dialog = "forgetPaired" }
+                        },
+                    )
                 }
-                SettingsCategory.ABOUT -> {
-                    val general = remember { BringIntoViewRequester() }
-                    val data = remember { BringIntoViewRequester() }
-                    val about = remember { BringIntoViewRequester() }
-                    SettingsJumpRow(
-                        listOf(
-                            stringResource(R.string.settings_general) to general,
-                            stringResource(R.string.settings_data) to data,
-                            stringResource(R.string.settings_about) to about,
-                        ),
+                SettingsCategory.GENERAL -> {
+                    SettingsGroup(
+                        null,
+                        { Item(Icons.Outlined.Language, stringResource(R.string.settings_language), trailingValue = languageName(language)) { dialog = "language" } },
                     )
-                    SectionTitle(stringResource(R.string.settings_general), Modifier.bringIntoViewRequester(general))
-                    Item(Icons.Outlined.Language, stringResource(R.string.settings_language), languageName(language)) { dialog = "language" }
-                    SectionTitle(stringResource(R.string.settings_data), Modifier.bringIntoViewRequester(data))
-                    Item(
-                        Icons.Outlined.DeleteSweep,
-                        stringResource(R.string.clear_devices),
-                        stringResource(R.string.clear_devices_desc, devices.size),
-                        enabled = devices.isNotEmpty(),
-                    ) { dialog = "clear" }
-                    Text(
-                        stringResource(R.string.data_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
+                    SettingsGroup(
+                        stringResource(R.string.settings_about),
+                        { Item(Icons.Outlined.Info, stringResource(R.string.version), value = stringResource(R.string.version_value, BuildConfig.VERSION_NAME, Native.protocolVersion())) },
+                        { Item(Icons.Outlined.Link, "GitHub") { openProjectPage(ctx) } },
+                        { Item(Icons.Outlined.Link, stringResource(R.string.motide_upstream_credit)) { openProjectPage(ctx, UPSTREAM_URL) } },
+                        {
+                            Item(
+                                Icons.Outlined.BugReport,
+                                stringResource(R.string.crash_log),
+                                value = if (crashes.count > 0) pluralStringResource(R.plurals.crash_log_count, crashes.count, crashes.count, Messages.ago(ctx, crashes.latest)) else null,
+                                trailingValue = if (crashes.count == 0) stringResource(R.string.crash_log_none) else null,
+                                enabled = crashes.count > 0,
+                            ) { dialog = "crashLog" }
+                        },
                     )
-
-                    SectionTitle(stringResource(R.string.settings_about), Modifier.bringIntoViewRequester(about))
-                    Item(Icons.Outlined.Info, stringResource(R.string.version), stringResource(R.string.version_value, BuildConfig.VERSION_NAME, Native.protocolVersion()))
-                    Item(Icons.Outlined.Link, "GitHub", PROJECT_URL) { openProjectPage(ctx) }
-                    Item(Icons.Outlined.Link, stringResource(R.string.motide_upstream_credit), UPSTREAM_URL) { openProjectPage(ctx, UPSTREAM_URL) }
                     if (app.updater.enabled) {
-                        UpdateItems(update, s, onChannel = { dialog = "updateChannel" }, onProxy = { dialog = "updateProxy" }) { v ->
+                        val (rows, note) = updateRows(update, s, onChannel = { dialog = "updateChannel" }, onProxy = { dialog = "updateProxy" }) { v ->
                             app.updateSettings { it.copy(checkUpdates = v) }
                         }
+                        SettingsGroup(stringResource(R.string.update_group), *rows.toTypedArray())
+                        note?.let { SettingsFootnote(stringResource(it)) }
                     }
-                    Item(
-                        Icons.Outlined.BugReport,
-                        stringResource(R.string.crash_log),
-                        if (crashes.count == 0) {
-                            stringResource(R.string.crash_log_none)
-                        } else {
-                            pluralStringResource(R.plurals.crash_log_count, crashes.count, crashes.count, Messages.ago(ctx, crashes.latest))
+                    SettingsGroup(
+                        stringResource(R.string.settings_data),
+                        {
+                            Item(
+                                Icons.Outlined.DeleteSweep,
+                                stringResource(R.string.clear_devices),
+                                trailingValue = stringResource(R.string.clear_devices_desc, devices.size),
+                                enabled = devices.isNotEmpty(),
+                            ) { dialog = "clear" }
                         },
-                        enabled = crashes.count > 0,
-                    ) { dialog = "crashLog" }
+                    )
+                    SettingsFootnote(stringResource(R.string.data_note))
                 }
             }
         }
@@ -568,6 +584,12 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                 }
             },
         )
+        "terminalHelp" -> AlertDialog(
+            onDismissRequest = { dialog = null },
+            title = { Text(stringResource(R.string.terminal_usage_help)) },
+            text = { Text(stringResource(R.string.terminal_help), Modifier.verticalScroll(rememberScrollState())) },
+            confirmButton = { TextButton(onClick = { dialog = null }) { Text(stringResource(R.string.close)) } },
+        )
         "clear" -> ConfirmDialog(
             title = stringResource(R.string.clear_devices),
             text = stringResource(R.string.clear_devices_confirm),
@@ -600,24 +622,6 @@ private fun SettingsTabs(category: SettingsCategory, onCategory: (SettingsCatego
             ScrollableTabRow(selectedTabIndex = category.ordinal, edgePadding = 0.dp, tabs = tabs)
         } else {
             TabRow(selectedTabIndex = category.ordinal, tabs = tabs)
-        }
-    }
-}
-
-/** Compact section shortcuts keep long categories discoverable without changing any setting behavior. */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-private fun SettingsJumpRow(sections: List<Pair<String, BringIntoViewRequester>>) {
-    val scope = rememberCoroutineScope()
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        sections.forEach { (label, requester) ->
-            AssistChip(
-                onClick = { scope.launch { requester.bringIntoView() } },
-                label = { Text(label, maxLines = 1) },
-            )
         }
     }
 }
@@ -664,17 +668,15 @@ private fun CrashLogDialog(onDismiss: () -> Unit, onCopy: (String) -> Unit, onSh
     )
 }
 
-/**
- * 自动更新（关于页里，见 core/Update.kt）：现在怎么样（点一下检查 / 更新 / 重试 / 继续安装）、更新说明、更新通道、自动检查
- */
+/** 软件更新分组：状态、说明、通道、下载源、自动检查，返回行列表和底部可选脚注。 */
 @Composable
-private fun UpdateItems(
+private fun updateRows(
     state: UpdateState,
     settings: Settings,
     onChannel: () -> Unit,
     onProxy: () -> Unit,
     onAuto: (Boolean) -> Unit,
-) {
+): Pair<List<@Composable () -> Unit>, Int?> {
     val ctx = LocalContext.current
     val updater = AirhandApp.instance.updater
     val release = state.release
@@ -687,38 +689,39 @@ private fun UpdateItems(
         else -> stringResource(R.string.update_check)
     }
     val retry = stringResource(R.string.update_retry)
-    val status = Messages.update(ctx, state) + if (state is UpdateState.Failed) " · $retry" else ""
-    Item(
-        Icons.Outlined.SystemUpdate,
-        title,
-        status,
-        enabled = state !is UpdateState.Checking && state !is UpdateState.Downloading,
-        warn = state is UpdateState.Failed,
-    ) {
-        if (release != null || state is UpdateState.Installing) updater.install(ctx) else updater.check()
-    }
-    if (release != null) {
-        Item(Icons.Outlined.Description, stringResource(R.string.update_notes), stringResource(R.string.update_notes_desc)) { updater.openPage(ctx) }
-    }
+    val status = Messages.update(ctx, state) + if (state is UpdateState.Failed) " \u00b7 $retry" else ""
+    val enabled = state !is UpdateState.Checking && state !is UpdateState.Downloading
     val editable = state !is UpdateState.Downloading && state !is UpdateState.Installing
-    Item(Icons.Outlined.NewReleases, stringResource(R.string.update_channel), updateChannelName(settings.updateChannel), enabled = editable, onClick = onChannel)
-    if (updater.supportsProxy) {
-        Item(Icons.Outlined.Speed, stringResource(R.string.update_proxy), updateProxyName(settings.updateProxy), enabled = editable, onClick = onProxy)
+    val rows = buildList<@Composable () -> Unit> {
+        add {
+            Item(
+                Icons.Outlined.SystemUpdate,
+                title,
+                value = status,
+                enabled = enabled,
+                warn = state is UpdateState.Failed,
+                arrow = false,
+            ) {
+                if (release != null || state is UpdateState.Installing) updater.install(ctx) else updater.check()
+            }
+        }
+        if (release != null) {
+            add { Item(Icons.Outlined.Description, stringResource(R.string.update_notes), stringResource(R.string.update_notes_desc), arrow = false) { updater.openPage(ctx) } }
+        }
+        add { Item(Icons.Outlined.NewReleases, stringResource(R.string.update_channel), trailingValue = updateChannelName(settings.updateChannel), enabled = editable, onClick = onChannel) }
+        if (updater.supportsProxy) {
+            add { Item(Icons.Outlined.Speed, stringResource(R.string.update_proxy), trailingValue = updateProxyName(settings.updateProxy), enabled = editable, onClick = onProxy) }
+        }
+        add {
+            Toggle(Icons.Outlined.Update, stringResource(R.string.update_auto), stringResource(R.string.update_auto_desc), settings.checkUpdates, onAuto)
+        }
     }
-    Toggle(Icons.Outlined.Update, stringResource(R.string.update_auto), stringResource(R.string.update_auto_desc), settings.checkUpdates, onAuto)
     val note = when {
         !updater.canInstall -> R.string.update_debug_note
         release != null -> R.string.update_restart_note
         else -> null
     }
-    if (note != null) {
-        Text(
-            stringResource(note),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 72.dp, end = 20.dp, top = 4.dp),
-        )
-    }
+    return rows to note
 }
 
 @Composable
@@ -828,71 +831,113 @@ private fun ServerDialog(settings: Settings, original: String?, onDismiss: () ->
 }
 
 @Composable
-private fun Item(
-    icon: ImageVector,
-    title: String,
-    value: String,
-    enabled: Boolean = true,
-    warn: Boolean = false,
-    onClick: (() -> Unit)? = null,
-) {
-    ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(value, color = if (warn) Brand.warn else Color.Unspecified, maxLines = 3) },
-        leadingContent = { Icon(icon, null) },
-        trailingContent = if (onClick != null && enabled) {
-            { Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        } else null,
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier
-            .fillMaxWidth()
-            .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 4.dp),
+private fun SettingsCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), content = content)
+    }
+}
+
+/** 分隔线缩进到标题文字左缘（卡片内边距 16 + 图标 22 + 间距 14）。 */
+@Composable
+private fun RowDivider() {
+    HorizontalDivider(Modifier.padding(start = 52.dp), color = MaterialTheme.colorScheme.outlineVariant)
+}
+
+@Composable
+private fun SettingsGroup(title: String? = null, vararg rows: @Composable () -> Unit) {
+    if (title != null) {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 24.dp, end = 20.dp, top = 18.dp, bottom = 8.dp),
+        )
+    } else {
+        Spacer(Modifier.height(14.dp))
+    }
+    SettingsCard {
+        rows.forEachIndexed { index, row ->
+            if (index > 0) RowDivider()
+            row()
+        }
+    }
+}
+
+@Composable
+private fun SettingsFootnote(text: String) {
+    Text(
+        text,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 32.dp, end = 28.dp, top = 8.dp),
     )
 }
 
 @Composable
-internal fun Toggle(icon: ImageVector, title: String, desc: String, value: Boolean, onChange: (Boolean) -> Unit) {
-    SettingRow(
-        icon, title, desc,
-        modifier = Modifier.toggleable(value, role = Role.Switch, onValueChange = onChange),
-    ) {
-        Switch(checked = value, onCheckedChange = null)
-    }
-}
-
-/** 开关和权限按钮只占标题行，说明可用到右边缘，不被挤成一窄列。 */
-@Composable
-internal fun SettingRow(
+private fun Item(
     icon: ImageVector,
     title: String,
-    desc: String,
-    modifier: Modifier = Modifier,
-    problem: String? = null,
-    trailing: @Composable () -> Unit,
+    value: String? = null,
+    trailingValue: String? = null,
+    enabled: Boolean = true,
+    warn: Boolean = false,
+    accent: Boolean = false,
+    arrow: Boolean = true,
+    maxLines: Int = 2,
+    onClick: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
-    Column(
-        modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+    val contentAlpha = if (enabled) 1f else 0.38f
+    val showArrow = arrow && onClick != null && enabled
+    Row(
+        Modifier.fillMaxWidth()
+            .heightIn(min = 52.dp)
+            .then(if (onClick != null && enabled) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val showIcon = maxWidth >= 200.dp * LocalDensity.current.fontScale
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (showIcon) {
-                    Icon(icon, null, tint = colors.onSurfaceVariant)
-                    Spacer(Modifier.width(16.dp))
-                }
-                Text(title, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.titleMedium)
-                trailing()
+        Icon(icon, null, Modifier.size(22.dp), tint = (if (accent) colors.primary else colors.onSurfaceVariant).copy(alpha = contentAlpha))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = (if (accent) colors.primary else colors.onSurface).copy(alpha = contentAlpha),
+            )
+            if (value != null) {
+                Text(
+                    value,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = (if (warn) Brand.warn else colors.onSurfaceVariant).copy(alpha = if (enabled) 1f else 0.5f),
+                    maxLines = maxLines,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
         }
-        Text(
-            desc,
-            style = MaterialTheme.typography.bodyMedium,
-            color = colors.onSurfaceVariant,
-        )
-        problem?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Brand.warn) }
+        if (trailingValue != null) {
+            Spacer(Modifier.width(12.dp))
+            Text(
+                trailingValue,
+                style = MaterialTheme.typography.bodyMedium,
+                color = colors.onSurfaceVariant.copy(alpha = contentAlpha),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 156.dp),
+            )
+        }
+        if (showArrow) {
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                null,
+                Modifier.size(20.dp),
+                tint = colors.onSurfaceVariant.copy(alpha = contentAlpha),
+            )
+        }
     }
 }
 

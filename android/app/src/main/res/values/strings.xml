@@ -55,7 +55,11 @@
     <string name="control_hint">See the screen and control the remote device.</string>
     <string name="settings_media">Media</string>
     <string name="settings_input">Input</string>
-    <string name="settings_network">Relay</string>
+    <string name="settings_controls">Controls</string>
+    <string name="settings_connection">Network</string>
+    <string name="update_group">Updates</string>
+    <string name="terminal_usage_help">Usage guide</string>
+    <string name="terminal_font_label">Font size</string>
     <string name="quality_custom">Custom</string>
     <string name="quality_presets">Presets</string>
     <string name="quality_auto">Auto</string>
@@ -125,11 +129,7 @@
     <string name="connected_can_view">It can see this phone\'s screen.</string>
     <string name="connected_text">%1$s From %2$s. Safety code %3$s: the other device shows the same one if nobody is in between.</string>
     <string name="settings_paired">Paired devices</string>
-    <string name="settings_paired_none">None yet (a device enters the pairing code the first time it connects)</string>
-    <plurals name="settings_paired_count">
-        <item quantity="one">%1$d device connects with the control code alone · tap to forget</item>
-        <item quantity="other">%1$d devices connect with the control code alone · tap to forget</item>
-    </plurals>
+    <string name="settings_paired_none">None yet</string>
     <string name="share_viewers">Watching this phone</string>
     <string name="share_no_viewers">Nobody is connected yet</string>
     <string name="share_kick_all">Disconnect all</string>
@@ -199,7 +199,7 @@
     <string name="cat_keyboard">Keyboard &amp; input</string>
     <string name="cat_on_screen_keys">On-screen keys</string>
     <string name="menu_gaming">Game</string>
-    <string name="on_screen_keys_game_note">Set up gamepads and on-screen keys in the session menu → Game. Layouts are remembered for each computer.</string>
+    <string name="on_screen_keys_game_note">Gamepads and on-screen keys live in the session menu → Game (per computer).</string>
     <string name="settings_server">Server</string>
     <string name="server_share_role">Used for sharing this device</string>
     <string name="server_sharing_via">Sharing server: %1$s</string>
@@ -208,7 +208,7 @@
     <string name="server_name">Label (optional)</string>
     <string name="server_name_hint">A display label only; does not change the connection.</string>
     <string name="server_duplicate">This server address is already configured.</string>
-    <string name="server_multi_hint">Switch servers and device lists on the Remote tab without interrupting open sessions. The server used for screen sharing is identified in the list.</string>
+    <string name="server_multi_hint">Switch servers on the Remote tab without interrupting sessions.</string>
     <string name="server_in_use">You can change the label now. Close sessions on this server or stop sharing before changing connection settings or removing the server.</string>
     <string name="server_remove">Remove server</string>
     <string name="server_remove_text">Remove %1$s and its certificate record? Saved devices will reappear if you add the same address again.</string>
@@ -224,8 +224,7 @@
     <string name="settings_this_device">This device</string>
     <string name="device_name">Device name</string>
     <string name="device_name_hint">The name others see when they connect</string>
-    <string name="settings_current_code">Now %1$s · the old code stops working right away</string>
-    <string name="settings_no_code">No control code yet (assigned the first time you share)</string>
+    <string name="settings_no_code">On first share</string>
     <string name="settings_code_reset">You\'ll get a new control code the next time you share</string>
     <string name="default_quality">Default quality</string>
     <string name="touch_mode">Touch input</string>
@@ -244,19 +243,19 @@
     <string name="host_mute">Mute host speakers</string>
     <string name="host_mute_desc">Mute the host’s default output without stopping audio streaming. Restored on disconnect.</string>
     <string name="host_mute_failed">Couldn’t mute the host. Check its default output device.</string>
-    <string name="av_sync_desc">Align picture and sound for videos, with extra control latency. Active while sound is playing.</string>
+    <string name="av_sync_desc">Align picture and sound; adds latency when audio plays</string>
     <string name="show_stats">Show stats overlay</string>
-    <string name="show_stats_desc">Show the path, codec, frame rate, resolution, bitrate, decoder, latency and stalled frames above the remote screen</string>
+    <string name="show_stats_desc">Show route, codec, fps and latency overlay</string>
     <string name="auto_rotate">Auto-rotate screen</string>
     <string name="auto_rotate_desc">Follow your phone\'s physical orientation automatically; you can still rotate manually in the menu</string>
     <string name="double_tap_keyboard">Double-tap edge line for keyboard</string>
-    <string name="double_tap_keyboard_desc">Double-tap the edge line to show or hide the keyboard. Tap or swipe inward to open the menu.</string>
+    <string name="double_tap_keyboard_desc">Double-tap edge line for keyboard; tap or swipe inward for menu</string>
     <string name="nav_keys">Navigation keys for phones</string>
     <string name="nav_keys_desc">@string/session_nav_hint</string>
     <string name="local_cursor">Local cursor while dragging windows</string>
-    <string name="local_cursor_desc">The other computer draws its cursor into the picture while a window is dragged or resized. On: still draw this device\'s cursor, which follows your finger with no delay. Off: show only the one in the picture</string>
+    <string name="local_cursor_desc">Overlay local cursor when dragging windows without lag</string>
     <string name="reverse_wheel">Reverse mouse wheel</string>
-    <string name="reverse_wheel_desc">A connected mouse\'s wheel scrolls the other way. Two-finger scrolling on the screen doesn\'t change</string>
+    <string name="reverse_wheel_desc">Invert external mouse wheel; touch scrolling unchanged</string>
     <string name="wheel_speed">Mouse wheel speed</string>
     <string name="wheel_mode">Mouse scroll mode</string>
     <string name="wheel_mode_adaptive">Adaptive (recommended)</string>
@@ -264,7 +263,7 @@
     <string name="wheel_mode_linear">Linear</string>
     <string name="wheel_mode_linear_desc">Fixed distance per notch</string>
     <string name="smooth_wheel">Smooth mouse scrolling</string>
-    <string name="smooth_wheel_desc">Split discrete wheel clicks into smooth micro-steps (great for macOS)</string>
+    <string name="smooth_wheel_desc">Smooth micro-step scrolling for trackpad-like feel on Mac</string>
     <string name="touch_scroll_speed">Two-finger scroll speed</string>
     <string name="touch_scroll_fling">Two-finger scroll inertia</string>
     <string name="touch_scroll_fling_desc">Keep gliding briefly after lifting two fingers; off stops immediately</string>
@@ -278,7 +277,7 @@
     <string name="clear_devices">Clear saved devices</string>
     <string name="clear_devices_desc">%1$d saved</string>
     <string name="clear_devices_confirm">Saved devices from all servers will be removed, including devices on servers you removed.</string>
-    <string name="data_note">All data (settings, saved devices, this phone\'s control code, crash log) stays in the app\'s private folder. It is never backed up elsewhere and is deleted when you uninstall the app.</string>
+    <string name="data_note">Data stays in the app private folder, is not backed up, and is deleted on uninstall.</string>
     <string name="settings_about">About</string>
     <string name="version">Version</string>
     <string name="version_value">%1$s · protocol %2$d</string>
@@ -326,7 +325,7 @@
     <string name="update_proxy_hint">A third-party mirror only downloads installers with a trusted SHA-256 and size and can see your IP, version and platform. Checks and signed manifests always use GitHub directly; missing digests fall back to direct downloads. If GitHub checks fail, the mirror cannot provide an update.</string>
     <string name="update_proxy_format">Use an HTTPS prefix supporting public GitHub release assets, without credentials, query or fragment.</string>
     <string name="update_auto">Check automatically</string>
-    <string name="update_auto_desc">When Motide opens, at most every 6 hours. Nothing is installed until you tap Update</string>
+    <string name="update_auto_desc">Check on open (at most every 6h); installs only after you confirm</string>
     <string name="update_found">Motide %1$s is available</string>
     <string name="update_now">Update</string>
     <string name="update_problem_network">can\'t reach the update source (%1$s)</string>

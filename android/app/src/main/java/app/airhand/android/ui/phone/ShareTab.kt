@@ -63,6 +63,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import app.airhand.android.ui.SettingRow
+import app.airhand.android.ui.Toggle
 import app.airhand.android.ui.ToggleRow
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue

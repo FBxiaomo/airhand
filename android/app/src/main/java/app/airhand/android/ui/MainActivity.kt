@@ -107,7 +107,7 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
     val host by HostState.flow.collectAsState()
     val session by app.session.collectAsState()
     val terminal by app.terminal.collectAsState()
-    var category by rememberSaveable { mutableStateOf(SettingsCategory.VIDEO) }
+    var category by rememberSaveable { mutableStateOf(SettingsCategory.MEDIA) }
 
     // 连上了（或者在等对方上线时对方上线了）：打开远程画面
     LaunchedEffect(session) {
@@ -159,7 +159,7 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
             duration = SnackbarDuration.Long,
         )
         if (r == SnackbarResult.ActionPerformed) {
-            category = SettingsCategory.ABOUT
+            category = SettingsCategory.GENERAL
             onTab(MainActivity.TAB_SETTINGS)
         }
     }
@@ -199,7 +199,7 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
             MainActivity.TAB_SHARE -> ShareTab(m, snackbar)
             MainActivity.TAB_SETTINGS -> SettingsTab(m, snackbar, category) { category = it }
             else -> ConnectTab(m, snackbar, onOpenSettings = {
-                category = SettingsCategory.NETWORK_DEVICE
+                category = SettingsCategory.CONNECTION
                 onTab(MainActivity.TAB_SETTINGS)
             })
         }

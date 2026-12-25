@@ -11,6 +11,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -60,6 +61,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -68,6 +70,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.TextFieldValue
@@ -226,6 +229,67 @@ internal fun ToggleRow(
         }
         if (desc != null) {
             Text(desc, style = MaterialTheme.typography.bodySmall, color = if (warning) colors.error else colors.onSurfaceVariant)
+        }
+    }
+}
+
+/** 设置与权限卡片共用的开关行：图标、标题、说明左缘统一对齐。 */
+@Composable
+internal fun Toggle(
+    icon: ImageVector,
+    title: String,
+    desc: String,
+    value: Boolean,
+    horizontalPadding: Dp = 16.dp,
+    onChange: (Boolean) -> Unit,
+) {
+    SettingRow(
+        icon, title, desc,
+        modifier = Modifier.toggleable(value, role = Role.Switch, onValueChange = onChange),
+        horizontalPadding = horizontalPadding,
+    ) {
+        Switch(checked = value, onCheckedChange = null)
+    }
+}
+
+/** 开关和权限按钮只占标题行，说明与标题左缘对齐、延伸到右边缘，不被挤成一窄列。 */
+@Composable
+internal fun SettingRow(
+    icon: ImageVector,
+    title: String,
+    desc: String,
+    modifier: Modifier = Modifier,
+    problem: String? = null,
+    horizontalPadding: Dp = 16.dp,
+    trailing: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(
+        modifier.fillMaxWidth().heightIn(min = 52.dp).padding(horizontal = horizontalPadding, vertical = 10.dp),
+    ) {
+        val iconSpace = if (maxWidth >= 200.dp * LocalDensity.current.fontScale) 36.dp else 0.dp
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (iconSpace > 0.dp) {
+                    Icon(icon, null, Modifier.size(22.dp), tint = colors.onSurfaceVariant)
+                    Spacer(Modifier.width(14.dp))
+                }
+                Text(title, Modifier.weight(1f).padding(end = 12.dp), style = MaterialTheme.typography.bodyLarge, color = colors.onSurface)
+                trailing()
+            }
+            if (desc.isNotEmpty()) {
+                Text(
+                    desc,
+                    Modifier.padding(start = iconSpace),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 3,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            problem?.let {
+                Text(it, Modifier.padding(start = iconSpace), style = MaterialTheme.typography.bodySmall, color = Brand.warn)
+            }
         }
     }
 }
