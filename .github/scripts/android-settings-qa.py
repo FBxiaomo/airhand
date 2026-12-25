@@ -287,11 +287,18 @@ try:
     ns, _ = wait("视频与画面", "默认画质", "播放对方的声音")
     snap("10-media-light-zh", ns, ["视频与画面", "默认画质", "播放对方的声音"])
 
-    # 7. English dark check: longest tab labels and English rows fit width
+    # 7. Switch language via the real Language setting row (API 33+ stores in LocaleManager, not settings.json)
     sh("cmd", "uimode", "night", "yes")
-    write_seed("en")
     relaunch()
-    open_settings("Settings", "Default quality")
+    open_settings("设置", "默认画质")
+    tap_label("通用")
+    wait("语言 / Language")
+    tap_label("语言 / Language")
+    ns, _ = wait("跟随系统", "English", "简体中文")
+    snap("11-language-picker-dark-zh", ns, ["跟随系统", "English", "简体中文"])
+    tap_label("English")
+    ns, _ = wait("Settings")
+    tap_label("Media")
     ns, _ = wait("Media", "Controls", "Terminal", "Network", "General", "Default quality")
     for label in ["Media", "Controls", "Terminal", "Network", "General"]:
         n = [x for x in ns if x.get("text") == label]
@@ -300,10 +307,10 @@ try:
         b = rect(n[0])
         if b[0] < 0 or b[2] > 1080:
             raise AssertionError("English tab off-screen: " + label)
-    snap("11-media-en-dark", ns, ["Media", "Controls", "Network", "General"])
+    snap("12-media-en-dark", ns, ["Media", "Controls", "Network", "General"])
     tap_label("Network")
     ns, _ = wait("Server", "Add server")
-    snap("12-connection-en-dark", ns, ["Server", "Add server"])
+    snap("13-connection-en-dark", ns, ["Server", "Add server"])
 
     result["passed"] = True
     result["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
@@ -311,7 +318,13 @@ try:
     print(f"Captured {len(result['screenshots'])} verified native screenshots")
 except Exception as e:
     result["passed"] = False
-    result["failures"].append(type(e).__name__ + ": " + str(e)[:400])
+    seen_texts = []
+    try:
+        (OUT / "99-failure-state.png").write_bytes(adb("exec-out", "screencap", "-p"))
+        seen_texts = [n.get("text") for n in nodes() if n.get("text")][:30]
+    except Exception:
+        pass
+    result["failures"].append(type(e).__name__ + ": " + str(e)[:300] + " | visible=" + json.dumps(seen_texts, ensure_ascii=False)[:500])
     result["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     write_json(OUT / "verification.json", result)
     raise
