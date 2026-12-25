@@ -158,6 +158,14 @@ def snap(name, ns, labels):
     capture(name, ns, checks)
 
 
+def open_settings(label, content_label):
+    ns, _ = wait(label, content_label)
+    if match(ns, content_label) is not None:
+        return ns
+    tap_label(label)
+    ns, _ = wait(label, content_label)
+    return ns
+
 try:
     if sh("getprop", "ro.kernel.qemu").decode().strip() != "1":
         raise RuntimeError("Refusing to run on non-emulator")
@@ -180,6 +188,8 @@ try:
     seed_devices = [{"server": "127.0.0.1:2", "code": "123456", "hostName": "QA Laptop", "hostOs": "windows", "lastUsed": 1780000000000}]
 
     def write_seed(lang):
+        sh("am", "force-stop", PKG)
+        time.sleep(0.8)
         obj = dict(seed_settings, language=lang)
         adb("exec-in", f"run-as {PKG} sh -c 'cat > files/settings.json'", data=json.dumps(obj, ensure_ascii=False).encode("utf-8"))
         adb("exec-in", f"run-as {PKG} sh -c 'cat > files/devices.json'", data=json.dumps(seed_devices).encode("utf-8"))
@@ -204,11 +214,8 @@ try:
     ns, found = wait("影音", "视频与画面", "默认画质", "自适应码率")
     if exact_count(ns, "视频与画面") != 1:
         raise AssertionError("Expected exactly one 视频与画面 group header")
-    snap("01-media-dark-zh", ns, ["影音", "视频与画面", "默认画质", "自适应码率"])
-    for _ in range(3):
-        scroll_down()
     ns, _ = wait("音频", "播放对方的声音", "音画同步")
-    snap("02-media-audio-dark-zh", ns, ["音频", "播放对方的声音", "音画同步"])
+    snap("01-media-dark-zh", ns, ["影音", "视频与画面", "默认画质", "自适应码率", "音频", "播放对方的声音", "音画同步"])
 
     # 2. 操控: 3 groups instead of 4 + jump chips
     tap_label("操控")
@@ -236,11 +243,13 @@ try:
     # 4. 连接: servers + route preference + 本机, disabled rows dimmed & not clickable
     tap_label("连接")
     ns, _ = wait("服务器", "添加服务器", "连接偏好")
-    snap("07-connection-dark-zh", ns, ["服务器", "添加服务器", "连接偏好"])
-    for _ in range(3):
-        scroll_down()
     ns, _ = wait("设备名称", "更换控制码", "配对过的设备", "尚未配对")
-    snap("08-connection-device-dark-zh", ns, ["设备名称", "更换控制码", "配对过的设备", "尚未配对"])
+    snap("07-connection-dark-zh", ns, ["服务器", "添加服务器", "连接偏好", "设备名称", "更换控制码", "配对过的设备"])
+    tap_label("设备名称")
+    ns, _ = wait("连接时对方看到的名字")
+    snap("02-device-name-dialog-dark-zh", ns, ["连接时对方看到的名字"])
+    sh("input", "keyevent", "4")
+    time.sleep(0.8)
 
     # 5. 通用: 通用 and 关于 each appear once; crash log disabled has no chevron
     tap_label("通用")
@@ -264,7 +273,7 @@ try:
     # 6. Light theme check on 影音
     sh("cmd", "uimode", "night", "no")
     relaunch()
-    tap_label("设置")
+    open_settings("设置", "默认画质")
     ns, _ = wait("视频与画面", "默认画质", "播放对方的声音")
     snap("10-media-light-zh", ns, ["视频与画面", "默认画质", "播放对方的声音"])
 
@@ -272,7 +281,7 @@ try:
     sh("cmd", "uimode", "night", "yes")
     write_seed("en")
     relaunch()
-    tap_label("Settings")
+    open_settings("Settings", "Default quality")
     ns, _ = wait("Media", "Controls", "Terminal", "Network", "General", "Default quality")
     for label in ["Media", "Controls", "Terminal", "Network", "General"]:
         n = [x for x in ns if x.get("text") == label]
