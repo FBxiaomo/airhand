@@ -713,7 +713,7 @@ private fun updateRows(
             add { Item(Icons.Outlined.Speed, stringResource(R.string.update_proxy), trailingValue = updateProxyName(settings.updateProxy), enabled = editable, onClick = onProxy) }
         }
         add {
-            Toggle(Icons.Outlined.Update, stringResource(R.string.update_auto), stringResource(R.string.update_auto_desc), settings.checkUpdates, onAuto)
+            Toggle(Icons.Outlined.Update, stringResource(R.string.update_auto), stringResource(R.string.update_auto_desc), settings.checkUpdates, onChange = onAuto)
         }
     }
     val note = when {
