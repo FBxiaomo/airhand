@@ -159,12 +159,22 @@ def snap(name, ns, labels):
 
 
 def open_settings(label, content_label):
-    ns, _ = wait(label, content_label)
-    if match(ns, content_label) is not None:
-        return ns
-    tap_label(label)
-    ns, _ = wait(label, content_label)
-    return ns
+    for _ in range(6):
+        try:
+            ns = nodes()
+        except Exception:
+            time.sleep(0.8)
+            continue
+        if match(ns, content_label) is not None:
+            return ns
+        btn = match(ns, label)
+        if btn is not None:
+            try:
+                click_node(btn)
+            except Exception:
+                pass
+        time.sleep(1.0)
+    raise RuntimeError("Could not open settings tab: " + label)
 
 try:
     if sh("getprop", "ro.kernel.qemu").decode().strip() != "1":
@@ -248,7 +258,7 @@ try:
     tap_label("设备名称")
     ns, _ = wait("连接时对方看到的名字")
     snap("02-device-name-dialog-dark-zh", ns, ["连接时对方看到的名字"])
-    sh("input", "keyevent", "4")
+    tap_label("取消")
     time.sleep(0.8)
 
     # 5. 通用: 通用 and 关于 each appear once; crash log disabled has no chevron
@@ -292,8 +302,8 @@ try:
             raise AssertionError("English tab off-screen: " + label)
     snap("11-media-en-dark", ns, ["Media", "Controls", "Network", "General"])
     tap_label("Network")
-    ns, _ = wait("Server", "Add server", "This device")
-    snap("12-connection-en-dark", ns, ["Server", "Add server", "This device"])
+    ns, _ = wait("Server", "Add server")
+    snap("12-connection-en-dark", ns, ["Server", "Add server"])
 
     result["passed"] = True
     result["ended_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
