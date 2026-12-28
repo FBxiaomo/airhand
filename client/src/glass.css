@@ -35,14 +35,8 @@
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: fill;
-  --hue: 0deg;
-  filter: hue-rotate(var(--hue));
+  object-fit: cover;
 }
-.scene.aurora { --hue: -44deg; }
-.scene.iris { --hue: 59deg; }
-.scene.photo { object-fit: cover; filter: none; }
-:root[data-theme="light"] .scene:not(.photo) { filter: invert(1) hue-rotate(calc(180deg + var(--hue))) saturate(.8); }
 .wallpaper::after {
   content: "";
   position: absolute;
@@ -53,9 +47,6 @@
 /* 即使照片为纯白 / 纯黑，也能读出悬浮在照片上的标签。 */
 .wallpaper.photo::after { background: rgb(2 12 27 / .68); }
 :root[data-theme="light"] .wallpaper.photo::after { background: rgb(236 246 255 / .75); }
-@media (max-aspect-ratio: 1/1) {
-  .wallpaper img { object-fit: cover; }
-}
 
 /* 内侧的倒角、四角的聚光和一圈有明暗变化的高光分别绘制，避免给文字套滤镜。 */
 .glass-panel {

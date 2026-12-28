@@ -139,7 +139,7 @@ export default {
   "settings.about": "关于",
   "settings.appearance": "外观",
   "wallpaper.title": "主页背景",
-  "wallpaper.smoke": "烟晶",
+  "wallpaper.smoke": "冰晶",
   "wallpaper.aurora": "极光",
   "wallpaper.iris": "鸢尾",
   "wallpaper.photo": "选择图片",

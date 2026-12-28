@@ -5,9 +5,11 @@
 // airhand-web 在同一个端口上同时支持 HTTP 和 HTTPS，所以只要把地址换成 https:// 就行。
 import { api } from "../lib/api";
 import { useT } from "../lib/i18n";
+import { useResolvedTheme } from "../lib/theme";
 import { IconWarn } from "./Icons";
 import { LangSwitch } from "./SettingsView";
 import smoke from "./smoke.webp";
+import smokeLight from "./smoke-light.webp";
 
 export type Unsupported = "insecure" | "noWebCodecs";
 
@@ -22,11 +24,12 @@ export function webUnsupported(): Unsupported | null {
 
 export function WebUnsupported({ reason }: { reason: Unsupported }) {
   const t = useT();
+  const theme = useResolvedTheme();
   const https = new URL(location.href);
   https.protocol = "https:";
   return (
     <div className="app">
-      <div className="wallpaper" aria-hidden><img className="scene" src={smoke} alt="" /></div>
+      <div className="wallpaper" aria-hidden><img className="scene" src={theme === "light" ? smokeLight : smoke} alt="" /></div>
       <main className="main">
         <div className="home">
           <div className="home-inner">

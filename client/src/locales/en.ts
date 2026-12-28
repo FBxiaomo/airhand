@@ -133,7 +133,7 @@ const en: Record<MsgKey, Msg> = {
   "settings.about": "About",
   "settings.appearance": "Appearance",
   "wallpaper.title": "Home wallpaper",
-  "wallpaper.smoke": "Quartz",
+  "wallpaper.smoke": "Glacier",
   "wallpaper.aurora": "Aurora",
   "wallpaper.iris": "Iris",
   "wallpaper.photo": "Choose image",

@@ -3,10 +3,23 @@ import { trackAppearanceSave } from "../lib/actions";
 import { api } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { localImage } from "../lib/local-image";
+import { useResolvedTheme, type Theme } from "../lib/theme";
 import { WALLPAPERS, type Wallpaper, type WallpaperPreset } from "../lib/wallpaper";
 import { IconCheck, IconImage } from "./Icons";
 import { GlassOptics } from "./LiquidGlass";
 import smoke from "./smoke.webp";
+import smokeLight from "./smoke-light.webp";
+import auroraDark from "./aurora-dark.webp";
+import auroraLight from "./aurora-light.webp";
+import irisDark from "./iris-dark.webp";
+import irisLight from "./iris-light.webp";
+
+/** 每个预设都有独立的深色 / 浅色图，不再对同一张图做色相旋转或反色。预设键保持不变以兼容已保存的选择。 */
+const PRESET_SRC: Record<WallpaperPreset, Record<Theme, string>> = {
+  smoke: { dark: smoke, light: smokeLight },
+  aurora: { dark: auroraDark, light: auroraLight },
+  iris: { dark: irisDark, light: irisLight },
+};
 
 function useWallpaper() {
   const [scene, setScene] = useState<WallpaperPreset | { url: string }>("smoke");
@@ -44,7 +57,7 @@ function useWallpaper() {
     setScene("smoke");
     setError("wallpaper.invalid");
   };
-  const current = typeof scene === "string" ? scene : "photo";
+  const current: WallpaperPreset | "photo" = typeof scene === "string" ? scene : "photo";
   return { current, photo: typeof scene === "string" ? "" : scene.url, busy, error, choose, invalidPhoto };
 }
 
@@ -52,8 +65,9 @@ const Appearance = createContext<ReturnType<typeof useWallpaper> | null>(null);
 
 export function WallpaperProvider({ visible, children }: { visible: boolean; children: ReactNode }) {
   const value = useWallpaper();
+  const theme = useResolvedTheme();
   const { current, photo } = value;
-  const src = current === "photo" ? photo : smoke;
+  const src = current === "photo" ? photo : PRESET_SRC[current][theme];
   return (
     <Appearance.Provider value={value}>
       {visible && <GlassOptics />}
@@ -70,6 +84,7 @@ export function WallpaperProvider({ visible, children }: { visible: boolean; chi
 
 export function WallpaperPicker() {
   const t = useT();
+  const theme = useResolvedTheme();
   const picker = useRef<HTMLInputElement>(null);
   const { current, photo, busy, choose, error } = useContext(Appearance)!;
   const custom = current === "photo";
@@ -84,7 +99,7 @@ export function WallpaperPicker() {
       <div className="swatches" role="group" aria-labelledby="wallpaper-label">
         {WALLPAPERS.map((id) => (
           <button key={id} className="swatch" disabled={busy} aria-pressed={current === id} onClick={() => choose(id)}>
-            <img className={`scene ${id}`} src={smoke} alt="" />
+            <img className={`scene ${id}`} src={PRESET_SRC[id][theme]} alt="" />
             <span>{t(`wallpaper.${id}`)}</span>
             {current === id && <IconCheck size={18} />}
           </button>
