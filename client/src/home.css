@@ -82,22 +82,38 @@
   font-weight: 650;
   max-width: 78%;
 }
-.crystal-mark {
+.connection-mark {
   position: relative;
   width: min(19%, 15vh);
   aspect-ratio: 1.23;
-  transform-style: preserve-3d;
-  perspective: 550px;
   pointer-events: none;
+  perspective: 550px;
 }
-.crystal-mark img {
+.arc-tilt { position: absolute; inset: 0; }
+.arc-tilt::before {
+  content: "";
   position: absolute;
-  width: 72%;
-  height: auto;
-  filter: drop-shadow(2px 8px 9px #00214966);
+  inset: 0;
+  background: radial-gradient(ellipse, #67cdff99, transparent 70%);
+  opacity: calc(.17 + var(--energy, 0) * .65);
 }
-.crystal-mark img:first-child { top: 0; left: 0; z-index: 1; }
-.crystal-mark img:last-child { bottom: 0; right: 0; filter: drop-shadow(0 5px 12px #49bfff52) saturate(1.4); }
+.arc-glass, .arc-tilt canvas {
+  position: absolute;
+  inset: 50% auto auto 50%;
+  translate: -50% -50%;
+}
+.arc-glass { width: 49.6%; height: auto; aspect-ratio: 124 / 112; overflow: visible; }
+.arc-glass:first-child { transform: translateX(-55%); }
+.arc-glass:nth-child(2) { transform: translateX(55%); }
+.arc-tilt canvas { width: 160%; height: auto; }
+.connection-wave {
+  position: fixed;
+  z-index: 10;
+  pointer-events: none;
+  border-radius: 46%;
+  border: 1.5px solid #83faff;
+  box-shadow: 0 0 8px #219eff, inset 0 0 7px #219eff99;
+}
 .connect-form {
   container: card / inline-size;
   display: flex;
@@ -124,7 +140,7 @@
   .connect-card { height: 100%; }
   .connect-card::before { content: ""; flex: 0 2 max(0px, 13vh - 44px); }
   .connect-heading { flex: 0 1 clamp(80px, 17vh, 180px); min-height: 56px; }
-  .crystal-mark { width: auto; height: min(68%, 12cqi, 76px); }
+  .connection-mark { width: auto; height: min(68%, 12cqi, 76px); }
   .connect-form { flex: none; padding-bottom: 8px; }
   .connect-form:has(.resolution-field[open]) { gap: clamp(10px, 1.45vh, 18px); }
 }
@@ -597,18 +613,7 @@
   .connect-form > :nth-child(2) { animation-delay: .04s; }
   .connect-form > :nth-child(3) { animation-delay: .08s; }
   .connect-form > :nth-child(4) { animation-delay: .12s; }
-  .crystal-mark img {
-    transform: rotateX(var(--tilt-y, 0deg)) rotateY(var(--tilt-x, 0deg)) translateZ(36px);
-    transition: transform .65s var(--ease);
-    animation: link-arrive .86s var(--spring) backwards;
-  }
-  .crystal-mark img:last-child {
-    transform: rotateX(var(--tilt-y, 0deg)) rotateY(var(--tilt-x, 0deg)) translateZ(-32px);
-    animation-delay: .09s;
-    --from: 35%;
-  }
-  .crystal-mark.busy img { animation: link-pulse 1.4s ease-in-out infinite; }
-  .crystal-mark.busy img:last-child { animation-direction: reverse; }
+  .arc-tilt { animation: arc-breathe 4s ease-in-out infinite; }
   .choice-lens { transition: translate .42s var(--spring), scale .22s var(--spring); }
   .choices.dragging .choice-lens { transition: scale .22s var(--spring); scale: 1.06 1.12; }
   .choices:has(input:enabled:active) .choice-lens { scale: 1.07 1.08; }
@@ -625,8 +630,7 @@
   .connect-button:enabled:hover svg { transform: scale(1.08); }
   .connect-button:enabled:active { transform: scale(.97); }
 }
-@keyframes link-arrive { from { opacity: 0; transform: translate(var(--from, -35%), -22%) rotateY(50deg) scale(.65); } }
-@keyframes link-pulse { 50% { transform: translateZ(20px) rotateY(32deg) rotateX(-18deg); } }
+@keyframes arc-breathe { 50% { scale: 1.025; } }
 @keyframes nudge { 25%, 75% { transform: translateX(-4px); } 50% { transform: translateX(4px); } }
 
 @media (width < 1170px) {
@@ -667,7 +671,7 @@
 @container card (width < 405px) {
   .mode-long { display: none; }
   .mode-short { display: inline; }
-  .crystal-mark { width: 22%; }
+  .connection-mark { width: 22%; }
   .choices:lang(en) label > span { font-size: var(--type-caption); }
 }
 @container card (width < 324px) {

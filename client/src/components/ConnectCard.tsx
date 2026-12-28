@@ -16,7 +16,7 @@ import { selectedRelay, store, useStore } from "../lib/store";
 import { IconAppWindow, IconArrowRight, IconChevron, IconClipboard, IconClose, IconExtension, IconEye, IconInfo, IconMonitor, IconServer, IconTerminal, IconWarn } from "./Icons";
 import { GlassSelect, LiquidChoices } from "./LiquidGlass";
 import { ExtensionPositionPicker } from "./ExtensionPositionPicker";
-import crystal from "./crystal.svg";
+import { ConnectionMark } from "./ConnectionMark";
 
 const MODES = [
   ["desktop", IconMonitor], ["viewOnly", IconEye], ["extension", IconExtension], ["application", IconAppWindow], ["terminal", IconTerminal],
@@ -215,10 +215,7 @@ export function ConnectCard() {
     <section className="card connect-card" aria-labelledby="connect-title">
       <div className="connect-heading">
         <h1 className="card-title" id="connect-title">{t("connect.title")}</h1>
-        <div className={`crystal-mark ${busy ? "busy" : ""}`} aria-hidden>
-          <img src={crystal} alt="" draggable={false} />
-          <img src={crystal} alt="" draggable={false} />
-        </div>
+        <ConnectionMark />
       </div>
       <form className="connect-form" method="post" noValidate onSubmit={(e) => {
         e.preventDefault();
