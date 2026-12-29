@@ -234,7 +234,7 @@
     <string name="mode_trackpad_desc">The screen works like a laptop trackpad: slide to move the pointer, tap to click. Precise on computers</string>
     <string name="mode_trackpad_short">Slide to move the pointer</string>
     <string name="mode_touch">Touch</string>
-    <string name="mode_touch_desc">Tap exactly where you want, like on your own phone</string>
+    <string name="mode_touch_desc">Tap where you want. Uses Tablet mode when the Windows host supports native touch.</string>
     <string name="mode_touch_short">Tap where you want</string>
     <string name="mode_touch_phone_short">Just like your phone</string>
     <string name="play_audio">Play the remote sound</string>
@@ -869,9 +869,11 @@
     <string name="session_pip_failed">Picture-in-picture is unavailable. Check the system permission and try again.</string>
     <string name="pairing_start_failed">Unable to start secure sharing. Check the relay and pairing settings.</string>
     <string name="motide_upstream_credit">Upstream: Airhand by sqlpxc (MIT)</string>
-    <string name="mode_touch_tablet_short">Tap, swipe or hold</string>
+    <string name="mode_tablet">Tablet mode</string>
+    <string name="mode_touch_tablet_short">Direct multi-touch</string>
+    <string name="tablet_touch_game_hint">Switch to trackpad to use game keys.</string>
     <string name="tablet_touch_upgrade">Native tablet touch is unavailable on this computer. Update Motide on Windows; mouse and trackpad still work.</string>
     <string name="tablet_touch_unsupported">Native tablet touch is available with supported Windows hosts. Mouse and trackpad still work.</string>
-    <string name="g_tablet_swipe">Scroll or drag directly on the second display</string>
-    <string name="g_tablet_hold">Press and hold directly on the second display</string>
+    <string name="g_tablet_swipe">Swipe or drag on the remote screen</string>
+    <string name="g_tablet_hold">Hold on the remote screen</string>
 </resources>

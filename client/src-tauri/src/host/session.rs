@@ -613,6 +613,10 @@ impl Desktop {
                 extension,
             );
             info!(session_id = self.session_id, ?now, view = ?next, ?state, "displays changed");
+            #[cfg(windows)]
+            if let Some(input) = &mut self.injector {
+                input.invalidate_view();
+            }
             self.displays = now;
             self.apply_view(next).await;
             self.out.send(&self.displays_msg())?;
@@ -759,12 +763,15 @@ impl Desktop {
         capture::Source::Display(index)
     }
 
-    async fn desktop_input(_tablet: bool) -> (InjectorThread, bool) {
+    async fn desktop_input() -> (InjectorThread, bool) {
         #[cfg(windows)]
-        if _tablet {
-            return InjectorThread::tablet().await;
+        {
+            InjectorThread::tablet().await
         }
-        (InjectorThread::new(), false)
+        #[cfg(not(windows))]
+        {
+            (InjectorThread::new(), false)
+        }
     }
 
     fn enable_input(&mut self, injector: InjectorThread) {
@@ -958,7 +965,7 @@ impl Desktop {
                 self.presence.confirmed(self.session_id, false);
             } else {
                 if self.injector.is_none() {
-                    let (input, _) = Self::desktop_input(self.extension.is_some()).await;
+                    let (input, _) = Self::desktop_input().await;
                     self.enable_input(input);
                 }
                 #[cfg(windows)]
@@ -1056,7 +1063,7 @@ impl Platform for Desktop {
         let waiting = false;
         let mut touch = false;
         if !waiting && !self.view_only {
-            let (input, available) = Self::desktop_input(self.extension.is_some()).await;
+            let (input, available) = Self::desktop_input().await;
             self.enable_input(input);
             touch = available;
         }
@@ -1068,7 +1075,7 @@ impl Platform for Desktop {
             current_display: view.first().map_or(0, |v| v.display),
             codecs,
             platform: PLATFORM,
-            // Only an initialized tablet session advertises native touch.
+            // Advertise native touch only if this session initialized its touch device.
             touch,
             actions: Vec::new(),
             shown: view.iter().map(|v| v.display).collect(),
@@ -1211,6 +1218,10 @@ impl Platform for Desktop {
             // 晚到太久的输入已经换成了"释放所有按键"。交给注入线程就返回：在这里等它注入完的话，
             // 这期间 Pong、画面的确认、本机用户的断开都处理不了（见 input::thread）
             Request::Input(mut events) => {
+                // The desktop's fallback display is only for mouse/keyboard, not native touch.
+                if self.view.is_empty() {
+                    events.retain(|event| !matches!(event, InputEvent::Touch { .. }));
+                }
                 // 手柄不经过注入线程（那里可能正慢慢地输入一长段文字），直接交给虚拟手柄；"释放所有按键"两边都要
                 if gamepad::involves_gamepads(&events) {
                     self.gamepads.handle(&events);

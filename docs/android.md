@@ -61,9 +61,11 @@ Portrait or landscape: by default the screen follows how you hold the phone (the
 
 **File center**: open the Files tab on the active session sidebar. Browse and select only the files and folders the remote user explicitly offered; this is not unrestricted remote filesystem access. Select local files with the system picker to offer them for remote paste; an offer is not a completed transfer. Receiving supports a multi-file queue, byte progress, cancellation and same-offer retry from the start. The queue stops when leaving the center, entering picture-in-picture, changing permissions, offer or connection; completed files remain. Android 10+ saves to Downloads/Airhand/Transfer-<random ID>, and earlier Android versions use the app download folder. Relative folders are preserved, existing files are not overwritten. Symlinks and empty directories are skipped; up to 10,000 files per batch. No persistent resume across sessions.
 
-Switch between the two **touch input modes** in the main menu. Set the default in Settings → Input. Automatic uses trackpad for computers and touch for phones. The gestures are explained the first time each mode is used:
+Switch between the two **touch input modes** in the main menu. Set the default in Settings → Input. Automatic uses trackpad for ordinary computer sessions and touch for phones. The gestures are explained the first time each mode is used.
 
-| Gesture | Trackpad (computers) | Touch (computers) | Touch (phones) |
+**Tablet mode (Windows):** When Android controls the full desktop of a Windows host with native touch support, the menu shows **Tablet mode** instead of **Touch**. Taps, swipes, holds and pinches go to the remote app and depend on its touch support. Pinching does not zoom the local view. Game keys pause in Tablet mode and resume when you switch back to Trackpad. Older Windows hosts or hosts that cannot initialize native touch keep mouse-based Touch mode. Native touch is unavailable in view-only and single-app sessions.
+
+| Gesture | Trackpad (computers) | Touch (computers without native touch) | Touch (phones) |
 |---|---|---|---|
 | Slide one finger | Move the pointer (precise when slow, accelerated when fast) | Drag with the left button | Every finger is passed through: taps, long presses, swipes, pinch-to-zoom and multi-finger gestures all happen on the remote phone |
 | Tap | Click; tap twice = double-click | Click under the finger | 〃 |

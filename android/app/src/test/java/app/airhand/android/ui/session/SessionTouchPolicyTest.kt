@@ -6,16 +6,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SessionTouchPolicyTest {
-    @Test fun tabletRequiresWindowsExtensionAndAdvertisedTouch() {
-        assertTrue(isNativeTablet(true, OsKind.WINDOWS, true))
-        assertFalse(isNativeTablet(true, OsKind.WINDOWS, false))
-        assertFalse(isNativeTablet(false, OsKind.WINDOWS, true))
+    @Test fun tabletRequiresWindowsAndAdvertisedTouch() {
+        assertTrue(isNativeTablet(OsKind.WINDOWS, true))
+        assertFalse(isNativeTablet(OsKind.WINDOWS, false))
         for (other in OsKind.entries.filter { it != OsKind.WINDOWS }) {
-            assertFalse(isNativeTablet(true, other, true))
+            assertFalse(isNativeTablet(other, true))
         }
     }
 
-    @Test fun nativeTabletDefaultsToDirectTouchEvenWithTrackpadPreference() {
+    @Test fun normalWindowsSessionUsesTabletOnlyWhenTouchModeIsSelected() {
+        val os = OsKind.WINDOWS
+        val advertisedTouch = true
+        assertEquals(Gestures.Mode.MULTITOUCH, gestureMode(initialMode(TouchMode.TOUCH, os, false), os, advertisedTouch))
+        for (setting in listOf(TouchMode.AUTO, TouchMode.TRACKPAD)) {
+            assertEquals(Gestures.Mode.TRACKPAD, gestureMode(initialMode(setting, os, false), os, advertisedTouch))
+        }
+    }
+
+    @Test fun nativeExtensionDefaultsToDirectTouchEvenWithTrackpadPreference() {
         for (setting in TouchMode.entries) {
             val mode = initialMode(setting, OsKind.WINDOWS, true)
             assertEquals(UiMode.TOUCH, mode)
@@ -24,7 +32,7 @@ class SessionTouchPolicyTest {
         assertEquals(Gestures.Mode.TRACKPAD, gestureMode(UiMode.TRACKPAD, OsKind.WINDOWS, true))
     }
 
-    @Test fun unsupportedAndNormalDesktopSessionsRetainPriorMouseBehavior() {
+    @Test fun unsupportedDesktopSessionsRetainPriorMouseBehavior() {
         for (os in listOf(OsKind.WINDOWS, OsKind.MAC, OsKind.LINUX)) {
             assertEquals(UiMode.TRACKPAD, initialMode(TouchMode.AUTO, os, false))
             assertEquals(UiMode.TRACKPAD, initialMode(TouchMode.TRACKPAD, os, false))

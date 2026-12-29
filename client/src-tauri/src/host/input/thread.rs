@@ -98,6 +98,7 @@ pub struct InjectorThread {
 }
 
 impl InjectorThread {
+    #[cfg(not(windows))]
     pub fn new() -> Self {
         Self::spawn(Injector::new)
     }
@@ -206,7 +207,7 @@ impl InjectorThread {
         self.tx = None;
     }
 
-    /// Drop queued input captured against an obsolete virtual display; release
+    /// Drop queued input captured against an obsolete display; release
     /// active contacts before accepting events for the new layout.
     pub fn invalidate_view(&mut self) {
         self.shared
