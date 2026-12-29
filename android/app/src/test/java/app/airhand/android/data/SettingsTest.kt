@@ -132,4 +132,23 @@ class SettingsTest {
         val custom = Settings(showStats = true, autoRotate = false, doubleTapKeyboard = true)
         assertEquals(custom, Settings.parse(custom.toJson()))
     }
+
+    @Test
+    fun sidebarPositionDefaultsAndRoundTrips() {
+        val defaults = Settings()
+        assertTrue(defaults.sidebarAtEnd)
+        assertEquals(0.35f, defaults.sidebarFraction)
+        assertEquals(defaults, Settings.parse(JSONObject()))
+        for (fraction in listOf(0f, 0.72f, 1f)) {
+            val moved = Settings(sidebarAtEnd = false, sidebarFraction = fraction)
+            val restored = Settings.parse(moved.toJson())
+            assertFalse(restored.sidebarAtEnd)
+            assertEquals(fraction, restored.sidebarFraction)
+        }
+        for (invalid in listOf("NaN", "Infinity", "-0.1", "1.1", "text")) {
+            val restored = Settings.parse(JSONObject().put("sidebarFraction", invalid).put("sidebarAtEnd", false))
+            assertEquals(defaults.sidebarFraction, restored.sidebarFraction)
+            assertFalse(restored.sidebarAtEnd)
+        }
+    }
 }

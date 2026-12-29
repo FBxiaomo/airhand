@@ -124,6 +124,10 @@ data class Settings(
     val autoRotate: Boolean = true,
     /** 双击侧边线直接呼出或收起虚拟键盘（单击仍打开菜单） */
     val doubleTapKeyboard: Boolean = false,
+    /** 侧边条停在右侧（否则左侧）；拖动后记住，跨会话和应用重启保留。 */
+    val sidebarAtEnd: Boolean = true,
+    /** 侧边条沿屏幕从上到下的位置，0 为顶端、1 为底端。 */
+    val sidebarFraction: Float = 0.35f,
     /**
      * 对方把光标画进了画面里时（拖动、缩放窗口等）也画本机的光标：跟手，只是和画面里的那个一起有两个。
      * 关掉时只看画面里的（见 [app.airhand.android.ui.session.RemoteView]）
@@ -203,6 +207,8 @@ data class Settings(
         .put("compactStats", compactStats)
         .put("autoRotate", autoRotate)
         .put("doubleTapKeyboard", doubleTapKeyboard)
+        .put("sidebarAtEnd", sidebarAtEnd)
+        .put("sidebarFraction", sidebarFraction)
         .put("localCursor", localCursor)
         .put("reverseWheel", reverseWheel)
         .put("wheelSpeed", wheelSpeed)
@@ -269,6 +275,9 @@ data class Settings(
                 compactStats = o.optBoolean("compactStats", d.compactStats),
                 autoRotate = o.optBoolean("autoRotate", d.autoRotate),
                 doubleTapKeyboard = o.optBoolean("doubleTapKeyboard", d.doubleTapKeyboard),
+                sidebarAtEnd = o.optBoolean("sidebarAtEnd", d.sidebarAtEnd),
+                sidebarFraction = o.optDouble("sidebarFraction", d.sidebarFraction.toDouble())
+                    .takeIf { it.isFinite() && it in 0.0..1.0 }?.toFloat() ?: d.sidebarFraction,
                 localCursor = o.optBoolean("localCursor", d.localCursor),
                 reverseWheel = o.optBoolean("reverseWheel", d.reverseWheel),
                 wheelSpeed = o.optInt("wheelSpeed", d.wheelSpeed).takeIf { it in WHEEL_SPEED_MIN..WHEEL_SPEED_MAX } ?: d.wheelSpeed,

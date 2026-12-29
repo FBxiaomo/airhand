@@ -105,13 +105,15 @@ import kotlin.math.roundToInt
 @Composable
 internal fun MenuEdgeLine(
     atEnd: Boolean,
+    initialFraction: Float,
     visible: Boolean,
     bottomInset: Dp,
     onOpen: () -> Unit,
     onSwapSide: () -> Unit,
+    onMove: (Float) -> Unit,
     onDoubleTap: (() -> Unit)?,
 ) {
-    var yFraction by rememberSaveable { mutableFloatStateOf(0.35f) }
+    var yFraction by rememberSaveable { mutableFloatStateOf(initialFraction.coerceIn(0f, 1f)) }
     if (!visible) return
     val right = atEnd == (LocalLayoutDirection.current == LayoutDirection.Ltr)
     val interaction = remember { MutableInteractionSource() }
@@ -119,6 +121,7 @@ internal fun MenuEdgeLine(
     val hovered by interaction.collectIsHoveredAsState()
     val focused by interaction.collectIsFocusedAsState()
     val open by rememberUpdatedState(onOpen)
+    val move by rememberUpdatedState(onMove)
     val label = stringResource(R.string.menu)
     BoxWithConstraints(
         Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(bottom = bottomInset))),
@@ -136,16 +139,22 @@ internal fun MenuEdgeLine(
                 .pointerInput(right, travel) {
                     var vertical: Boolean? = null
                     var inward = 0f
+                    var startFraction = yFraction
                     detectDragGestures(
                         onDragStart = {
                             dragging = true
                             vertical = null
                             inward = 0f
+                            startFraction = yFraction
                         },
-                        onDragCancel = { dragging = false },
+                        onDragCancel = {
+                            dragging = false
+                            if (yFraction != startFraction) move(yFraction)
+                        },
                         onDragEnd = {
                             dragging = false
                             if (inward >= 16.dp.toPx()) open()
+                            else if (yFraction != startFraction) move(yFraction)
                         },
                     ) { change, delta ->
                         change.consume()

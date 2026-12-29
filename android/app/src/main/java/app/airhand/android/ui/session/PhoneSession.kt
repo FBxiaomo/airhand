@@ -198,7 +198,7 @@ fun PhoneSession(
     val nativeExtension = tablet && nativeTablet
     var mode by remember(session, os, nativeExtension) { mutableStateOf(initialMode(settings.touchMode, os, nativeExtension)) }
     var menu by remember { mutableStateOf(false) }
-    var menuAtEnd by rememberSaveable { mutableStateOf(true) }
+    val menuAtEnd = settings.sidebarAtEnd
     // 键盘换成了快捷键面板（控制电脑时）；关了键盘再打开是系统键盘
     var shortcutsOpen by remember { mutableStateOf(false) }
     LaunchedEffect(keyboardOpen.value) { if (!keyboardOpen.value) shortcutsOpen = false }
@@ -420,6 +420,7 @@ fun PhoneSession(
             if (!covered && editor == null) {
                 MenuEdgeLine(
                     atEnd = menuAtEnd,
+                    initialFraction = settings.sidebarFraction,
                     visible = !menu,
                     bottomInset = barBottom + keysBar,
                     onOpen = {
@@ -427,7 +428,8 @@ fun PhoneSession(
                         keyboardOpen.value = false
                         menu = true
                     },
-                    onSwapSide = { menuAtEnd = !menuAtEnd },
+                    onSwapSide = { app.updateSettings { it.copy(sidebarAtEnd = !it.sidebarAtEnd) } },
+                    onMove = { fraction -> app.updateSettings { it.copy(sidebarFraction = fraction) } },
                     onDoubleTap = if (!access.viewOnly && settings.doubleTapKeyboard) {
                         { keyboardOpen.value = !keyboardOpen.value }
                     } else null,
