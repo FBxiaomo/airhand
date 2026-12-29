@@ -1,0 +1,23 @@
+{
+  "project": "REPLACE-ME",
+  "android": {
+    "gradle_dir": "android",
+    "build_args": [":app:testDebugUnitTest", ":app:assembleDebug"],
+    "apk_glob": "android/app/build/outputs/apk/debug/*.apk",
+    "module_manifest": "android/app/src/main/AndroidManifest.xml",
+    "debug_manifest": "android/app/src/debug/AndroidManifest.xml",
+    "api": 35, "build_tools": "36.0.0", "system_image": "google_apis", "abi": "x86_64", "ndk": null,
+    "package": "com.example.replace.debug", "activity": "com.example.replace.MainActivity",
+    "size": "1080x2400", "density": 360,
+    "kind": "native-app",
+    "cases": [
+      {"name": "home", "assert": [{"text": "REPLACE_WITH_ACTUAL_HOME_MARKER"}]},
+      {"name": "settings", "actions": [{"tap": {"text": "REPLACE_WITH_SETTINGS"}}], "assert": [{"text": "REPLACE_WITH_SETTINGS_MARKER"}]}
+    ]
+  },
+  "browser": {
+    "url": "http://127.0.0.1:8765/examples/demo.html", "viewport": {"width": 1000, "height": 700},
+    "kind": "browser-fixture",
+    "cases": [{"name": "home", "assert": [{"selector": "#code"}]}, {"name": "changed", "actions": [{"click": "#switch"}], "assert": [{"selector": "#device", "text": "Example desktop"}]}]
+  }
+}

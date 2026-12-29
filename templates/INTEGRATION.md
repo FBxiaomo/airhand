@@ -1,0 +1,15 @@
+# 项目接入清单
+- 仓库/默认分支/当前提交：____；授权范围：____
+- 项目现有指令/测试/构建命令：____
+- 安卓 gradle 根目录、wrapper、debug APK 路径、包名、Activity：____
+- Android API/ABI、NDK(需要才安装)、屏幕尺寸/密度/语言：____
+- 是否可禁用 debug APK INTERNET 权限（如不可以，用单独隔离 fixture 或经批准隔离网络方案，不要降低安全规范）：____
+- 测试数据初始化方式：____（无真实账号、真实配对、生产连线）
+- Android case action/assert：分辨不同状态的文字/资源 ID、位置、真实点击后的状态变化、空/非空、异常/返回。
+- 浏览器/renderer 本地启动命令，localhost URL、选择器、等待条件和 viewport：____
+- Electron 启动路径与参数；隔离 profile/测试配置：____
+- 独立 Windows VM、目标进程 PID/窗口、截图证据对象：____
+- 可用 CI runner / SDK / KVM / GitHub 认证；若不足写明确限制：____
+- 发布机制（不在普通 QA 中使用生产 secrets）、升级兼容要求：____
+- 把示例配置复制为 qa/project.json，填完后请 Agent 复核实际路径。不要把未知字段当做项目真实配置。
+- 如项目确实用 app 私有目录 files/*.json 存储状态，可以在 android 配置添加 `synthetic_fixture_confirmed: true` 与 `seed_json: {"settings.json": {...}}`。只允许手工构造的虚构 JSON，脚本通过 debug APK 的 run-as 写入隔离模拟器，不能从真实手机导出。

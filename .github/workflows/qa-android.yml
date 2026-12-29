@@ -1,0 +1,97 @@
+name: Isolated Android native UI QA
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: qa-android-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      # 项目构建依赖：android/native Rust 库由 cargo-ndk 编译（与 release.yml 一致；abis 限定 x86_64）
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Prepare project configuration
+        run: |
+          test -f qa/project.json
+          python3 qa/android_ci.py env
+      - name: Android SDK and emulator
+        shell: bash
+        run: |
+          set -eu
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          packages=("platform-tools" "platforms;android-$QA_ANDROID_API" "build-tools;$QA_BUILD_TOOLS" emulator "system-images;android-$QA_ANDROID_API;$QA_SYSTEM_IMAGE;$QA_ABI")
+          if [ -n "$QA_NDK" ]; then packages+=("ndk;$QA_NDK"); fi
+          "$sdk/sdkmanager" --install "${packages[@]}"
+          for p in "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" "$sdk"; do echo "$p" >> "$GITHUB_PATH"; done
+      - name: Compile and test offline debug variant (no production signing, INTERNET removed)
+        run: python3 qa/android_ci.py build
+      - name: Verify JVM unit test reports are non-empty
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from xml.etree import ElementTree
+          total = 0
+          for f in Path("android/app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"):
+              s = ElementTree.parse(f).getroot()
+              total += int(s.get("tests", 0)) - sum(int(s.get(k, 0)) for k in ("failures", "errors", "skipped"))
+          if total <= 0:
+              raise SystemExit("No passing Android debug unit tests reported")
+          print(f"Android debug JVM unit tests passed: {total}")
+          PY
+      - name: Boot disposable emulator offline
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          set -eu
+          test -c /dev/kvm || { echo "::error::KVM unavailable; use authorized Android runner"; exit 1; }
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+          echo no | avdmanager create avd --name agent-ui --package "system-images;android-$QA_ANDROID_API;$QA_SYSTEM_IMAGE;$QA_ABI"
+          adb start-server
+          emulator -avd agent-ui -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 2048 >"$RUNNER_TEMP/emulator.log" 2>&1 </dev/null &
+          pid=$!
+          for _ in $(seq 1 145); do
+            kill -0 "$pid" || exit 1
+            [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" != 1 ]] || break
+            sleep 3
+          done
+          [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb -s emulator-5554 shell cmd connectivity airplane-mode enable
+          adb -s emulator-5554 shell svc wifi disable
+          adb -s emulator-5554 shell svc data disable
+          adb -s emulator-5554 shell wm size "$QA_SIZE"
+          adb -s emulator-5554 shell wm density "$QA_DENSITY"
+          adb -s emulator-5554 shell settings put system accelerometer_rotation 0
+          adb -s emulator-5554 shell settings put system user_rotation 0
+      - name: Native screenshots and UI assertions
+        run: |
+          python3 qa/android_capture.py --apk "$QA_APK" --out "$RUNNER_TEMP/android-ui"
+          python3 qa/verify_evidence.py "$RUNNER_TEMP/android-ui"
+      - name: Upload screenshot evidence (including failed manifest if present)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-ui-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/android-ui/*.png
+            ${{ runner.temp }}/android-ui/verification.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Stop isolated emulator
+        if: always()
+        run: adb -s emulator-5554 emu kill || true

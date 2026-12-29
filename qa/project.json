@@ -1,0 +1,129 @@
+{
+  "project": "airhand (0.6.0)",
+  "android": {
+    "gradle_dir": "android",
+    "build_args": [
+      ":app:testDebugUnitTest",
+      ":app:assembleDebug",
+      "-Pairhand.abis=x86_64",
+      "-Pkotlin.compiler.execution.strategy=in-process"
+    ],
+    "apk_glob": "android/app/build/outputs/apk/debug/*.apk",
+    "module_manifest": "android/app/src/main/AndroidManifest.xml",
+    "debug_manifest": "android/app/src/debug/AndroidManifest.xml",
+    "api": 35,
+    "build_tools": "36.0.0",
+    "system_image": "google_apis",
+    "abi": "x86_64",
+    "ndk": "27.2.12479018",
+    "package": "app.airhand.android.debug",
+    "activity": "app.airhand.android.ui.MainActivity",
+    "size": "1080x2400",
+    "density": 360,
+    "kind": "native-app",
+    "synthetic_fixture_confirmed": true,
+    "seed_json": {
+      "settings.json": {
+        "server": "127.0.0.1:1",
+        "serverName": "QA Relay A",
+        "fingerprint": "",
+        "language": "en",
+        "relays": [
+          {"server": "127.0.0.1:2", "name": "QA Relay B", "fingerprint": ""}
+        ],
+        "selectedServer": "",
+        "checkUpdates": false
+      },
+      "devices.json": [
+        {
+          "server": "127.0.0.1:2",
+          "code": "123456",
+          "hostName": "QA Laptop",
+          "hostOs": "windows",
+          "lastUsed": 1780000000000
+        }
+      ]
+    },
+    "cases": [
+      {
+        "name": "relay-a-empty-devices",
+        "assert": [
+          {"text": "6-digit control code"},
+          {"text": "My devices"},
+          {"above": [{"text": "6-digit control code"}, {"text": "My devices"}]}
+        ]
+      },
+      {
+        "name": "switch-to-relay-b",
+        "actions": [
+          {"tap": {"text": "QA Relay A"}},
+          {"tap": {"text": "QA Relay B"}}
+        ],
+        "assert": [
+          {"text": "6-digit control code"},
+          {"text": "Recent device"},
+          {"text": "QA Laptop"},
+          {"above": [{"text": "6-digit control code"}, {"text": "Recent device"}]}
+        ]
+      },
+      {
+        "name": "switch-back-relay-a",
+        "actions": [
+          {"tap": {"text": "QA Relay B"}},
+          {"tap": {"text": "QA Relay A"}}
+        ],
+        "assert": [
+          {"text": "6-digit control code"},
+          {"text": "My devices"},
+          {"above": [{"text": "6-digit control code"}, {"text": "My devices"}]}
+        ]
+      }
+    ]
+  },
+  "browser": {
+    "url": "http://127.0.0.1:1420/",
+    "viewport": {"width": 1280, "height": 800},
+    "kind": "browser-app",
+    "cases": [
+      {
+        "name": "home-default",
+        "assert": [
+          {"selector": ".connect-card"},
+          {"selector": "#connect-title"},
+          {"selector": ".quality-field"}
+        ]
+      },
+      {
+        "name": "mode-terminal",
+        "actions": [
+          {"click": ".modes label:has(input[value=\"terminal\"])"}
+        ],
+        "assert": [
+          {"selector": ".terminal-explainer"},
+          {"selector": "#connect-title"}
+        ]
+      },
+      {
+        "name": "settings-open",
+        "actions": [
+          {"click": ".title-actions .title-btn"}
+        ],
+        "assert": [
+          {"selector": ".settings"},
+          {"selector": ".settings-nav"},
+          {"selector": ".settings-body"}
+        ]
+      },
+      {
+        "name": "settings-back-home",
+        "actions": [
+          {"click": ".settings-back"}
+        ],
+        "assert": [
+          {"selector": ".connect-card"},
+          {"selector": ".terminal-explainer"}
+        ]
+      }
+    ]
+  }
+}
