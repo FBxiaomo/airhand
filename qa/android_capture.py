@@ -37,7 +37,7 @@ def main():
                 ns=nodes();return [locate(ns,s) for s in specs]
             except (LookupError,ValueError,ET.ParseError,subprocess.SubprocessError) as e:last=e
             time.sleep(.5)
-        raise RuntimeError("Expected Android UI not found: check configured selectors") from last
+        raise RuntimeError(f"Expected Android UI not found for {specs}") from last
     try:
         if sh("getprop","ro.kernel.qemu")!="1":raise RuntimeError("Not emulator")
         if sh("settings","get","global","airplane_mode_on")!="1":raise RuntimeError("Airplane mode must be on")
