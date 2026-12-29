@@ -1,5 +1,5 @@
 {
-  "project": "airhand (0.6.0)",
+  "project": "airhand (0.6.1)",
   "android": {
     "gradle_dir": "android",
     "build_args": [
@@ -33,6 +33,13 @@
         ],
         "selectedServer": "",
         "checkUpdates": false
+      },
+      "pairing.json": {
+        "code": "360247",
+        "locked": false,
+        "paired": [
+          {"key": "abababababababababababababababababababababababababababababababab", "name": "QA Controller", "since": 1780000000000}
+        ]
       },
       "devices.json": [
         {
@@ -77,6 +84,25 @@
           {"text": "My devices"},
           {"above": [{"text": "6-digit control code"}, {"text": "My devices"}]}
         ]
+      },
+      {
+        "name": "paired-controller",
+        "actions": [
+          {"tap": {"text": "Settings"}},
+          {"tap": {"text": "Network"}},
+          {"tap": {"text": "Paired devices"}}
+        ],
+        "assert": [{"text": "QA Controller"}, {"text": "Forget"}]
+      },
+      {
+        "name": "forget-one-confirm",
+        "actions": [{"tap": {"text": "Forget"}}],
+        "assert": [{"text": "Forget this device?"}, {"text": "Forget"}]
+      },
+      {
+        "name": "forgot-one-controller",
+        "actions": [{"tap": {"text": "Forget"}}],
+        "assert": [{"text": "Paired devices"}, {"text": "None yet"}]
       }
     ]
   },

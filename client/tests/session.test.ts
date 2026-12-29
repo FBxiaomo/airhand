@@ -379,6 +379,34 @@ test("Closed before connect reply cannot resurrect SID, erase reason or remember
   assert.deepEqual(h.calls, [["disconnect", 7]]);
 });
 
+test("diagnostics records the decoded first frame once and resets it on the next attempt", async () => {
+  const h = sessionHarness();
+  const s = h.session;
+  let now = 100;
+  h.sandbox.performance = { now: () => now };
+  const first = s.start();
+  h.resolve();
+  await first;
+  h.event(windowsHello);
+  assert.equal(s.firstFrameMs, null);
+  now = 450;
+  s.videoRecovered();
+  now = 600;
+  s.videoRecovered();
+  assert.equal(s.firstFrameMs, 350);
+  h.event({ type: "closed", reason: { kind: "serverLost", detail: "temporary" }, retry: true });
+  assert.equal(s.lastInterruption, "serverLost");
+  const retry = s.start();
+  assert.equal(s.firstFrameMs, null);
+  h.resolve();
+  await retry;
+  h.event(windowsHello);
+  now = 720;
+  s.videoRecovered();
+  assert.equal(s.firstFrameMs, 120);
+  assert.equal(s.lastInterruption, "serverLost");
+});
+
 test("按显示区域请求分辨率：空闲时马上发，连续变化时停下来再发，原始大小时不限", () => {
   const h = sessionHarness();
   const s = h.session;

@@ -875,6 +875,8 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
 #[serde(rename_all = "camelCase")]
 struct AppInfo {
     version: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    build_commit: Option<&'static str>,
     server: String,
     pinned: bool,
     hostname: String,
@@ -886,6 +888,11 @@ struct AppInfo {
 fn app_info() -> AppInfo {
     AppInfo {
         version: config::VERSION,
+        build_commit: option_env!("GITHUB_SHA")
+            .filter(|sha| {
+                matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            .map(|sha| &sha[..12]),
         server: config::link().server.clone(),
         pinned: config::pinned(),
         hostname: sysinfo::host_identity().0,

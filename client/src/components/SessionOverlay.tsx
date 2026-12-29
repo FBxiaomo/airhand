@@ -5,6 +5,7 @@ import { useT } from "../lib/i18n";
 import { problemText } from "../lib/messages";
 import type { Session } from "../lib/store";
 import { IconKey, IconRefresh, IconWarn } from "./Icons";
+import { ConnectionDiagnosticsButton } from "./ConnectionDiagnostics";
 
 /** 桌面和终端共用。每次离开断开状态时卸载，避免保留上一次的配对码。 */
 export function SessionOverlay({ s }: { s: Session }) {
@@ -39,6 +40,7 @@ export function SessionOverlay({ s }: { s: Session }) {
               <IconRefresh size={16} />{t(needsPairing ? "session.pairAndReconnect" : "session.reconnect")}
             </button>
             {close}
+            <ConnectionDiagnosticsButton session={s} />
           </div>
         </form>
       ) : (
@@ -49,7 +51,7 @@ export function SessionOverlay({ s }: { s: Session }) {
           </h2>
           {(waiting || reason) && <p className="muted">{waiting ? t("session.waitingHint") : reason}</p>}
           {!waiting && s.retries > 0 && <p className="muted small">{t("session.attempt", { n: s.retries })}</p>}
-          <div className="overlay-actions">{close}</div>
+          <div className="overlay-actions">{close}<ConnectionDiagnosticsButton session={s} /></div>
         </div>
       )}
     </div>

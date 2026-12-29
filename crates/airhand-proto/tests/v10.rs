@@ -24,6 +24,50 @@ fn golden<T: Encode<()> + for<'b> Decode<'b, ()>>(value: T, expected: &str) {
 }
 
 #[test]
+fn old_controllers_skip_touch_availability_and_keep_reading_permissions() {
+    #[derive(Decode)]
+    enum OldHostMsg {
+        #[n(25)]
+        ViewOnly {
+            #[n(0)]
+            on: bool,
+            #[n(1)]
+            locked: bool,
+        },
+    }
+
+    golden(HostMsg::TouchAvailability(true), "82181c81f5");
+    golden(HostMsg::TouchAvailability(false), "82181c81f4");
+    let mut wire = Vec::new();
+    for on in [false, true] {
+        framing::append_msg(&mut wire, &HostMsg::ViewOnly { on, locked: false });
+        framing::append_msg(&mut wire, &HostMsg::TouchAvailability(!on));
+    }
+    let mut new = wire.as_slice();
+    let mut old = wire.as_slice();
+    for on in [false, true] {
+        assert!(matches!(
+            framing::take_msg::<HostMsg>(&mut new, 64).unwrap(),
+            Some(HostMsg::ViewOnly { on: mode, locked: false }) if mode == on
+        ));
+        assert!(matches!(
+            framing::take_msg::<HostMsg>(&mut new, 64).unwrap(),
+            Some(HostMsg::TouchAvailability(available)) if available != on
+        ));
+        assert!(matches!(
+            framing::take_msg::<OldHostMsg>(&mut old, 64).unwrap(),
+            Some(OldHostMsg::ViewOnly { on: mode, locked: false }) if mode == on
+        ));
+    }
+    assert!(
+        framing::take_msg::<OldHostMsg>(&mut old, 64)
+            .unwrap()
+            .is_none()
+    );
+    assert!(old.is_empty() && new.is_empty());
+}
+
+#[test]
 fn signal_and_handshake_layout() {
     golden(
         ClientHello::new(Role::Host, "PC".into(), "W".into()),

@@ -86,6 +86,7 @@ impl Place {
             | HostMsg::Mic { .. }
             | HostMsg::Camera { .. }
             | HostMsg::Annotation { .. }
+            | HostMsg::TouchAvailability(_)
             | HostMsg::HostMute { .. }
             | HostMsg::ViewOnly { .. }
             | HostMsg::VirtualDisplay(_)

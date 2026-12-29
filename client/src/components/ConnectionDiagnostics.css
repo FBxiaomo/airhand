@@ -1,0 +1,30 @@
+.connection-diagnostics {
+  width: min(560px, calc(100% - 24px));
+  max-height: calc(100% - 24px);
+}
+
+.connection-report-text {
+  display: block;
+  width: 100%;
+  max-height: 50vh;
+  margin-top: 12px;
+  padding: 10px 12px;
+  resize: none;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  color: var(--text);
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.connection-report-actions {
+  flex-wrap: wrap;
+  align-items: center;
+  margin-top: 14px;
+}
+
+.connection-report-actions [role="status"] {
+  flex: 1 1 auto;
+}

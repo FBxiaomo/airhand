@@ -227,6 +227,8 @@ v10 开发阶段可以调整线上格式，不保留旧客户端分支。测试�
 
 ```bash
 cargo test --release -p airhand-server relay_video_bench -- --ignored --nocapture
+# 1、2、4 路固定负载的本机中转对照（每路 30 fps，16 KiB/帧）
+cargo test --release -p airhand-server multi_display_relay_bench -- --ignored --nocapture
 ```
 
 ### 一份协议，四份实现

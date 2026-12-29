@@ -113,6 +113,8 @@ pub enum Op {
     PairingPersisted { id: u32, ok: bool },
     /// 忘掉所有配对过的控制端
     ForgetPaired,
+    /// 仅撤销用户确认时看到的配对记录。
+    ForgetPairedDevice { key: String, since: i64 },
 }
 
 /// 会话开始时告诉控制端的信息，以及之后的变化
@@ -444,6 +446,9 @@ impl Host {
             Op::NewPairingCode => sh.pairing.new_code(),
             Op::PairingPersisted { id, ok } => sh.pairing_ack.acknowledge(id, ok),
             Op::ForgetPaired => sh.pairing.forget(),
+            Op::ForgetPairedDevice { key, since } => {
+                anyhow::ensure!(sh.pairing.forget_device(&key, since), "could not forget device");
+            }
         }
         Ok(())
     }
@@ -550,6 +555,7 @@ mod tests {
             r#"{"op":"newPairingCode"}"#,
             r#"{"op":"pairingPersisted","id":1,"ok":true}"#,
             r#"{"op":"forgetPaired"}"#,
+            r#"{"op":"forgetPairedDevice","key":"ab","since":1780000000000}"#,
         ] {
             serde_json::from_str::<Op>(op).unwrap_or_else(|e| panic!("{op}: {e}"));
         }

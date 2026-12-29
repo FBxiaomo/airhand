@@ -413,17 +413,7 @@ fun ShareTab(modifier: Modifier, snackbar: SnackbarHostState) {
         )
     }
     if (confirmForget) {
-        ConfirmDialog(
-            title = stringResource(R.string.share_forget_paired_title),
-            text = stringResource(R.string.share_forget_paired_text),
-            confirm = stringResource(R.string.forget),
-            destructive = true,
-            onDismiss = { confirmForget = false },
-            onConfirm = {
-                confirmForget = false
-                app.forgetPaired()
-            },
-        )
+        PairedDevicesDialog { confirmForget = false }
     }
     if (showA11yGuide) {
         AccessibilityGuide(onDismiss = { showA11yGuide = false })
@@ -501,7 +491,7 @@ private fun PairingCard(
                 Spacer(Modifier.weight(1f))
                 if (paired > 0) {
                     TextButton(onClick = onForget) {
-                        Text(pluralStringResource(R.plurals.share_forget_paired, paired, paired), color = MaterialTheme.colorScheme.error)
+                        Text(stringResource(R.string.settings_paired))
                     }
                 }
             }

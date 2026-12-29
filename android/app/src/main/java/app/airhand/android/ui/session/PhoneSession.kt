@@ -38,6 +38,7 @@ import app.airhand.android.core.Preset
 import app.airhand.android.ui.presetName
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -198,6 +199,13 @@ fun PhoneSession(
     val nativeExtension = tablet && nativeTablet
     var mode by remember(session, os, nativeExtension) { mutableStateOf(initialMode(settings.touchMode, os, nativeExtension)) }
     var menu by remember { mutableStateOf(false) }
+    var menuTab by remember { mutableStateOf(SessionTab.QUICK) }
+    val openMenu: (SessionTab) -> Unit = { tab ->
+        view.cancelPointerSequence()
+        keyboardOpen.value = false
+        menuTab = tab
+        menu = true
+    }
     val menuAtEnd = settings.sidebarAtEnd
     // 键盘换成了快捷键面板（控制电脑时）；关了键盘再打开是系统键盘
     var shortcutsOpen by remember { mutableStateOf(false) }
@@ -423,17 +431,23 @@ fun PhoneSession(
                     initialFraction = settings.sidebarFraction,
                     visible = !menu,
                     bottomInset = barBottom + keysBar,
-                    onOpen = {
-                        view.cancelPointerSequence()
-                        keyboardOpen.value = false
-                        menu = true
-                    },
+                    onOpen = { openMenu(SessionTab.QUICK) },
                     onSwapSide = { app.updateSettings { it.copy(sidebarAtEnd = !it.sidebarAtEnd) } },
                     onMove = { fraction -> app.updateSettings { it.copy(sidebarFraction = fraction) } },
                     onDoubleTap = if (!access.viewOnly && settings.doubleTapKeyboard) {
                         { keyboardOpen.value = !keyboardOpen.value }
                     } else null,
                 )
+                if (live && !menu) {
+                    ActiveFileTransfer(
+                        session,
+                        onOpen = { openMenu(SessionTab.FILES) },
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(bottom = barBottom + keysBar)))
+                            .padding(horizontal = 24.dp, vertical = 8.dp)
+                            .widthIn(max = 340.dp),
+                    )
+                }
             }
 
             if (showTips && !covered) {
@@ -464,7 +478,7 @@ fun PhoneSession(
 
     if (menu && !compact) {
         val close = { menu = false }
-        SessionMenu(session, os, menuAtEnd, gameOn, onDismiss = close, onDisconnect = { close(); confirmExit = true }) { page ->
+        SessionMenu(session, os, menuAtEnd, gameOn, menuTab, onDismiss = close, onDisconnect = { close(); confirmExit = true }) { page ->
             when (page) {
                 SessionPage.QUICK -> {
                     QuickControls(

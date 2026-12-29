@@ -132,9 +132,8 @@ private fun PhoneHome(tab: Int, onTab: (Int) -> Unit) {
         }
     }
 
-    // 自动检查更新（打开了的话，最多 6 小时一次）。自动检查找到了新版本：提示一次，点"更新"就下载安装
+    // 自动检查找到了新版本：提示一次，点"更新"就下载安装
     LaunchedEffect(Unit) {
-        app.updater.autoCheck()
         app.updater.state.collect { st ->
             if (st is UpdateState.Available && app.updater.announce(st.release)) {
                 val r = snackbar.showSnackbar(

@@ -362,6 +362,9 @@ pub enum HostMsg {
         #[n(0)]
         generation: u32,
     },
+    /// 当前桌面会话的多点触控能力在切换观看权限后发生变化。
+    #[n(28)]
+    TouchAvailability(#[n(0)] bool),
 }
 
 open_enum! {
@@ -666,6 +669,7 @@ impl HostMsg {
             | HostMsg::Mic { .. }
             | HostMsg::Camera { .. }
             | HostMsg::Annotation { .. }
+            | HostMsg::TouchAvailability(_)
             | HostMsg::Privacy { .. }
             | HostMsg::HostMute { .. }
             | HostMsg::ViewOnly { .. }

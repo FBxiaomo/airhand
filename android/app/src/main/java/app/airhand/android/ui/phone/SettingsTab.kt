@@ -95,13 +95,11 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.airhand.android.AirhandApp
-import app.airhand.android.BuildConfig
 import app.airhand.android.R
 import app.airhand.android.controller.VideoDecoder
 import app.airhand.android.core.Code
 import app.airhand.android.core.Codec
 import app.airhand.android.core.CrashLog
-import app.airhand.android.core.Native
 import app.airhand.android.core.UpdateChannel
 import app.airhand.android.core.UpdateProblem
 import app.airhand.android.core.UpdateState
@@ -118,6 +116,7 @@ import app.airhand.android.data.servers
 import app.airhand.android.data.withRelay
 import app.airhand.android.data.withoutRelay
 import app.airhand.android.host.HostService
+import app.airhand.android.data.PairedDevice
 import app.airhand.android.host.HostState
 import app.airhand.android.ui.ChoiceDialog
 import app.airhand.android.ui.ConfirmDialog
@@ -369,7 +368,7 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                     )
                     SettingsGroup(
                         stringResource(R.string.settings_about),
-                        { Item(Icons.Outlined.Info, stringResource(R.string.version), value = stringResource(R.string.version_value, BuildConfig.VERSION_NAME, Native.protocolVersion())) },
+                        { Item(Icons.Outlined.Info, stringResource(R.string.version), value = Messages.version(ctx), maxLines = 3) },
                         { Item(Icons.Outlined.Link, "GitHub") { openProjectPage(ctx) } },
                         { Item(Icons.Outlined.Link, stringResource(R.string.motide_upstream_credit)) { openProjectPage(ctx, UPSTREAM_URL) } },
                         {
@@ -473,17 +472,7 @@ internal fun SettingsTab(modifier: Modifier, snackbar: SnackbarHostState, catego
                 }
             },
         )
-        "forgetPaired" -> ConfirmDialog(
-            title = stringResource(R.string.share_forget_paired_title),
-            text = stringResource(R.string.share_forget_paired_text),
-            confirm = stringResource(R.string.forget),
-            destructive = true,
-            onDismiss = { dialog = null },
-            onConfirm = {
-                dialog = null
-                app.forgetPaired()
-            },
-        )
+        "forgetPaired" -> PairedDevicesDialog { dialog = null }
         "mode" -> ChoiceDialog(
             title = stringResource(R.string.touch_mode),
             options = TouchMode.entries,
@@ -668,6 +657,73 @@ private fun CrashLogDialog(onDismiss: () -> Unit, onCopy: (String) -> Unit, onSh
     )
 }
 
+@Composable
+internal fun PairedDevicesDialog(onDismiss: () -> Unit) {
+    val pairing by AirhandApp.instance.pairing.flow.collectAsState()
+    val devices = pairing?.paired.orEmpty()
+    val scope = rememberCoroutineScope()
+    var selected by remember { mutableStateOf<PairedDevice?>(null) }
+    var all by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var failed by remember { mutableStateOf(false) }
+    val target = selected
+    if (target != null || all) {
+        val name = target?.name?.takeIf { it.isNotBlank() } ?: stringResource(R.string.unknown_device)
+        ConfirmDialog(
+            title = stringResource(if (all) R.string.share_forget_paired_title else R.string.paired_forget_title),
+            text = if (target == null) stringResource(R.string.share_forget_paired_text)
+                else stringResource(R.string.paired_forget_text, name, target.key.take(8)),
+            confirm = stringResource(R.string.forget),
+            destructive = true,
+            onDismiss = { selected = null; all = false },
+            onConfirm = {
+                selected = null
+                all = false
+                busy = true
+                failed = false
+                scope.launch {
+                    failed = !HostService.forgetPaired(target)
+                    busy = false
+                    if (!failed && AirhandApp.instance.pairing.value?.paired.isNullOrEmpty()) onDismiss()
+                }
+            },
+        )
+        return
+    }
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(stringResource(R.string.settings_paired)) },
+        text = {
+            Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                if (failed) Text(stringResource(R.string.paired_forget_failed), color = MaterialTheme.colorScheme.error)
+                if (devices.isEmpty()) Text(stringResource(R.string.settings_paired_none))
+                for (device in devices.asReversed()) {
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(device.name.ifBlank { stringResource(R.string.unknown_device) },
+                                maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(device.key.take(8) + " · " + Messages.ago(LocalContext.current, device.since),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(enabled = !busy, onClick = { selected = device }) {
+                            Text(stringResource(R.string.forget), color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(R.string.close)) }
+        },
+        dismissButton = {
+            if (devices.isNotEmpty()) TextButton(enabled = !busy, onClick = { all = true }) {
+                Text(pluralStringResource(R.plurals.share_forget_paired, devices.size, devices.size),
+                    color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
+}
+
 /** 软件更新分组：状态、说明、通道、下载源、自动检查，返回行列表和底部可选脚注。 */
 @Composable
 private fun updateRows(
@@ -679,6 +735,7 @@ private fun updateRows(
 ): Pair<List<@Composable () -> Unit>, Int?> {
     val ctx = LocalContext.current
     val updater = AirhandApp.instance.updater
+    val lastCheck by updater.lastCheck.collectAsState()
     val release = state.release
     val manual = !updater.canInstall || (state is UpdateState.Failed && state.problem == UpdateProblem.Conflict)
     val title = when {
@@ -690,6 +747,7 @@ private fun updateRows(
     }
     val retry = stringResource(R.string.update_retry)
     val status = Messages.update(ctx, state) + if (state is UpdateState.Failed) " \u00b7 $retry" else ""
+    val checked = lastCheck?.let { Messages.lastCheck(ctx, it) }
     val enabled = state !is UpdateState.Checking && state !is UpdateState.Downloading
     val editable = state !is UpdateState.Downloading && state !is UpdateState.Installing
     val rows = buildList<@Composable () -> Unit> {
@@ -697,7 +755,8 @@ private fun updateRows(
             Item(
                 Icons.Outlined.SystemUpdate,
                 title,
-                value = status,
+                value = listOfNotNull(status, checked).joinToString("\n"),
+                maxLines = 5,
                 enabled = enabled,
                 warn = state is UpdateState.Failed,
                 arrow = false,
@@ -706,6 +765,9 @@ private fun updateRows(
             }
         }
         if (release != null) {
+            if (editable && lastCheck?.success == false) {
+                add { Item(Icons.Outlined.Update, stringResource(R.string.update_check), arrow = false) { updater.check() } }
+            }
             add { Item(Icons.Outlined.Description, stringResource(R.string.update_notes), stringResource(R.string.update_notes_desc), arrow = false) { updater.openPage(ctx) } }
         }
         add { Item(Icons.Outlined.NewReleases, stringResource(R.string.update_channel), trailingValue = updateChannelName(settings.updateChannel), enabled = editable, onClick = onChannel) }

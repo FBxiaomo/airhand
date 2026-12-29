@@ -129,6 +129,9 @@
     <string name="connected_can_view">It can see this phone\'s screen.</string>
     <string name="connected_text">%1$s From %2$s. Safety code %3$s: the other device shows the same one if nobody is in between.</string>
     <string name="settings_paired">Paired devices</string>
+    <string name="paired_forget_title">Forget this device?</string>
+    <string name="paired_forget_text">“%1$s” (%2$s) will need the pairing code next time. Current connections will stay active.</string>
+    <string name="paired_forget_failed">Could not remove this pairing. Check the list and try again.</string>
     <string name="settings_paired_none">None yet</string>
     <string name="share_viewers">Watching this phone</string>
     <string name="share_no_viewers">Nobody is connected yet</string>
@@ -281,6 +284,7 @@
     <string name="settings_about">About</string>
     <string name="version">Version</string>
     <string name="version_value">%1$s · protocol %2$d</string>
+    <string name="version_commit">Build commit %1$s</string>
     <string name="open_link_failed">Couldn\'t open the link. Check that a browser is installed.</string>
     <string name="crash_log">Crash log</string>
     <string name="crash_log_none">Nothing recorded</string>
@@ -297,6 +301,9 @@
     <string name="update_title">Updates</string>
     <string name="update_check">Check for updates</string>
     <string name="update_idle">Not checked yet</string>
+    <string name="update_last_success">Last check succeeded at %1$s</string>
+    <string name="update_last_failure">Last check failed at %1$s</string>
+    <string name="update_next_retry">Retry at %1$s</string>
     <string name="update_checking">Checking for updates…</string>
     <string name="update_up_to_date">Motide is up to date (%1$s)</string>
     <string name="update_available">Version %1$s is available</string>
@@ -325,7 +332,7 @@
     <string name="update_proxy_hint">A third-party mirror only downloads installers with a trusted SHA-256 and size and can see your IP, version and platform. Checks and signed manifests always use GitHub directly; missing digests fall back to direct downloads. If GitHub checks fail, the mirror cannot provide an update.</string>
     <string name="update_proxy_format">Use an HTTPS prefix supporting public GitHub release assets, without credentials, query or fragment.</string>
     <string name="update_auto">Check automatically</string>
-    <string name="update_auto_desc">Check on open (at most every 6h); installs only after you confirm</string>
+    <string name="update_auto_desc">Check every 6 hours in the foreground and retry temporary network errors up to twice. Confirm to install.</string>
     <string name="update_found">Motide %1$s is available</string>
     <string name="update_now">Update</string>
     <string name="update_problem_network">can\'t reach the update source (%1$s)</string>

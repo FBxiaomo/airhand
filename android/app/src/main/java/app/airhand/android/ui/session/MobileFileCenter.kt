@@ -7,11 +7,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -38,6 +40,45 @@ import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.ClipFiles
 import app.airhand.android.core.ExtensionState
 import kotlinx.coroutines.CancellationException
+
+/** Keep an active receive queue visible after the user returns to the remote screen. */
+@Composable
+internal fun ActiveFileTransfer(session: RemoteSession, onOpen: () -> Unit, modifier: Modifier = Modifier) {
+    val queue = session.receiveQueue
+    val transfer by queue.state.collectAsState()
+    if (!transfer.busy || transfer.offer == null) return
+
+    val current = transfer.rows.firstOrNull { it.state == ReceiveState.RUNNING }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shadowElevation = 4.dp,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onOpen, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.transfer_center_title))
+                }
+                TextButton(onClick = queue::cancel, enabled = !transfer.cancelling) {
+                    Text(stringResource(R.string.cancel))
+                }
+            }
+            Text(
+                when {
+                    transfer.cancelling -> stringResource(R.string.transfer_center_cancelling)
+                    transfer.planning -> stringResource(R.string.transfer_center_planning)
+                    else -> stringResource(R.string.transfer_center_summary,
+                        transfer.rows.count { it.state == ReceiveState.SAVED }, transfer.rows.size)
+                },
+                style = MaterialTheme.typography.bodySmall,
+            )
+            val bar = Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            if (current == null || transfer.cancelling) LinearProgressIndicator(modifier = bar)
+            else LinearProgressIndicator(progress = { current.progress }, modifier = bar)
+        }
+    }
+}
 
 /** A real independent session page, not a remote file explorer.
  * Only the most recent explicitly offered remote clipboard tree is browseable.
@@ -136,9 +177,7 @@ internal fun MobileFileCenter(session: RemoteSession) {
                         ReceiveState.CANCELLED -> R.string.transfer_center_cancelled
                     }))
                     if (task.state == ReceiveState.RUNNING) {
-                        val progress = if (task.entry.size == 0L) 0f else
-                            (task.transferred.toDouble() / task.entry.size.toDouble()).toFloat().coerceIn(0f, 1f)
-                        LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(progress = { task.progress }, modifier = Modifier.fillMaxWidth())
                         Text("${Formatter.formatFileSize(context, task.transferred)} / ${Formatter.formatFileSize(context, task.entry.size)}",
                             style = MaterialTheme.typography.bodySmall)
                     }

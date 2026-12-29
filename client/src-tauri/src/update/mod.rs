@@ -8,7 +8,7 @@
 //!   预发布版也看 Pre-release，哪个版本号大就用哪个。只往新版本升级：从预发布版换回正式版不会降级，
 //!   等比现在新的正式版出来了再升级；
 //! * **检查**：打开了"自动检查更新"（默认打开）时，启动 1 分钟后检查一次，之后每 6 小时一次；托盘菜单、控制台里
-//!   也可以马上检查。用 GitHub 的 REST API（不登录，每个 IP 每小时 60 次，够用）；
+//!   也可以马上检查。临时网络故障在 1、5 分钟后分别重试一次。用 GitHub 的 REST API 查询。
 //! * **安装**：发现新版本只提示（托盘菜单、托盘图标的提示文字、控制台的设置），用户点了才下载、安装：装新版本要停下
 //!   被控端，正在进行的远程控制会断开（控制端随后自动重连），不能挑用户不知道的时候装。编入更新公钥时按签名清单
 //!   校验；仅安装包可走 HTTPS 加速源。未内置公钥时，直连 GitHub API 的摘要和大小可用于加速；否则直连并校验 SHA256SUMS.txt。各平台怎么装见 [`install`]；
@@ -20,7 +20,7 @@ mod install;
 mod manifest;
 
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use semver::Version;
 use serde::{Deserialize, Serialize};
@@ -111,6 +111,7 @@ pub const ASSET_SUFFIX: &str = if cfg!(windows) {
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 /// 之后多久自动检查一次
 const CHECK_EVERY: Duration = Duration::from_secs(6 * 3600);
+const RETRY_DELAYS: [Duration; 2] = [Duration::from_secs(60), Duration::from_secs(300)];
 
 /// 更新通道
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -226,7 +227,11 @@ impl UpdateState {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum UpdateProblem {
     /// 连不上 GitHub、GitHub 回答了错误（`detail`：技术信息，英文）
-    Network { detail: String },
+    Network {
+        detail: String,
+        #[serde(skip)]
+        transient: bool,
+    },
     /// 没有发布者的签名清单、签名无效或内容不匹配
     Manifest,
     /// 下载下来的文件和发布时记下的校验值对不上（或者没有校验值）：不装
@@ -237,6 +242,15 @@ pub enum UpdateProblem {
     NoPermission,
     /// 安装失败（`detail`：技术信息，英文）
     Install { detail: String },
+}
+
+/// 本次运行中当前通道最近一次检查的结果。时间为 Unix 毫秒，调度使用单调时钟。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LastCheck {
+    at: u64,
+    success: bool,
+    retry_at: Option<u64>,
 }
 
 /// 托盘菜单、控制台里的更新状态（[`crate::status::AppStatus::update`]）
@@ -254,6 +268,7 @@ pub struct UpdateStatus {
     pub auto_check: bool,
     /// 这一份 Airhand 能自己装新版本；不能的话"更新"打开发布页面
     pub can_install: bool,
+    pub last_check: Option<LastCheck>,
     #[serde(flatten)]
     pub state: UpdateState,
 }
@@ -418,6 +433,7 @@ impl Updater {
             }
             u.channel = channel;
             u.proxy = proxy;
+            u.last_check = None;
             recheck = u.auto_check || u.state != UpdateState::Idle;
             if recheck {
                 u.state = UpdateState::Checking;
@@ -434,6 +450,9 @@ impl Updater {
         let changed = self.hub.send_if_modified(|s| {
             let changed = s.update.auto_check != on;
             s.update.auto_check = on;
+            if !on && let Some(check) = &mut s.update.last_check {
+                check.retry_at = None;
+            }
             changed
         });
         if changed {
@@ -468,6 +487,7 @@ pub fn initial(target: &Target) -> UpdateStatus {
         proxy: REPO.map(|_| s.update_proxy.clone()),
         auto_check: s.check_updates,
         can_install: target.can_install(),
+        last_check: None,
         state: UpdateState::Idle,
     }
 }
@@ -488,6 +508,8 @@ pub fn start(
         restart: Box::new(restart),
         agent: install::agent(),
         declined: None,
+        next_check: Instant::now() + FIRST_CHECK,
+        retries: 0,
     };
     let spawned = std::thread::Builder::new()
         .name("airhand-update".into())
@@ -507,16 +529,17 @@ struct Worker {
     agent: ureq::Agent,
     /// 上次用户没有授权安装的文件。只留在更新线程里，不放进界面的 UpdateState。
     declined: Option<install::Download>,
+    next_check: Instant,
+    retries: usize,
 }
 
 impl Worker {
     fn run(mut self, rx: mpsc::Receiver<Cmd>) {
-        let mut next = Instant::now() + FIRST_CHECK;
         let mut swept = false;
         loop {
             let auto = self.hub.borrow().update.auto_check;
             let wait = if auto {
-                next.saturating_duration_since(Instant::now())
+                self.next_check.saturating_duration_since(Instant::now())
             } else {
                 CHECK_EVERY
             };
@@ -526,7 +549,7 @@ impl Worker {
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             };
             // 上次下载的文件：安装包重新打开托盘的时候它还在运行，删不掉，等一会儿再删
-            if !swept && (cmd.is_some() || Instant::now() >= next) {
+            if !swept && (cmd.is_some() || Instant::now() >= self.next_check) {
                 swept = true;
                 install::sweep(&self.target);
             }
@@ -534,10 +557,14 @@ impl Worker {
                 Some(Cmd::Check { manual }) => self.check(manual),
                 Some(Cmd::Install) => self.install(),
                 // 刚打开自动检查：过一会儿就查（不用等 6 小时）
-                Some(Cmd::Auto) => next = next.min(Instant::now() + Duration::from_secs(5)),
+                Some(Cmd::Auto) => {
+                    self.retries = 0;
+                    self.next_check = Instant::now() + Duration::from_secs(5);
+                }
                 None if auto => {
-                    next = Instant::now() + CHECK_EVERY;
-                    if !self.hub.borrow().update.state.busy() {
+                    self.next_check = Instant::now() + CHECK_EVERY;
+                    let update = self.hub.borrow().update.clone();
+                    if update.auto_check && !update.state.busy() {
                         self.check(false);
                     }
                 }
@@ -554,8 +581,8 @@ impl Worker {
         });
     }
 
-    /// 自动检查遇到网络错误时保留之前的结果；没有签名、验签失败时不保留更新按钮。
-    fn check(&self, manual: bool) {
+    /// 自动检查遇到网络错误时仍可安装已找到的版本，但不能把旧的“已是最新”当作本次结果。
+    fn check(&mut self, manual: bool) {
         let status = self.hub.borrow().update.clone();
         let before = status.state;
         if matches!(
@@ -565,16 +592,33 @@ impl Worker {
             return;
         }
         let channel = status.channel;
-        self.set(UpdateState::Checking);
+        if manual {
+            self.retries = 0;
+        }
+        self.hub.send_modify(|s| {
+            s.update.state = UpdateState::Checking;
+            if let Some(check) = &mut s.update.last_check {
+                check.retry_at = None;
+            }
+        });
         let current = Version::parse(crate::config::VERSION).expect("CARGO_PKG_VERSION is semver");
-        let next = match install::check(
+        let result = install::check(
             &self.agent,
             self.repo,
             channel,
             &current,
             status.proxy.as_deref().unwrap_or_default(),
             manifest::PUBLIC_KEY,
-        ) {
+        );
+        let success = result.is_ok();
+        let transient = matches!(
+            result,
+            Err(UpdateProblem::Network {
+                transient: true,
+                ..
+            })
+        );
+        let next = match result {
             Ok(found) => {
                 match &found {
                     Some(r) => info!(version = r.version, "a new version is available"),
@@ -589,10 +633,7 @@ impl Worker {
                 warn!(?problem, "checking for updates failed");
                 let kept = !manual
                     && matches!(problem, UpdateProblem::Network { .. })
-                    && matches!(
-                        before,
-                        UpdateState::Available { .. } | UpdateState::UpToDate
-                    );
+                    && matches!(before, UpdateState::Available { .. });
                 if kept {
                     before
                 } else {
@@ -604,10 +645,27 @@ impl Worker {
             }
         };
         // 检查途中切换来源时，连错误也不能覆盖新来源的状态。新检查已经排队。
+        let now = Instant::now();
+        let at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
         self.hub.send_if_modified(|s| {
             if s.update.channel != channel || s.update.proxy != status.proxy {
                 return false;
             }
+            let retry = if transient && s.update.auto_check {
+                RETRY_DELAYS.get(self.retries).copied()
+            } else {
+                None
+            };
+            self.next_check = now + retry.unwrap_or(CHECK_EVERY);
+            self.retries = if retry.is_some() { self.retries + 1 } else { 0 };
+            s.update.last_check = Some(LastCheck {
+                at,
+                success,
+                retry_at: retry.map(|delay| at + delay.as_millis() as u64),
+            });
             s.update.state = next;
             true
         });
@@ -663,6 +721,9 @@ impl Worker {
             if s.update.state.busy() || s.update.state.release() != Some(&release) {
                 return false;
             }
+            if let Some(check) = &mut s.update.last_check {
+                check.retry_at = None;
+            }
             s.update.state = UpdateState::Downloading {
                 release: release.clone(),
                 received: 0,
@@ -672,6 +733,8 @@ impl Worker {
         }) {
             return;
         }
+        self.retries = 0;
+        self.next_check = Instant::now() + CHECK_EVERY;
         let file = match self.prepare_installer(&release) {
             Ok(f) => f,
             Err(p) => return self.failed(release, p),
@@ -979,6 +1042,7 @@ mod tests {
             s.update.state = UpdateState::Failed {
                 problem: UpdateProblem::Network {
                     detail: "interrupted".into(),
+                    transient: false,
                 },
                 release: Some(release.clone()),
             }
@@ -1230,6 +1294,81 @@ mod tests {
     }
 
     #[test]
+    fn automatic_checks_back_off_and_report_the_latest_attempt() {
+        use ureq::http::{Request, Response};
+        use ureq::middleware::MiddlewareNext;
+
+        let responses = std::sync::Mutex::new([503, 503, 503, 503, 200, 429, 403, 503].into_iter());
+        let agent = ureq::Agent::config_builder()
+            .middleware(move |_: Request<ureq::SendBody>, _: MiddlewareNext| {
+                let code = responses.lock().unwrap().next().unwrap();
+                if code == 200 {
+                    Ok(Response::new(
+                        ureq::Body::builder().data(r#"{"tag_name":"v0.0.1"}"#),
+                    ))
+                } else {
+                    Err(ureq::Error::StatusCode(code))
+                }
+            })
+            .build()
+            .new_agent();
+        let hub = crate::status::new_hub();
+        hub.send_modify(|s| {
+            s.update.auto_check = true;
+            s.update.state = UpdateState::UpToDate;
+        });
+        let mut worker = Worker {
+            hub: hub.clone(),
+            repo: REPO,
+            target: Target::Manual,
+            restart: Box::new(|| unreachable!()),
+            agent,
+            declined: None,
+            next_check: Instant::now(),
+            retries: 0,
+        };
+        // Simulate each deadline without actually sleeping for six hours.
+        for (delay, success) in [
+            (60, false),
+            (300, false),
+            (21600, false),
+            (60, false),
+            (21600, true),
+            (21600, false),
+            (21600, false),
+            (60, false),
+        ] {
+            let started = Instant::now();
+            worker.check(false);
+            let deadline = worker.next_check;
+            let wait = Duration::from_secs(delay);
+            assert!(deadline >= started + wait && deadline <= Instant::now() + wait);
+            let status = &hub.borrow().update;
+            let record = status.last_check.as_ref().unwrap();
+            assert_eq!(record.retry_at.is_some(), wait != CHECK_EVERY);
+            assert_eq!(record.success, success);
+            assert_eq!(success, matches!(status.state, UpdateState::UpToDate));
+            if let Some(at) = record.retry_at {
+                assert!(!record.success);
+                assert!(matches!(status.state, UpdateState::Failed { .. }));
+                assert_eq!(at - record.at, delay * 1000);
+            }
+        }
+        let (tx, _rx) = mpsc::channel();
+        let updater = Updater {
+            tx,
+            hub: hub.clone(),
+        };
+        updater.set_auto_check(false);
+        assert_eq!(
+            hub.borrow().update.last_check.as_ref().unwrap().retry_at,
+            None
+        );
+        updater.set_source(Some(Channel::Prerelease), None);
+        assert!(hub.borrow().update.last_check.is_none());
+    }
+
+    #[test]
     fn retry_after_declining_install() {
         use sha2::{Digest, Sha256};
         use ureq::http::{Request, Response};
@@ -1273,6 +1412,8 @@ mod tests {
             restart: Box::new(|| unreachable!()),
             agent,
             declined: None,
+            next_check: Instant::now(),
+            retries: 0,
         };
         let attempt = |w: &mut Worker, expected_requests| {
             w.install();
@@ -1370,9 +1511,15 @@ mod tests {
             proxy: Some("https://example.org/".into()),
             auto_check: true,
             can_install: true,
+            last_check: Some(LastCheck {
+                at: 1234,
+                success: false,
+                retry_at: Some(61234),
+            }),
             state: UpdateState::Failed {
                 problem: UpdateProblem::Network {
                     detail: "timeout".into(),
+                    transient: true,
                 },
                 release: None,
             },
@@ -1384,5 +1531,9 @@ mod tests {
         assert_eq!(v["autoCheck"], true);
         assert_eq!(v["problem"]["kind"], "network");
         assert_eq!(v["problem"]["detail"], "timeout");
+        assert!(v["problem"].get("transient").is_none());
+        assert_eq!(v["lastCheck"]["at"], 1234);
+        assert_eq!(v["lastCheck"]["success"], false);
+        assert_eq!(v["lastCheck"]["retryAt"], 61234);
     }
 }

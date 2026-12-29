@@ -17,6 +17,35 @@ class UpdateCheckTest {
 
     private fun v(s: String) = AppVersion.parse(s)!!
 
+    @Test
+    fun retriesAreBoundedAndRestartAfterACompletedCheck() {
+        val schedule = UpdateSchedule()
+        assertEquals(0L, schedule.due)
+        assertEquals(60_000L, schedule.completed(5_000L, true))
+        assertEquals(65_000L, schedule.due)
+        assertEquals(300_000L, schedule.completed(66_000L, true))
+        assertEquals(366_000L, schedule.due)
+        assertNull(schedule.completed(370_000L, true))
+        assertEquals(370_000L + 6 * 3_600_000L, schedule.due)
+        assertEquals(60_000L, schedule.completed(schedule.due, true))
+        assertNull(schedule.completed(schedule.due, false))
+        assertEquals(60_000L, schedule.completed(schedule.due, true))
+        schedule.reset()
+        assertEquals(0L, schedule.due)
+        assertEquals(60_000L, schedule.completed(42_000L, true))
+    }
+
+    @Test
+    fun onlyTemporaryConnectionErrorsTriggerShortRetries() {
+        assertTrue(transientUpdateError(java.net.SocketTimeoutException()))
+        assertTrue(transientUpdateError(java.net.UnknownHostException()))
+        assertTrue(transientUpdateError(UpdateHttpError(503)))
+        assertFalse(transientUpdateError(UpdateHttpError(403)))
+        assertFalse(transientUpdateError(UpdateHttpError(429)))
+        assertFalse(transientUpdateError(InvalidManifest()))
+        assertFalse(transientUpdateError(java.io.IOException("invalid redirect")))
+    }
+
     private fun release(tag: String, prerelease: Boolean, withApk: Boolean = true, draft: Boolean = false): JSONObject {
         val ver = tag.removePrefix("v")
         val assets = JSONArray().put(

@@ -183,6 +183,8 @@ export class RemoteSession implements GamepadTarget {
   state: SessionState = "connecting";
   /** 上次断开的原因（显示时才变成文字，见 messages.ts） */
   closedReason: Problem | null = null;
+  lastInterruption: Problem["kind"] | null = null;
+  firstFrameMs: number | null = null;
   sid: number | null = null;
   hostName = "";
   hostOs = "";
@@ -573,6 +575,8 @@ export class RemoteSession implements GamepadTarget {
       if (this.attempt.accepts(gen)) this.onEvent(ev);
     };
     this.hostPlatform = null;
+    this.hostVersion = "";
+    this.encoder = null;
     this.viewOnlyLocked = null;
     this.viewOnlyPending = false;
     this.annotationGeneration = 0;
@@ -606,6 +610,7 @@ export class RemoteSession implements GamepadTarget {
     this.gamepadTold = false;
     this.syncGamepads();
     this.attemptAt = performance.now();
+    this.firstFrameMs = null;
     let info;
     // 开始时的画质、要不要声音、看哪几个显示器在端到端握手里就告诉对方：它一开始就按这个建编码器，
     // 不用先建一个默认的再重建（重连时知道对方有哪些显示器；第一次连时不知道，对方先看主显示器）
@@ -741,6 +746,7 @@ export class RemoteSession implements GamepadTarget {
     this.syncMic();
     this.syncGamepads();
     this.closedReason = reason;
+    if (reason) this.lastInterruption = reason.kind;
     clearTimeout(this.retryTimer);
     const kind = reason?.kind;
     let delay: number;
@@ -1038,6 +1044,7 @@ export class RemoteSession implements GamepadTarget {
           this.syncMic();
           this.syncGamepads();
           this.closedReason = ev.reason;
+          this.lastInterruption = ev.reason.kind;
           // 对方换了控制码 / 断开了所有控制端：凭证作废了（断开所有控制端时对方换了密钥），
           // 之后手动重连就是普通的连接请求
           if (ev.reason.kind === "codeChanged" || ev.reason.kind === "kicked") this.resume = null;
@@ -1062,7 +1069,11 @@ export class RemoteSession implements GamepadTarget {
   }
 
   private videoRecovered() {
-    if (this.notice?.kind === "noCommonCodec") { this.notice = null; this.emit(); }
+    const first = this.firstFrameMs === null && this.state === "live";
+    const recovered = this.notice?.kind === "noCommonCodec";
+    if (first) this.firstFrameMs = performance.now() - this.attemptAt;
+    if (recovered) this.notice = null;
+    if (first || recovered) this.emit();
   }
 
   /**

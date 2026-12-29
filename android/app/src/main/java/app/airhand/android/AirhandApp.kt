@@ -99,10 +99,12 @@ class AirhandApp : Application() {
             override fun onStart(owner: LifecycleOwner) {
                 foreground = true
                 controller.setForeground(true)
+                updater.setForeground(true)
             }
             override fun onStop(owner: LifecycleOwner) {
                 foreground = false
                 controller.setForeground(false)
+                updater.setForeground(false)
             }
         })
     }
@@ -189,11 +191,6 @@ class AirhandApp : Application() {
         if (_terminal.value === s) _terminal.value = null
     }
 
-    /** 忘掉配对过的控制端：在共享就交给 Rust（它改完发回来再保存），没在共享就直接改保存的 */
-    fun forgetPaired() {
-        if (!HostService.forgetPaired()) pairing.forget()
-    }
-
     private fun selectedController(): ControllerClient {
         val address = settings.value.selectedRelay.server
         return controllers.getOrPut(address) { ControllerClient(settings, address, devices) }
@@ -209,7 +206,7 @@ class AirhandApp : Application() {
         val now = settings.value
         if (old.hostViewOnly != now.hostViewOnly) HostService.setViewOnly(now.hostViewOnly)
         if (old.updateChannel != now.updateChannel || old.updateProxy != now.updateProxy) updater.sourceChanged()
-        if (!old.checkUpdates && now.checkUpdates) updater.autoCheck()
+        if (old.checkUpdates != now.checkUpdates) updater.autoCheckChanged()
         val renamed = old.deviceName != now.deviceName
         if (old.server != now.server) {
             // 取回本机控制码的密钥只能交给当初分配它的主服务器。

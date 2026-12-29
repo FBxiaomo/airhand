@@ -62,6 +62,31 @@ class SessionReceiveQueueTest {
         assertEquals(1, committed)
     }
 
+    @Test fun canCancelVisibleProgressAfterLeavingTheFilePage() = runBlocking {
+        val o = offer()
+        val gate = CompletableDeferred<Unit>()
+        val q = SessionReceiveQueue(this, { it === o }, { _, entries, _ -> entries }, { "batch" }) {
+            _, entry, _, _, progress, done ->
+            if (entry == a) {
+                done("Downloads/a.txt")
+            } else {
+                progress(4)
+                gate.await()
+                done("Downloads/b.txt")
+            }
+        }
+        q.start(o, listOf(a, b))
+        val active = withTimeout(2_000) { q.state.first { it.rows.lastOrNull()?.transferred == 4L } }
+        assertTrue(active.busy)
+        assertEquals(0.5f, active.rows.last().progress)
+
+        q.cancel()
+        val stopped = idle(q)
+        assertEquals(listOf(ReceiveState.SAVED, ReceiveState.CANCELLED), stopped.rows.map { it.state })
+        assertEquals("Downloads/a.txt", stopped.rows.first().destination)
+        assertTrue(stopped.canRetry)
+    }
+
     @Test fun retryOnlyReplaysUncommittedFilesIntoSameBatch() = runBlocking {
         val o = offer()
         val seen = mutableListOf<Pair<Entry, String>>()

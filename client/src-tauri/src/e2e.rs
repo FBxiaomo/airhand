@@ -411,8 +411,11 @@ async fn e2e_roundtrip() {
                 if wayland {
                     assert!(h.displays.is_empty(), "授权之前不应列出屏幕");
                 }
-                // 桌面被控端：报告自己的平台，不接收触摸、没有手机那样的系统操作
-                assert!(!h.touch && h.actions.is_empty(), "{h:?}");
+                // 当前桌面平台只有 Windows 能接收原生触摸。
+                assert!(h.actions.is_empty(), "{h:?}");
+                if !cfg!(windows) {
+                    assert!(!h.touch, "{h:?}");
+                }
                 assert_ne!(h.platform, airhand_proto::session::Platform::Android);
                 println!(
                     "Hello: {} / {} / 显示器 {} / 编码 {:?}",
@@ -458,6 +461,7 @@ async fn e2e_roundtrip() {
             HostMsg::Privacy { state, detail } => println!("防窥模式: {state:?} {detail:?}"),
             HostMsg::HostMute { on, failed } => println!("被控端静音: {on}, 失败: {failed}"),
             HostMsg::ViewOnly { on, locked } => println!("仅观看: {on}, 被控端限制: {locked}"),
+            HostMsg::TouchAvailability(available) => println!("原生触控: {available}"),
             HostMsg::Extension { state, .. } => println!("无线扩展屏: {state:?}"),
             HostMsg::VirtualDisplay(status) => println!("虚拟屏: {status:?}"),
             HostMsg::Gamepad { state, detail } => {

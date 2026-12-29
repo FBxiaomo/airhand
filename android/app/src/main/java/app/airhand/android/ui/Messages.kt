@@ -3,8 +3,11 @@ package app.airhand.android.ui
 import android.content.Context
 import android.text.format.DateUtils
 import androidx.annotation.StringRes
+import app.airhand.android.BuildConfig
 import app.airhand.android.R
 import app.airhand.android.core.GamepadSupport
+import app.airhand.android.core.LastUpdateCheck
+import app.airhand.android.core.Native
 import app.airhand.android.core.Notice
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.Problem
@@ -183,6 +186,20 @@ object Messages {
         UpdateProblem.Declined -> ctx.getString(R.string.update_problem_declined)
         UpdateProblem.Conflict -> ctx.getString(R.string.update_problem_conflict)
         is UpdateProblem.Install -> ctx.getString(R.string.update_problem_install, p.detail)
+    }
+
+    fun version(ctx: Context): String {
+        val version = ctx.getString(R.string.version_value, BuildConfig.VERSION_NAME, Native.protocolVersion())
+        val commit = BuildConfig.BUILD_COMMIT
+        return if (commit.isEmpty()) version else "$version · " + ctx.getString(R.string.version_commit, commit)
+    }
+
+    internal fun lastCheck(ctx: Context, check: LastUpdateCheck): String {
+        fun time(at: Long) = DateUtils.formatDateTime(ctx, at, DateUtils.FORMAT_SHOW_DATE or
+            DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_NUMERIC_DATE)
+        val result = if (check.success) R.string.update_last_success else R.string.update_last_failure
+        val retry = check.retryAt?.let { ctx.getString(R.string.update_next_retry, time(it)) }
+        return listOfNotNull(ctx.getString(result, time(check.at)), retry).joinToString(" · ")
     }
 
     /** 更新现在怎么样了 */

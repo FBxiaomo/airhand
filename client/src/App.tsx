@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { ConfirmDialog } from "./components/ConfirmDialog";
+import { ConnectionDiagnosticsDialog } from "./components/ConnectionDiagnostics";
 import { GridView } from "./components/GridView";
 import { HomeView } from "./components/HomeView";
 import { Popouts } from "./components/PopoutView";
@@ -37,7 +38,7 @@ function shortcut(e: KeyboardEvent): boolean {
   if (api.kind !== "desktop" || !e.ctrlKey || e.altKey || e.metaKey) return false;
   const st = store.get();
   const active = st.sessions.find((s) => s.id === st.view);
-  if (st.confirm || (active?.state === "live" && !(isDesktop(active) && active.viewOnly))) return false;
+  if (st.confirm || st.connectionReport || (active?.state === "live" && !(isDesktop(active) && active.viewOnly))) return false;
   const key = e.key.toLowerCase();
   if (e.key === "Tab" || e.key === "PageDown" || e.key === "PageUp") {
     store.cycle(e.shiftKey || e.key === "PageUp" ? -1 : 1);
@@ -166,6 +167,7 @@ function Main() {
         </main>
       </WallpaperProvider>
       <ConfirmDialog />
+      <ConnectionDiagnosticsDialog />
       {/* 放在单独窗口里的显示器：界面渲染到那些窗口里（portal） */}
       <Popouts />
     </div>

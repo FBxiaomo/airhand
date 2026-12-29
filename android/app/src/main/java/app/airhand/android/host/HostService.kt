@@ -29,6 +29,7 @@ import app.airhand.android.core.Native
 import app.airhand.android.core.Problem
 import app.airhand.android.core.ServerState
 import app.airhand.android.data.HostCode
+import app.airhand.android.data.PairedDevice
 import app.airhand.android.data.primaryRelay
 import app.airhand.android.data.Pairing
 import app.airhand.android.ui.MainActivity
@@ -37,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -114,7 +116,8 @@ class HostService : Service() {
     private fun startNative() {
         val s = app.settings.value
         val saved = app.hostCodes.load()
-        val pairing = synchronized(pairingPersistence) { app.pairing.value }
+        // A removal begun while sharing was stopped must finish before this snapshot.
+        val pairing = synchronized(app.pairing) { app.pairing.value }
         if (pairing != null && !pairing.usable) {
             HostState.update { it.copy(server = ServerState.Disconnected(Problem("failed", getString(R.string.pairing_secure_failed)))) }
             return
@@ -459,12 +462,24 @@ class HostService : Service() {
             if (h != 0L) Native.hostCall(h, JSONObject().put("op", "newPairingCode").toString())
         }
 
-        /** 忘掉配对过的控制端。没在共享时返回 false：调用方直接改保存的（[AirhandApp.forgetPaired]） */
-        fun forgetPaired(): Boolean {
-            val h = instance?.handle ?: return false
-            if (h == 0L) return false
-            Native.hostCall(h, JSONObject().put("op", "forgetPaired").toString())
-            return true
+        /** Sharing hosts wait for the event thread's persistence acknowledgement. */
+        suspend fun forgetPaired(device: PairedDevice?): Boolean = withContext(Dispatchers.IO) {
+            val store = AirhandApp.instance.pairing
+            val h = synchronized(store) {
+                val host = instance
+                if (host == null && !HostState.value.running) return@withContext store.forget(device)
+                host?.handle ?: 0L
+            }
+            if (h == 0L) return@withContext false
+            val op = if (device == null) JSONObject().put("op", "forgetPaired") else
+                JSONObject().put("op", "forgetPairedDevice").put("key", device.key).put("since", device.since)
+            try {
+                Native.hostCall(h, op.toString())
+            } catch (e: IllegalArgumentException) {
+                return@withContext false
+            }
+            val paired = store.value?.paired ?: return@withContext false
+            if (device == null) paired.isEmpty() else paired.none { it.key == device.key }
         }
 
         fun newCode() {

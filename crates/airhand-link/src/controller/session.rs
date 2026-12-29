@@ -329,6 +329,7 @@ pub enum SessionEvent {
     HostMute { on: bool, failed: bool },
     Annotation { generation: u32 },
     ViewOnly { on: bool, locked: bool },
+    TouchAvailability { available: bool },
     VirtualDisplay {
         status: Option<VirtualDisplayStatus>,
     },
@@ -877,6 +878,9 @@ pub(super) async fn run(
                         camera.request(0);
                     }
                     let _ = out.event(SessionEvent::ViewOnly { on, locked });
+                }
+                HostMsg::TouchAvailability(available) => {
+                    let _ = out.event(SessionEvent::TouchAvailability { available });
                 }
                 HostMsg::Clipboard { .. } if files_in.paused() => {}
                 HostMsg::Clipboard { text } => {
@@ -1581,6 +1585,12 @@ mod tests {
             .unwrap(),
             json!({ "type": "viewOnly", "on": true, "locked": false })
         );
+        for available in [true, false] {
+            assert_eq!(
+                serde_json::to_value(SessionEvent::TouchAvailability { available }).unwrap(),
+                json!({ "type": "touchAvailability", "available": available })
+            );
+        }
         let c = SessionEvent::Clipboard { text: "hi".into() };
         assert_eq!(
             serde_json::to_value(&c).unwrap(),

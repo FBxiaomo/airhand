@@ -113,8 +113,6 @@ import kotlinx.coroutines.delay
 class TvActivity : AirhandActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // 自动检查更新（打开了的话，最多 6 小时一次）：找到了的话设置按钮上写着，设置里更新
-        AirhandApp.instance.updater.autoCheck()
         setContent {
             AirhandTheme(dark = true) {
                 var settings by remember { mutableStateOf(false) }
@@ -614,7 +612,7 @@ private fun TvSettings(onBack: () -> Unit) {
         Spacer(Modifier.height(24.dp))
         Text(stringResource(R.string.data_note), color = MaterialTheme.colorScheme.onSurfaceVariant)
         Text(
-            stringResource(R.string.version_value, app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "", Native.protocolVersion()),
+            Messages.version(ctx),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(12.dp))
@@ -688,6 +686,7 @@ private fun TvUpdate(actionModifier: Modifier) {
     val ctx = LocalContext.current
     val updater = app.updater
     val state by updater.state.collectAsState()
+    val lastCheck by updater.lastCheck.collectAsState()
     val s by app.settings.flow.collectAsState()
     val release = state.release
     val editable = state !is UpdateState.Downloading && state !is UpdateState.Installing
@@ -697,6 +696,7 @@ private fun TvUpdate(actionModifier: Modifier) {
     Text(stringResource(R.string.update_title), style = MaterialTheme.typography.titleLarge)
     Spacer(Modifier.height(8.dp))
     Text(Messages.update(ctx, state), color = if (state is UpdateState.Failed) Brand.warn else MaterialTheme.colorScheme.onSurfaceVariant)
+    lastCheck?.let { Text(Messages.lastCheck(ctx, it), color = MaterialTheme.colorScheme.onSurfaceVariant) }
     Spacer(Modifier.height(12.dp))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         val action = when {
@@ -707,6 +707,9 @@ private fun TvUpdate(actionModifier: Modifier) {
         }
         TvKey(action, actionModifier, accent = release != null, enabled = state !is UpdateState.Checking && state !is UpdateState.Downloading, wide = true) {
             if (release != null || state is UpdateState.Installing) updater.install(ctx) else updater.check()
+        }
+        if (editable && release != null && lastCheck?.success == false) {
+            TvKey(stringResource(R.string.update_check), wide = true) { updater.check() }
         }
         val channel = if (s.updateChannel == UpdateChannel.STABLE) R.string.update_channel_stable else R.string.update_channel_prerelease
         TvKey("${stringResource(R.string.update_channel)}: ${stringResource(channel)}", wide = true, enabled = editable) {

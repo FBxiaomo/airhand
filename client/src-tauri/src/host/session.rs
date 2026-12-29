@@ -916,6 +916,8 @@ impl Desktop {
         if on {
             // 丢掉注入线程会取消未执行的操作，松开已按下的键。
             self.injector = None;
+            #[cfg(windows)]
+            self.out.send(&HostMsg::TouchAvailability(false))?;
             self.sync_annotations(false)?;
             self.clip = None;
             self.host_mute = None;
@@ -965,8 +967,11 @@ impl Desktop {
                 self.presence.confirmed(self.session_id, false);
             } else {
                 if self.injector.is_none() {
-                    let (input, _) = Self::desktop_input().await;
+                    let (input, touch) = Self::desktop_input().await;
                     self.enable_input(input);
+                    if cfg!(windows) {
+                        self.out.send(&HostMsg::TouchAvailability(touch))?;
+                    }
                 }
                 #[cfg(windows)]
                 if let Some(injector) = &mut self.injector {

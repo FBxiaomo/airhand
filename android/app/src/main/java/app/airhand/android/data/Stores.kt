@@ -303,23 +303,28 @@ data class Settings(
     }
 }
 
-class SettingsStore(context: Context) {
-    private val file = File(context.filesDir, "settings.json")
-    private val _flow = MutableStateFlow(load())
+class SettingsStore internal constructor(
+    saved: String?,
+    private val persist: (String) -> Unit,
+    private val systemName: String,
+) {
+    constructor(context: Context) : this(File(context.filesDir, "settings.json"), defaultDeviceName(context))
+
+    private constructor(file: File, systemName: String) :
+        this(JsonFile.read(file), { JsonFile.write(file, it) }, systemName)
+
+    private val _flow = MutableStateFlow(
+        saved?.let { runCatching { Settings.parse(JSONObject(it)) }.getOrNull() } ?: Settings(),
+    )
     val flow: StateFlow<Settings> = _flow.asStateFlow()
     val value: Settings get() = _flow.value
-
-    private val systemName: String = defaultDeviceName(context)
-
-    private fun load(): Settings =
-        JsonFile.read(file)?.let { runCatching { Settings.parse(JSONObject(it)) }.getOrNull() } ?: Settings()
 
     @Synchronized
     fun update(f: (Settings) -> Settings) {
         val next = f(_flow.value)
         if (next == _flow.value) return
         _flow.value = next
-        JsonFile.write(file, next.toJson().toString())
+        persist(next.toJson().toString())
     }
 
     /** 第一次连上服务器时记下的证书指纹（Rust 的 serverTrust 事件）。 */
@@ -555,6 +560,11 @@ data class Pairing(
     val usable get() = mode == PairingMode.TEMPORARY || app.airhand.android.core.Code.customPairing(custom.orEmpty()) != null
     override fun toString() = "Pairing(redacted)"
 
+    fun withoutDevice(device: PairedDevice): Pairing? {
+        if (paired.none { it.key == device.key && it.since == device.since }) return null
+        return copy(paired = paired.filterNot { it.key == device.key && it.since == device.since })
+    }
+
     fun toJson(): JSONObject = JSONObject()
         .put("code", code)
         .put("locked", locked)
@@ -648,7 +658,9 @@ class PairingStore(context: Context) {
 
     /** 忘掉配对过的控制端（配对码不变） */
     @Synchronized
-    fun forget() {
-        value?.let { save(it.copy(paired = emptyList())) }
+    fun forget(device: PairedDevice?): Boolean {
+        val current = value ?: return false
+        val next = if (device == null) current.copy(paired = emptyList()) else current.withoutDevice(device) ?: return false
+        return save(next)
     }
 }

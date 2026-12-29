@@ -8,9 +8,41 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 
 class SettingsTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    @Test
+    fun forgettingOneControllerPreservesItsNamesakeAndRejectsOldConfirmations() {
+        val first = PairedDevice("a".repeat(64), "Desktop", 100L)
+        val second = PairedDevice("b".repeat(64), "Desktop", 200L)
+        val original = Pairing("123456", true, listOf(first, second), spent = 5)
+        val saved = Pairing.parse(original.toJson())
+        assertEquals(original.copy(paired = listOf(second)), saved.withoutDevice(first))
+        assertEquals(null, saved.withoutDevice(first.copy(since = 99L)))
+    }
+
+    @Test
+    fun sidebarPositionIsRestoredByANewSettingsStore() {
+        val file = temp.newFile("settings.json")
+        file.writeText(JSONObject().put("autoRotate", false).toString())
+        fun open() = SettingsStore(file.readText(), { file.writeText(it) }, "Test phone")
+
+        val first = open()
+        assertTrue(first.value.sidebarAtEnd)
+        assertEquals(0.35f, first.value.sidebarFraction)
+        first.update { it.copy(sidebarAtEnd = false) }
+        first.update { it.copy(sidebarFraction = 0.72f) }
+
+        val reopened = open().value
+        assertFalse(reopened.sidebarAtEnd)
+        assertEquals(0.72f, reopened.sidebarFraction)
+        assertFalse(reopened.autoRotate)
+    }
+
     @Test fun routePreferenceDefaultsAndRoundTrips() {
         assertEquals(RoutePolicy.AUTO, Settings.parse(JSONObject()).route)
         assertEquals(RoutePolicy.AUTO, Settings.parse(JSONObject().put("route", "unknown")).route)

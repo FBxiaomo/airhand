@@ -68,7 +68,7 @@
 
 Host (sharing the phone):
 
-- A paired device connects without anyone at the phone confirming it (a notification tells you each time). Paired devices can only be forgotten all at once (Share screen or Settings), not one by one
+- The phone displays a notification when a paired device connects. Share screen and Settings let you forget individual devices or all pairings. This takes effect on the next connection. Use Disconnect all to end current sessions.
 - Each time sharing starts, screen recording must be confirmed on the phone (a system rule), and sharing can't resume by itself after the system kills the app
 - Remote control uses accessibility gestures, so apps that handle touches themselves (games…) may react less precisely
 - Typing only works in regular text fields (arrow keys and Tab need Android 13+)

@@ -230,6 +230,8 @@ Relay latency benchmark (local loopback over real QUIC, excluding media encode a
 
 ```bash
 cargo test --release -p airhand-server relay_video_bench -- --ignored --nocapture
+# Loopback with 1, 2 and 4 concurrent video lanes at 30 fps and 16 KiB per frame each
+cargo test --release -p airhand-server multi_display_relay_bench -- --ignored --nocapture
 ```
 
 ### One protocol, four implementations

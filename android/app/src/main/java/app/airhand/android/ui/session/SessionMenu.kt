@@ -236,6 +236,7 @@ internal fun SessionMenu(
     os: OsKind,
     atEnd: Boolean,
     gameOn: Boolean,
+    initialTab: SessionTab,
     onDismiss: () -> Unit,
     onDisconnect: () -> Unit,
     content: @Composable (SessionPage) -> Unit,
@@ -248,7 +249,7 @@ internal fun SessionMenu(
     val privacy by session.privacyState.collectAsState()
     val extension by session.extensionDisplay.collectAsState()
     val groups = sessionPages(if (access.viewOnly) RemoteSession.Mode.VIEW_ONLY else session.mode, os, displays.size, pads != null, virtual != null || privacy != null || extension != null)
-    var selected by remember { mutableStateOf(SessionTab.QUICK) }
+    var selected by remember(initialTab) { mutableStateOf(initialTab) }
     val lastPage = remember { mutableStateMapOf<SessionTab, SessionPage>() }
     val tab = selected.takeIf { it in groups } ?: SessionTab.QUICK
     val pages = groups.getValue(tab)
@@ -259,6 +260,7 @@ internal fun SessionMenu(
         val right = atEnd == (LocalLayoutDirection.current == LayoutDirection.Ltr)
         val dismiss by rememberUpdatedState(onDismiss)
         val rail = @Composable {
+            val transfer by session.receiveQueue.state.collectAsState()
             Column(
                 Modifier.fillMaxHeight().width(64.dp).background(Color.White.copy(alpha = 0.055f))
                     .pointerInput(right) {
@@ -276,7 +278,8 @@ internal fun SessionMenu(
                     verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 6.dp, Alignment.CenterVertically),
                 ) {
                     for (item in groups.keys) {
-                        val marked = (item == SessionTab.GAME && gameOn) || (item == SessionTab.INPUT && mouseLock)
+                        val marked = (item == SessionTab.GAME && gameOn) || (item == SessionTab.INPUT && mouseLock) ||
+                            (item == SessionTab.FILES && transfer.busy)
                         RailTab(item, item == tab, marked, compact) { selected = item }
                     }
                 }

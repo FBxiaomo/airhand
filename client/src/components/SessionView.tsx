@@ -15,6 +15,7 @@ import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { type MsgKey, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
 import { FileTransferCenter } from "./FileTransferCenter";
+import { ConnectionDiagnosticsButton, showConnectionDiagnostics } from "./ConnectionDiagnostics";
 import { gamepads } from "../lib/gamepad";
 import { OS } from "../lib/platform";
 import { errorText, gamepadHint, noticeText, sessionStateText } from "../lib/messages";
@@ -305,7 +306,9 @@ export function SessionView({ s }: { s: RemoteSession }) {
               <span className="muted">{sessionStateText(s)}</span>
             )}
           </div>
-          {live && st.direct !== null && <RouteIndicator direct={st.direct} route={st.route} target={s} />}
+          {live && (st.direct === null
+            ? <ConnectionDiagnosticsButton session={s} iconOnly />
+            : <RouteIndicator direct={st.direct} route={st.route} target={s} onReport={() => showConnectionDiagnostics(s)} />)}
           {s.encoder && live && (
             <span className={`tag ${s.encoder.hardware ? "hw" : ""}`} title={s.encoder.name}>
               <IconCpu size={13} />

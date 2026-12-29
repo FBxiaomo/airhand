@@ -623,6 +623,10 @@ class RemoteSession(
                 val locked = e.optBoolean("locked") || os == OsKind.IOS
                 applyAccess(Access(locked || e.optBoolean("on"), locked))
             }
+            "touchAvailability" -> {
+                val available = e.optBoolean("available")
+                hello.update { it?.copy(touch = available) }
+            }
             "encoder" -> encoder.value = EncoderInfo(
                 Codec.fromWire(e.optString("codec")) ?: Codec.H264,
                 e.optString("name"),

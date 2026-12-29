@@ -162,6 +162,7 @@ export type RemoteNotice =
 
 export interface AppInfo {
   version: string;
+  buildCommit?: string;
   /** 中转服务器地址 */
   server: string;
   pinned: boolean;
@@ -380,6 +381,7 @@ export type UpdateStatus = {
   /** null：没有更新仓库；空串：直连；否则是安装包加速源的 HTTPS 前缀。 */
   proxy: string | null;
   autoCheck: boolean;
+  lastCheck?: { at: number; success: boolean; retryAt: number | null } | null;
   /** 能自己装新版本；不能的话"更新"打开发布页面 */
   canInstall: boolean;
 } & (
@@ -666,6 +668,7 @@ export type SessionEvent =
   | { type: "hostMute"; on: boolean; failed: boolean }
   | { type: "annotation"; generation: number }
   | { type: "viewOnly"; on: boolean; locked: boolean }
+  | { type: "touchAvailability"; available: boolean }
   | { type: "virtualDisplay"; status: VirtualDisplayStatus | null }
   /** 被控端的防窥模式：会话开始时一次，之后有变化再来；对方不支持（Linux、手机、版本旧）时没有。detail：没能打开的原因 */
   | { type: "privacy"; state: PrivacyState; detail: string | null }

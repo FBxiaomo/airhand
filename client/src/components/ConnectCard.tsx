@@ -17,6 +17,7 @@ import { IconAppWindow, IconArrowRight, IconChevron, IconClipboard, IconClose, I
 import { GlassSelect, LiquidChoices } from "./LiquidGlass";
 import { ExtensionPositionPicker } from "./ExtensionPositionPicker";
 import { ConnectionMark } from "./ConnectionMark";
+import { ConnectionDiagnosticsButton } from "./ConnectionDiagnostics";
 
 const MODES = [
   ["desktop", IconMonitor], ["viewOnly", IconEye], ["extension", IconExtension], ["application", IconAppWindow], ["terminal", IconTerminal],
@@ -355,11 +356,13 @@ export function ConnectCard() {
           {busy && <button type="button" className="ghost-btn large" onClick={cancelConnect}>{t("connect.cancel")}</button>}
         </div>
         {!online && (
-          <div className="server-note" role="status">
-            <span>{serverProblem ? `${problemText(serverProblem)} · ${t("server.retrying")}` : t("connect.waitServer")}</span>
+          <div className="server-note">
+            <span role="status">{serverProblem ? `${problemText(serverProblem)} · ${t("server.retrying")}` : t("connect.waitServer")}</span>
+            <ConnectionDiagnosticsButton />
             <button type="button" className="text-btn" onClick={() => store.openSettings("server")}>{t("settings.server")}</button>
           </div>
         )}
+        {online && error && <div className="server-note"><ConnectionDiagnosticsButton /></div>}
       </form>
     </section>
   );

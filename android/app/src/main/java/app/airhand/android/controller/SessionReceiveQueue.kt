@@ -19,7 +19,10 @@ internal data class ReceiveTask(
     val state: ReceiveState = ReceiveState.QUEUED,
     val transferred: Long = 0,
     val destination: String? = null,
-)
+) {
+    val progress get() = if (entry.size <= 0L) 0f else
+        (transferred.toDouble() / entry.size).toFloat().coerceIn(0f, 1f)
+}
 
 internal data class ReceiveSnapshot(
     val offer: IncomingFileOffer? = null,

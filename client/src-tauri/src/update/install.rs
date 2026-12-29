@@ -197,12 +197,28 @@ fn describe(e: ureq::Error) -> String {
     }
 }
 
+fn check_error(error: ureq::Error) -> UpdateProblem {
+    let transient = matches!(
+        error,
+        ureq::Error::Timeout(_)
+            | ureq::Error::HostNotFound
+            | ureq::Error::ConnectionFailed
+            | ureq::Error::Io(_)
+            | ureq::Error::BodyStalled
+            | ureq::Error::StatusCode(408 | 500 | 502 | 503 | 504)
+    );
+    UpdateProblem::Network {
+        detail: describe(error),
+        transient,
+    }
+}
+
 /// 这个通道上的发布：正式版问 GitHub 标成"最新"的那一个（发布流程把每个正式版标成最新），预发布版要最近的 30 个
 pub(super) fn releases(
     agent: &ureq::Agent,
     repo: &str,
     channel: Channel,
-) -> Result<Vec<GhRelease>, String> {
+) -> Result<Vec<GhRelease>, UpdateProblem> {
     let url = match channel {
         Channel::Stable => format!("https://api.github.com/repos/{repo}/releases/latest"),
         Channel::Prerelease => format!("https://api.github.com/repos/{repo}/releases?per_page=30"),
@@ -214,19 +230,22 @@ pub(super) fn releases(
         Err(ureq::Error::StatusCode(404)) if channel == Channel::Stable => {
             return Ok(Vec::new());
         }
-        Err(e) => return Err(describe(e)),
+        Err(e) => return Err(check_error(e)),
     };
     let text = resp
         .body_mut()
         .with_config()
         .limit(8 << 20)
         .read_to_string()
-        .map_err(describe)?;
+        .map_err(check_error)?;
     let parsed = match channel {
         Channel::Stable => serde_json::from_str::<GhRelease>(&text).map(|r| vec![r]),
         Channel::Prerelease => serde_json::from_str::<Vec<GhRelease>>(&text),
     };
-    parsed.map_err(|e| format!("unexpected answer from GitHub: {e}"))
+    parsed.map_err(|e| UpdateProblem::Network {
+        detail: format!("unexpected answer from GitHub: {e}"),
+        transient: false,
+    })
 }
 
 /// 元数据和签名清单始终直连 GitHub。仅对已经取得可信 SHA-256 和大小的安装包使用镜像。
@@ -242,8 +261,7 @@ pub(super) fn check(
     if !super::repo_is_valid(repo) || super::normalize_proxy(proxy).as_deref() != Some(proxy) {
         return Err(UpdateProblem::Manifest);
     }
-    let list =
-        releases(agent, repo, channel).map_err(|detail| UpdateProblem::Network { detail })?;
+    let list = releases(agent, repo, channel)?;
     let Some(candidate) = pick(list, channel, current, repo, ASSET_SUFFIX) else {
         return Ok(None);
     };
@@ -256,9 +274,7 @@ pub(super) fn check(
     );
     let net = |e| match e {
         ureq::Error::StatusCode(404) => UpdateProblem::Manifest,
-        _ => UpdateProblem::Network {
-            detail: describe(e),
-        },
+        _ => check_error(e),
     };
     let text = get(agent, &url, false, true)
         .map_err(net)?
@@ -360,6 +376,7 @@ pub(super) fn download(
 ) -> Result<Download, UpdateProblem> {
     let net = |e: ureq::Error| UpdateProblem::Network {
         detail: describe(e),
+        transient: false,
     };
     let io = |e: std::io::Error| UpdateProblem::Install {
         detail: format!("can't save the download: {e}"),
@@ -403,6 +420,7 @@ pub(super) fn download(
             Err(e) => {
                 return Err(UpdateProblem::Network {
                     detail: format!("download interrupted: {e}"),
+                    transient: false,
                 });
             }
         };

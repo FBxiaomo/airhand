@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -39,7 +40,7 @@ import java.security.MessageDigest
  * * 更新源：构建时的 AIRHAND_UPDATE_REPO（`owner/repo`，BuildConfig.UPDATE_REPO）。发布流程设成仓库自己；
  *   自己构建、没有设置的不检查更新（发布的 APK 里编译进去的是发布者的中转服务器）；
  * * 通道：正式版（默认）只看正式发布的版本；预发布版也看 Pre-release（-rc.N），哪个新用哪个。只往新版本升级；
- * * 打开了"自动检查更新"（默认打开）时，打开 Airhand 时检查（最多 6 小时一次）；设置里也可以马上检查；
+ * * 自动检查仅在前台调度，通常间隔 6 小时，临时网络错误最多补查两次。设置里也可以马上检查。
  * * 元数据和签名清单始终直连；编入公钥时验证清单，否则使用直连 GitHub 的 SHA-256。仅有可信摘要和大小的 APK 可以走加速源；没有摘要则直连并校验 SHA256SUMS.txt。
  * * 找到了只提示，用户点了"更新"才下载、校验 APK，
  *   然后用 PackageInstaller 交给系统：系统会问用户（第一次还要允许 Airhand"安装未知应用"），装好之后 Airhand 被关掉，
@@ -242,9 +243,40 @@ object UpdateCheck {
         } else release
 }
 
-/**
- * 检查、下载、安装（见文件开头）。状态在 [state]，设置（通道、自动检查）在 [SettingsStore] 里
- */
+internal data class LastUpdateCheck(val at: Long, val success: Boolean, val retryAt: Long?)
+
+/** Only the scheduler uses elapsed time. The wall clock is for display. */
+internal class UpdateSchedule {
+    private val delays = longArrayOf(60_000L, 300_000L)
+    private var retries = 0
+    var due = 0L
+        private set
+
+    fun reset() {
+        retries = 0
+        due = 0L
+    }
+
+    fun completed(now: Long, transientFailure: Boolean): Long? {
+        val retry = if (transientFailure) delays.getOrNull(retries) else null
+        retries = if (retry == null) 0 else retries + 1
+        due = now + (retry ?: 6 * 3_600_000L)
+        return retry
+    }
+}
+
+internal class UpdateHttpError(val code: Int) : IOException(
+    if (code == 403 || code == 429) "request refused (HTTP $code, rate limited?), try again later" else "HTTP $code",
+)
+
+internal fun transientUpdateError(error: Exception): Boolean = when (error) {
+    is UpdateHttpError -> error.code in setOf(408, 500, 502, 503, 504)
+    is java.net.SocketTimeoutException, is java.net.UnknownHostException,
+    is java.net.SocketException, is java.io.EOFException -> true
+    else -> false
+}
+
+/** 检查、下载、安装。设置（通道、自动检查）在 [SettingsStore] 里。 */
 class Updater(context: Context, private val settings: SettingsStore) {
     private val app = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -252,8 +284,11 @@ class Updater(context: Context, private val settings: SettingsStore) {
     val state: StateFlow<UpdateState> = _state.asStateFlow()
     private var job: Job? = null
 
-    /** 上次自动检查的时间（[SystemClock.elapsedRealtime]），0 是还没查过 */
-    @Volatile private var lastAuto = 0L
+    private val _lastCheck = MutableStateFlow<LastUpdateCheck?>(null)
+    internal val lastCheck = _lastCheck.asStateFlow()
+    private val schedule = UpdateSchedule()
+    private var timer: Job? = null
+    private var foreground = false
 
     /** 最近一次检查是自动的；已经提示过的新版本（见 [announce]） */
     @Volatile private var lastWasAuto = false
@@ -278,13 +313,26 @@ class Updater(context: Context, private val settings: SettingsStore) {
     /** 能自己装新版本：发布版（调试版的包名多了 .debug，发布的 APK 是另一个应用） */
     val canInstall: Boolean get() = app.packageName == RELEASE_PACKAGE
 
-    /** 打开 Airhand 时调用：打开了自动检查、离上次自动检查超过 6 小时才检查 */
-    fun autoCheck() {
-        if (!enabled || !settings.value.checkUpdates) return
-        val now = SystemClock.elapsedRealtime()
-        if (lastAuto != 0L && now - lastAuto < AUTO_EVERY_MS) return
-        lastAuto = now
-        check(manual = false, auto = true)
+    fun setForeground(active: Boolean) {
+        foreground = active
+        scheduleCheck()
+    }
+
+    fun autoCheckChanged() {
+        schedule.reset()
+        _lastCheck.value = _lastCheck.value?.copy(retryAt = null)
+        scheduleCheck()
+    }
+
+    private fun scheduleCheck() {
+        timer?.cancel()
+        timer = null
+        if (!enabled || !foreground || !settings.value.checkUpdates || _state.value == UpdateState.Checking) return
+        timer = scope.launch(Dispatchers.Main) {
+            delay((schedule.due - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
+            timer = null
+            if (foreground && settings.value.checkUpdates && !_state.value.busy) check(manual = false)
+        }
     }
 
     /**
@@ -296,39 +344,51 @@ class Updater(context: Context, private val settings: SettingsStore) {
         return true
     }
 
-    /**
-     * 检查。`manual`：用户点的，失败了要说（不是的话失败了不打扰，之前的结果留着）；
-     * `auto`：定时的自动检查，找到了新版本首页提示一次（[announce]）
-     */
-    fun check(manual: Boolean = true, auto: Boolean = false) {
+    /** 自动检查发现新版本时，首页提示一次（[announce]）。 */
+    fun check(manual: Boolean = true) {
         val repo = REPO ?: return
         if (_state.value.busy) return
+        timer?.cancel()
+        timer = null
+        if (manual) schedule.reset()
+        _lastCheck.value = _lastCheck.value?.copy(retryAt = null)
         val before = _state.value
         val config = settings.value
         val channel = config.updateChannel
         val proxy = if (supportsProxy) config.updateProxy else ""
-        lastWasAuto = auto
+        lastWasAuto = !manual
         _state.value = UpdateState.Checking
         // 状态切换和设置修改都在主线程上，切换来源取消检查后，旧请求的结果（包括错误）不会再发布。
         job = scope.launch(Dispatchers.Main.immediate) {
-            try {
+            var success = false
+            var transient = false
+            val next = try {
                 val found = withContext(Dispatchers.IO) { findUpdate(repo, channel, proxy) }
                 Log.i(TAG, if (found != null) "version ${found.version} is available" else "Airhand is up to date (${channel.id})")
-                _state.value = if (found != null) UpdateState.Available(found) else UpdateState.UpToDate
+                success = true
+                if (found != null) UpdateState.Available(found) else UpdateState.UpToDate
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 ensureActive()
                 // 网络错误（IOException）、GitHub 的回答不对（JSONException）……都不能让应用崩溃
                 Log.w(TAG, "checking for updates failed: $e")
-                if (e is InvalidManifest) {
-                    _state.value = UpdateState.Failed(UpdateProblem.Manifest, null)
-                    return@launch
+                transient = transientUpdateError(e)
+                when {
+                    e is InvalidManifest -> UpdateState.Failed(UpdateProblem.Manifest, null)
+                    !manual && before is UpdateState.Available -> before
+                    else -> {
+                        val detail = if (e is IOException) describe(e) else "unexpected answer from GitHub"
+                        UpdateState.Failed(UpdateProblem.Network(detail), null)
+                    }
                 }
-                val detail = if (e is IOException) describe(e) else "unexpected answer from GitHub"
-                val keep = !manual && (before is UpdateState.Available || before == UpdateState.UpToDate)
-                _state.value = if (keep) before else UpdateState.Failed(UpdateProblem.Network(detail), null)
             }
+            ensureActive()
+            val at = System.currentTimeMillis()
+            val retry = schedule.completed(SystemClock.elapsedRealtime(), transient && settings.value.checkUpdates)
+            _lastCheck.value = LastUpdateCheck(at, success, retry?.let { at + it })
+            _state.value = next
+            scheduleCheck()
         }
     }
 
@@ -337,6 +397,9 @@ class Updater(context: Context, private val settings: SettingsStore) {
         val old = _state.value
         if (old is UpdateState.Downloading || old is UpdateState.Installing) return
         if (old is UpdateState.Checking) job?.cancel()
+        timer?.cancel()
+        schedule.reset()
+        _lastCheck.value = null
         _state.value = UpdateState.Idle
         if (old != UpdateState.Idle || settings.value.checkUpdates) check()
     }
@@ -358,6 +421,9 @@ class Updater(context: Context, private val settings: SettingsStore) {
             return
         }
         _state.value = UpdateState.Downloading(release, 0, release.size)
+        _lastCheck.value = _lastCheck.value?.copy(retryAt = null)
+        schedule.completed(SystemClock.elapsedRealtime(), transientFailure = false)
+        scheduleCheck()
         job = scope.launch {
             val file = try {
                 download(release)
@@ -424,7 +490,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
 
     private fun HttpURLConnection.text(limit: Int): String {
         val code = responseCode
-        if (code !in 200..299) throw HttpError(code)
+        if (code !in 200..299) throw UpdateHttpError(code)
         return inputStream.use { s ->
             val bytes = s.readNBytesCompat(limit + 1)
             if (bytes.size > limit) throw IOException("answer too large")
@@ -437,7 +503,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
             val c = open(url, if (api) "application/vnd.github+json" else null, trusted = true)
             try {
                 c.text(if (api) 8 shl 20 else 64 shl 10)
-            } catch (e: HttpError) {
+            } catch (e: UpdateHttpError) {
                 if (e.code != 404) throw e
                 if (!api) throw InvalidManifest()
                 if (channel == UpdateChannel.STABLE) "{}" else throw e
@@ -463,7 +529,7 @@ class Updater(context: Context, private val settings: SettingsStore) {
         val c = open(r.url)
         try {
             val code = c.responseCode
-            if (code !in 200..299) throw HttpError(code)
+            if (code !in 200..299) throw UpdateHttpError(code)
             val total = c.contentLengthLong.takeIf { it > 0 } ?: r.size
             if (total > MAX_SIZE) throw Corrupt()
             val md = MessageDigest.getInstance("SHA-256")
@@ -559,14 +625,10 @@ class Updater(context: Context, private val settings: SettingsStore) {
         }
     }
 
-    private class HttpError(val code: Int) : IOException(
-        if (code == 403 || code == 429) "request refused (HTTP $code, rate limited?), try again later" else "HTTP $code",
-    )
-
     private class Corrupt : IOException("checksum mismatch")
 
     private fun describe(e: IOException): String = when (e) {
-        is HttpError -> e.message ?: "HTTP ${e.code}"
+        is UpdateHttpError -> e.message ?: "HTTP ${e.code}"
         is FileNotFoundException -> "not found"
         else -> e.message ?: e.toString()
     }
@@ -578,7 +640,6 @@ class Updater(context: Context, private val settings: SettingsStore) {
         const val RELEASE_PACKAGE = "app.airhand.android"
 
         const val ACTION_INSTALL_RESULT = "app.airhand.android.UPDATE_INSTALLED"
-        private const val AUTO_EVERY_MS = 6 * 3600 * 1000L
 
         /** APK 不会有这么大：超过了就不是它 */
         internal const val MAX_SIZE = 512L shl 20

@@ -6,6 +6,7 @@ import { api, toProblem } from "./api";
 import { decoderSupport } from "./codec";
 import type { AppInfo, Codec, HostState, Problem, QualitySettings, Relay, RoutePolicy, SavedDevice, ServerConfig, ServerState, SessionLink, UpdateStatus } from "./api";
 import type { ExtensionChoice, ResolutionDraft } from "./connection-form";
+import type { ConnectionReport } from "./connection-diagnostics";
 import { fmtCode, sameDevice } from "./devices";
 import { ENHANCE_LEVELS, type EnhanceLevel } from "./enhance";
 import { SCROLL_STYLES, type ScrollStyle } from "./scroll-style";
@@ -97,6 +98,7 @@ interface State {
   devicesSaved: boolean;
   devicesSaveFailed: boolean;
   confirm: Confirm;
+  connectionReport: ConnectionReport | null;
   /** 第一项是主服务器。选择只影响主页，不改变任何已打开的会话；共用一台时也是被控服务器。 */
   servers: RelayState[];
   selectedServer: string;
@@ -241,6 +243,7 @@ let state: State = {
   devicesSaved: false,
   devicesSaveFailed: false,
   confirm: null,
+  connectionReport: null,
   servers: [{ ...idleRelay({ server: "", name: "", fingerprint: "" }), link: api }],
   selectedServer: "",
   hostServer: "",
@@ -569,6 +572,7 @@ export const store = {
   },
 
   setConfirm: (confirm: Confirm) => set({ confirm }),
+  setConnectionReport: (connectionReport: ConnectionReport | null) => set({ connectionReport }),
 };
 
 export function useStore<T>(select: (s: State) => T): T {

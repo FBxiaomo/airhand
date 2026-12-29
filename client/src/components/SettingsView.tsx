@@ -46,6 +46,7 @@ import { Row } from "./SettingsRow";
 import "./ServerEditor.css";
 import { ToolbarPositionPicker } from "./SessionToolbar";
 import { RoutePreference } from "./Route";
+import { ConnectionDiagnosticsButton } from "./ConnectionDiagnostics";
 import { WallpaperPicker } from "./Wallpaper";
 import { GlassSelect, LiquidChoices, useGlassNav } from "./LiquidGlass";
 
@@ -877,6 +878,11 @@ function ServerPage() {
       <Group foot={t("route.apply")}>
         <RoutePreference />
       </Group>
+      <Group>
+        <Row title={t("diagnostics.title")}>
+          <ConnectionDiagnosticsButton preview />
+        </Row>
+      </Group>
     </>
   );
 }
@@ -1214,7 +1220,11 @@ function UpdateProxy({ value, disabled }: { value: string; disabled: boolean }) 
  */
 function UpdatesPage({ u }: { u: UpdateStatus }) {
   const t = useT();
+  const lang = useLang();
   const updates = api.updates!;
+  const formatTime = (at: number) => new Date(at).toLocaleString(lang === "zh" ? "zh-CN" : "en", {
+    dateStyle: "short", timeStyle: "short",
+  });
   const release = "release" in u ? u.release : null;
   const pct = u.state === "downloading" && u.total > 0 ? Math.min(100, Math.floor((u.received * 100) / u.total)) : 0;
   const showRestartHint = u.canInstall && (u.state === "available" || (u.state === "failed" && release));
@@ -1234,6 +1244,15 @@ function UpdatesPage({ u }: { u: UpdateStatus }) {
             </div>
             <UpdateButton u={u} />
           </div>
+          {u.lastCheck && (
+            <div className="row-desc" role="status">
+              {t(u.lastCheck.success ? "update.lastSuccess" : "update.lastFailure", { time: formatTime(u.lastCheck.at) })}
+              {u.lastCheck.retryAt != null && <> · {t("update.nextRetry", { time: formatTime(u.lastCheck.retryAt) })}</>}
+            </div>
+          )}
+          {release && !installing && u.lastCheck?.success === false && (
+            <button className="text-btn left" onClick={() => void updates.check()}>{t("update.check")}</button>
+          )}
           {u.state === "downloading" && (
             <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
               <div style={{ width: `${pct}%` }} />
@@ -1345,6 +1364,7 @@ function AboutPage() {
           <div className="about-name">Motide</div>
           <div className="row-desc">{t("about.tagline")}</div>
           <div className="row-desc">{t(web ? "about.web" : "about.desktop", { version: app?.version ?? "—" })}</div>
+          {app?.buildCommit && <div className="row-desc">{t("about.commit", { commit: app.buildCommit })}</div>}
         </div>
       </div>
 

@@ -1,8 +1,8 @@
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useRef, useState } from "react";
 import type { RoutePolicy, RouteStats } from "../lib/api";
 import { useT } from "../lib/i18n";
 import { store, useStore } from "../lib/store";
-import { IconCheck, IconChevron, IconLink, IconServer, IconSettings } from "./Icons";
+import { IconCheck, IconChevron, IconInfo, IconLink, IconServer, IconSettings } from "./Icons";
 import { Popover } from "./Popover";
 
 const POLICIES: RoutePolicy[] = ["auto", "preferDirect", "relayOnly"];
@@ -39,14 +39,16 @@ function latency(ms: number | null) {
 }
 
 /** 当前媒体路径和选路偏好分开显示。单独窗口里只读诊断，不把用户切回主窗口。 */
-export function RouteIndicator({ route, direct, target, popout = false }: {
+export function RouteIndicator({ route, direct, target, popout = false, onReport }: {
   route?: RouteStats;
   direct: boolean;
   target: { focus(): void };
   popout?: boolean;
+  onReport?: () => void;
 }) {
   const t = useT();
   const id = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
   const close = useCallback(() => {
     setOpen(false);
@@ -56,7 +58,7 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
   const label = t(direct ? "session.direct" : "session.relayed");
   return (
     <div className="menu-anchor route-anchor">
-      <button type="button" className={`route-button ${direct ? "direct" : ""}`} aria-expanded={open}
+      <button ref={trigger} type="button" className={`route-button ${direct ? "direct" : ""}`} aria-expanded={open}
         aria-controls={open ? id : undefined} aria-label={`${label} · ${t("route.title")}`} title={t("route.title")}
         onClick={() => setOpen(!open)}>
         <Icon size={14} /><span>{label}</span><IconChevron size={12} />
@@ -89,6 +91,15 @@ export function RouteIndicator({ route, direct, target, popout = false }: {
                 </dl>
                 <p className="route-note">{t("session.pathTitle")}</p>
               </>
+            )}
+            {onReport && (
+              <button type="button" className="route-settings" aria-haspopup="dialog" onClick={() => {
+                trigger.current?.focus();
+                setOpen(false);
+                onReport();
+              }}>
+                <IconInfo size={15} />{t("diagnostics.title")}
+              </button>
             )}
             {!popout && (
               <button type="button" className="route-settings" onClick={() => {
