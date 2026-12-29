@@ -192,11 +192,11 @@ fun PhoneSession(
     val touch = hello?.touch == true
     val actions = if (access.viewOnly) emptyList() else hello?.actions ?: emptyList()
 
-    // Only an extension session with an explicitly touch-capable Windows host defaults to real tablet input.
-    // A legacy host still uses the older mouse/trackpad behavior and never receives unsupported touch events.
+    // Only a supported extension session overrides the user's default input preference.
     val tablet = session.mode == RemoteSession.Mode.EXTENSION
-    val nativeTablet = isNativeTablet(tablet, os, touch)
-    var mode by remember(session, os, nativeTablet) { mutableStateOf(initialMode(settings.touchMode, os, nativeTablet)) }
+    val nativeTablet = isNativeTablet(os, touch)
+    val nativeExtension = tablet && nativeTablet
+    var mode by remember(session, os, nativeExtension) { mutableStateOf(initialMode(settings.touchMode, os, nativeExtension)) }
     var menu by remember { mutableStateOf(false) }
     var menuAtEnd by rememberSaveable { mutableStateOf(true) }
     // 键盘换成了快捷键面板（控制电脑时）；关了键盘再打开是系统键盘
@@ -239,7 +239,8 @@ fun PhoneSession(
     val games by app.games.flow.collectAsState()
     val gameLayout = games.layoutFor(session.deviceId)
     val controlComputer = !access.viewOnly && os != OsKind.ANDROID && os != OsKind.IOS
-    val gameOn = controlComputer && games.isOn(session.deviceId) && gameLayout != null
+    // 游戏映射会抢占触点；切到平板模式只暂停映射，不改已保存的方案。
+    val gameOn = !nativeTabletInput && controlComputer && games.isOn(session.deviceId) && gameLayout != null
     val mouse = games.mouseFor(session.deviceId)
     var editor by remember { mutableStateOf<LayoutEditor?>(null) }
     LaunchedEffect(editor) { view.editor = editor }
@@ -272,8 +273,8 @@ fun PhoneSession(
     }
     // 相对移动按对方屏幕的像素换算
     val selectedDisplay = displays.firstOrNull { it.index == currentDisplay }
-    LaunchedEffect(session, selectedDisplay, currentDisplay, extension) {
-        if (tablet) view.cancelPointerSequence()
+    LaunchedEffect(session, selectedDisplay, currentDisplay, extension, nativeTablet) {
+        if (tablet || nativeTablet) view.cancelPointerSequence()
         selectedDisplay?.let { view.setRemoteSize(it.width, it.height) }
     }
     LaunchedEffect(session, gm, access.viewOnly, compact) {
@@ -505,15 +506,21 @@ fun PhoneSession(
                     onSendCombo = { kb.chord(it); close() },
                     onSendAction = { session.system(it); close() },
                 )
-                SessionPage.GAME -> GamePage(
-                    session.deviceId,
-                    onEdit = { layout ->
-                        close()
-                        app.games.setDevice(session.deviceId, on = true, layout = layout.id)
-                        editor = view.newEditor(layout)
-                    },
-                    onClose = close,
-                )
+                SessionPage.GAME -> if (nativeTabletInput) {
+                    MenuRow(stringResource(R.string.mode_trackpad), stringResource(R.string.tablet_touch_game_hint)) {
+                        mode = UiMode.TRACKPAD
+                    }
+                } else {
+                    GamePage(
+                        session.deviceId,
+                        onEdit = { layout ->
+                            close()
+                            app.games.setDevice(session.deviceId, on = true, layout = layout.id)
+                            editor = view.newEditor(layout)
+                        },
+                        onClose = close,
+                    )
+                }
                 SessionPage.GAMEPADS -> GamepadSection(session, os)
                 SessionPage.NAVIGATION -> ToggleRow(
                     title = stringResource(R.string.nav_keys),
@@ -709,7 +716,8 @@ private fun QuickControls(
             ModeCard(Icons.Outlined.Mouse, stringResource(R.string.mode_trackpad), trackpadHint, mode == UiMode.TRACKPAD, cell) {
                 onMode(UiMode.TRACKPAD)
             }
-            ModeCard(Icons.Outlined.TouchApp, stringResource(R.string.mode_touch), touchHint, mode == UiMode.TOUCH, cell) {
+            val touchTitle = stringResource(if (nativeTablet) R.string.mode_tablet else R.string.mode_touch)
+            ModeCard(Icons.Outlined.TouchApp, touchTitle, touchHint, mode == UiMode.TOUCH, cell) {
                 onMode(UiMode.TOUCH)
             }
         }
@@ -1521,7 +1529,7 @@ private fun GestureTips(mode: Gestures.Mode, nativeTablet: Boolean, onDone: () -
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 20.dp)) {
                 Text(
                     stringResource(
-                        if (nativeTablet) R.string.extension_mode else when (mode) {
+                        if (nativeTablet) R.string.mode_tablet else when (mode) {
                             Gestures.Mode.TRACKPAD -> R.string.tips_trackpad
                             Gestures.Mode.TOUCH -> R.string.tips_touch
                             Gestures.Mode.PASSTHROUGH, Gestures.Mode.MULTITOUCH -> R.string.tips_passthrough

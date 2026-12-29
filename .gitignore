@@ -21,3 +21,8 @@ web/.env
 # （写成 /data/ 只匹配根目录这一个；android 里有个同名的 data 包，不能用不带斜杠开头的 data/）
 /data/
 /web/data/
+
+# 本地工程工作流 QA 虚拟环境、缓存与测试证据产物（不入库，截图留存按工具包默认 7 天）
+/qa/.venv/
+/qa/__pycache__/
+/qa-out/
