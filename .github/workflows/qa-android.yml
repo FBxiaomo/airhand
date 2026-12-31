@@ -76,7 +76,17 @@ jobs:
           [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
           adb -s emulator-5554 shell cmd connectivity airplane-mode enable
           adb -s emulator-5554 shell svc wifi disable
-          adb -s emulator-5554 shell svc data disable
+          # sys.boot_completed can precede registration of the phone service.
+          # Fail closed if data cannot be disabled on this disposable emulator.
+          for attempt in {1..30}; do
+            if adb -s emulator-5554 shell svc data disable; then break; fi
+            if (( attempt == 30 )); then
+              echo "::error::Could not disable mobile data within the startup window"
+              exit 1
+            fi
+            kill -0 "$pid"
+            sleep 2
+          done
           adb -s emulator-5554 shell settings put system screen_off_timeout 1800000
           adb -s emulator-5554 shell wm size "$QA_SIZE"
           adb -s emulator-5554 shell wm density "$QA_DENSITY"
