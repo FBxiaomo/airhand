@@ -9,4 +9,14 @@
     <string name="session_keyboard_service_off">Shortcut service not connected · Set up</string>
     <string name="session_gamepad_devices">Detected local gamepads: %1$d</string>
     <string name="session_confirm_lock">The remote device will be locked. You may need to unlock it before you can control it again.</string>
+    <string name="session_play_system_audio">Play remote system audio</string>
+    <string name="session_play_system_hint">Listen on this phone. This excludes the remote microphone.</string>
+    <string name="session_mute_speakers">Mute remote speakers</string>
+    <string name="session_audio_problem">Audio issue</string>
+    <string name="session_audio_retry">Retry playback</string>
+    <string name="session_access_pending">Waiting for the remote device to confirm…</string>
+    <string name="session_view_stops_transfer">Switching to view only stops the current file transfer.</string>
+    <string name="session_pip_stops_transfer">Entering picture-in-picture stops the current file transfer. Completed files stay saved.</string>
+    <string name="session_pip_continue">Stop transfer and continue</string>
+    <string name="session_quality_scope">Requesting %1$s. Codec preferences are saved automatically. Other quality changes apply to this session until you save them.</string>
 </resources>

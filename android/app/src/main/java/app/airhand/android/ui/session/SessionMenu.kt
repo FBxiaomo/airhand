@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,9 +52,11 @@ import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.VideoSettings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -83,6 +86,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -251,12 +255,17 @@ internal fun SessionMenu(
     val groups = sessionPages(if (access.viewOnly) RemoteSession.Mode.VIEW_ONLY else session.mode, os, displays.size, pads != null, virtual != null || privacy != null || extension != null)
     var selected by remember(initialTab) { mutableStateOf(initialTab) }
     val lastPage = remember { mutableStateMapOf<SessionTab, SessionPage>() }
-    val tab = selected.takeIf { it in groups } ?: SessionTab.QUICK
+    // Help is a temporary detour. Keep the active tab, subpage and scroll position.
+    val hasHelp = SessionTab.HELP in groups
+    var showHelp by remember(hasHelp) { mutableStateOf(false) }
+    val tab = if (showHelp) SessionTab.HELP else selected.takeIf { it in groups } ?: SessionTab.QUICK
     val pages = groups.getValue(tab)
     val page = lastPage[tab]?.takeIf { it in pages } ?: pages.first()
 
     GlassSidePanel(onDismiss, atEnd) { compact ->
-        BackHandler(enabled = tab != SessionTab.QUICK) { selected = SessionTab.QUICK }
+        BackHandler(enabled = tab != SessionTab.QUICK) {
+            if (showHelp) showHelp = false else selected = SessionTab.QUICK
+        }
         val right = atEnd == (LocalLayoutDirection.current == LayoutDirection.Ltr)
         val dismiss by rememberUpdatedState(onDismiss)
         val rail = @Composable {
@@ -278,9 +287,17 @@ internal fun SessionMenu(
                     verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 6.dp, Alignment.CenterVertically),
                 ) {
                     for (item in groups.keys) {
-                        val marked = (item == SessionTab.GAME && gameOn) || (item == SessionTab.INPUT && mouseLock) ||
-                            (item == SessionTab.FILES && transfer.busy)
-                        RailTab(item, item == tab, marked, compact) { selected = item }
+                        if (item == SessionTab.HELP) continue
+                        val marker = when {
+                            item == SessionTab.GAME && gameOn -> R.string.game_show
+                            item == SessionTab.INPUT && mouseLock -> R.string.menu_mouse_lock_on
+                            item == SessionTab.FILES && transfer.busy -> R.string.transfer_center_running
+                            else -> null
+                        }
+                        RailTab(item, item == tab, marker, compact) {
+                            showHelp = false
+                            selected = item
+                        }
                     }
                 }
             }
@@ -301,12 +318,24 @@ internal fun SessionMenu(
                         }
                     }
                 }
-                // Never put the exit action behind a long scroll, nor on the remote video itself.
-                androidx.compose.material3.HorizontalDivider()
-                androidx.compose.material3.TextButton(
-                    onClick = onDisconnect, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error)
+                    if (hasHelp) {
+                        TextButton(onClick = { showHelp = !showHelp }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            if (!compact && LocalDensity.current.fontScale <= 1.2f) {
+                                Icon(SessionTab.HELP.icon, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(stringResource(if (showHelp) R.string.back else R.string.menu_gestures), textAlign = TextAlign.Center)
+                        }
+                    }
+                    TextButton(onClick = onDisconnect, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                    }
                 }
             }
             if (atEnd) rail()
@@ -315,22 +344,24 @@ internal fun SessionMenu(
 }
 
 @Composable
-private fun RailTab(tab: SessionTab, selected: Boolean, marked: Boolean, compact: Boolean, onClick: () -> Unit) {
+private fun RailTab(tab: SessionTab, selected: Boolean, marker: Int?, compact: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     val highlight = if (selected) Modifier
         .background(Brush.linearGradient(listOf(Brand.c1.copy(alpha = 0.6f), Brand.c2.copy(alpha = 0.52f), Brand.c3.copy(alpha = 0.28f))))
         .border(1.dp, Color.White.copy(alpha = 0.22f), shape) else Modifier
     val tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+    val status = marker?.let { stringResource(it) }
     Column(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).then(highlight)
             .selectable(selected, role = Role.Tab, onClick = onClick)
+            .semantics { if (status != null) stateDescription = status }
             .padding(vertical = if (compact) 3.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp),
     ) {
         Box {
             Icon(tab.icon, null, Modifier.size(if (compact) 18.dp else 22.dp), tint = tint)
-            if (marked) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(Brand.good, CircleShape))
+            if (status != null) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(Brand.good, CircleShape))
         }
         Text(stringResource(tab.title), color = tint, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
     }
@@ -414,7 +445,8 @@ internal fun GlassSidePanel(
             ) {
                 MaterialTheme(colorScheme = colors) {
                     CompositionLocalProvider(LocalContentColor provides colors.onSurface, LocalPanelAtEnd provides atEnd) {
-                        content(height < 320.dp)
+                        // Five 48 dp targets plus close, with room for labels and gaps.
+                        content(height < 344.dp || density.fontScale > 1.15f)
                     }
                 }
             }

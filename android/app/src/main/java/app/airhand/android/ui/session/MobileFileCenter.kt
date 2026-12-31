@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -29,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.airhand.android.AirhandApp
@@ -36,6 +38,7 @@ import app.airhand.android.R
 import app.airhand.android.ui.SessionControlMetrics
 import app.airhand.android.controller.MobileFileTransfers
 import app.airhand.android.controller.ReceiveState
+import app.airhand.android.controller.ReceiveTask
 import app.airhand.android.controller.RemoteSession
 import app.airhand.android.core.ClipFiles
 import app.airhand.android.core.ExtensionState
@@ -76,6 +79,30 @@ internal fun ActiveFileTransfer(session: RemoteSession, onOpen: () -> Unit, modi
             val bar = Modifier.fillMaxWidth().padding(vertical = 6.dp)
             if (current == null || transfer.cancelling) LinearProgressIndicator(modifier = bar)
             else LinearProgressIndicator(progress = { current.progress }, modifier = bar)
+        }
+    }
+}
+
+private const val TASK_PAGE_SIZE = 5
+
+/** Keep receipt pages stable while progress changes. Pin the running item even on another page. */
+internal fun receiveTaskPage(tasks: List<ReceiveTask>, page: Int): List<ReceiveTask> {
+    if (tasks.isEmpty()) return emptyList()
+    val start = page.coerceIn(0, tasks.lastIndex / TASK_PAGE_SIZE) * TASK_PAGE_SIZE
+    val slice = tasks.subList(start, minOf(start + TASK_PAGE_SIZE, tasks.size))
+    val running = tasks.firstOrNull { it.state == ReceiveState.RUNNING } ?: return slice
+    return listOf(running) + slice.filterNot { it === running }
+}
+
+@Composable
+private fun PageButtons(page: Int, last: Int, enabled: Boolean = true, onPage: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+        TextButton(enabled = enabled && page > 0, onClick = { onPage(page - 1) }) {
+            Text(stringResource(R.string.transfer_center_prev))
+        }
+        Text("${page + 1}/${last + 1}", style = MaterialTheme.typography.labelLarge)
+        TextButton(enabled = enabled && page < last, onClick = { onPage(page + 1) }) {
+            Text(stringResource(R.string.transfer_center_next))
         }
     }
 }
@@ -136,7 +163,8 @@ internal fun MobileFileCenter(session: RemoteSession) {
             loading = false
         }
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = SessionControlMetrics.inset, end = SessionControlMetrics.inset, top = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.transfer_center_title), style = MaterialTheme.typography.titleMedium)
         if (transfer.busy || transfer.rows.isNotEmpty() || transfer.planFailed || transfer.interrupted) {
             HorizontalDivider()
@@ -164,9 +192,12 @@ internal fun MobileFileCenter(session: RemoteSession) {
             }
             val savedCount = tasks.count { it.state == ReceiveState.SAVED }
             if (tasks.isNotEmpty()) Text(stringResource(R.string.transfer_center_summary, savedCount, tasks.size))
-            // Bound composition for very large directory trees. All tasks still run sequentially.
-            for (task in tasks.filter { it.state != ReceiveState.SAVED }.take(20) +
-                tasks.filter { it.state == ReceiveState.SAVED }.takeLast(10)) {
+            var receiptPage by remember(transfer.offer) { mutableIntStateOf(0) }
+            val lastReceiptPage = tasks.lastIndex.coerceAtLeast(0) / TASK_PAGE_SIZE
+            if (lastReceiptPage > 0) {
+                PageButtons(receiptPage.coerceAtMost(lastReceiptPage), lastReceiptPage) { receiptPage = it }
+            }
+            for (task in receiveTaskPage(tasks, receiptPage)) {
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Text(task.entry.path.joinToString("/"), maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(stringResource(when (task.state) {
@@ -187,8 +218,6 @@ internal fun MobileFileCenter(session: RemoteSession) {
                 }
             }
         }
-        Text(stringResource(R.string.transfer_center_description), style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(modifier = Modifier.fillMaxWidth().heightIn(min = SessionControlMetrics.height),
             shape = SessionControlMetrics.shape, onClick = picker.onClick, enabled = eligible && picker.enabled) {
             Text(stringResource(R.string.clipboard_files_send))
@@ -200,11 +229,11 @@ internal fun MobileFileCenter(session: RemoteSession) {
                 color = if (it == R.string.transfer_center_offer_ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error)
         }
         HorizontalDivider()
-        Text(stringResource(R.string.transfer_center_received), style = MaterialTheme.typography.titleSmall)
+        if (eligible) Text(stringResource(R.string.transfer_center_received), style = MaterialTheme.typography.titleSmall)
         val current = offer
         if (current == null) {
-            Text(stringResource(if (eligible) R.string.transfer_center_wait_offer else R.string.clipboard_files_unavailable),
-                style = MaterialTheme.typography.bodySmall)
+            if (eligible) Text(stringResource(R.string.transfer_center_wait_offer),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             if (folders.isNotEmpty()) {
                 TextButton(onClick = { folders = folders.dropLast(1) }, enabled = !transfer.busy && !loading) {
@@ -220,20 +249,28 @@ internal fun MobileFileCenter(session: RemoteSession) {
                 TextButton(onClick = { refresh++ }) { Text(stringResource(R.string.transfer_center_retry)) }
             } else {
                 if (listing.isEmpty()) Text(stringResource(R.string.transfer_center_empty))
-                val pageSize = 40
+                val pageSize = 10
                 val maxPage = ((listing.size - 1).coerceAtLeast(0)) / pageSize
                 for (entry in listing.drop(page.coerceAtMost(maxPage) * pageSize).take(pageSize)) {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = entry in selected,
-                            onCheckedChange = { on -> selected = if (on) selected + entry else selected - entry },
-                            enabled = entry.kind != "link" && !transfer.busy)
-                        Column(Modifier.weight(1f)) {
-                            Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            Text(when (entry.kind) {
-                                "dir" -> stringResource(R.string.transfer_center_folder)
-                                "link" -> stringResource(R.string.transfer_center_link)
-                                else -> Formatter.formatFileSize(context, entry.size)
-                            }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val selectable = entry.kind != "link" && !transfer.busy
+                        Row(
+                            Modifier.weight(1f).heightIn(min = SessionControlMetrics.height)
+                                .toggleable(entry in selected, enabled = selectable, role = Role.Checkbox) { on ->
+                                    selected = if (on) selected + entry else selected - entry
+                                },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Checkbox(checked = entry in selected, onCheckedChange = null, enabled = selectable)
+                            Column(Modifier.weight(1f)) {
+                                Text(entry.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(when (entry.kind) {
+                                    "dir" -> stringResource(R.string.transfer_center_folder)
+                                    "link" -> stringResource(R.string.transfer_center_link)
+                                    else -> Formatter.formatFileSize(context, entry.size)
+                                }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         if (entry.kind == "dir") {
                             TextButton(onClick = { folders = folders + entry }, enabled = !transfer.busy) {
@@ -243,15 +280,7 @@ internal fun MobileFileCenter(session: RemoteSession) {
                     }
                 }
                 if (maxPage > 0) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        TextButton(enabled = page > 0 && !transfer.busy, onClick = { page-- }) {
-                            Text(stringResource(R.string.transfer_center_prev))
-                        }
-                        Text("${page + 1}/${maxPage + 1}", Modifier.align(Alignment.CenterVertically))
-                        TextButton(enabled = page < maxPage && !transfer.busy, onClick = { page++ }) {
-                            Text(stringResource(R.string.transfer_center_next))
-                        }
-                    }
+                    PageButtons(page, maxPage, enabled = !transfer.busy) { page = it }
                 }
                 Button(modifier = Modifier.fillMaxWidth().heightIn(min = SessionControlMetrics.height),
                     shape = SessionControlMetrics.shape, enabled = selected.isNotEmpty() && !transfer.busy,
@@ -260,6 +289,7 @@ internal fun MobileFileCenter(session: RemoteSession) {
                 }
             }
         }
-
+        if (eligible) Text(stringResource(R.string.transfer_center_description), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

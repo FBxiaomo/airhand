@@ -1,13 +1,44 @@
 package app.airhand.android.ui.session
 
 import app.airhand.android.controller.RemoteSession.Mode
+import app.airhand.android.controller.ReceiveState
+import app.airhand.android.controller.ReceiveTask
+import app.airhand.android.core.ClipFiles.Entry
 import app.airhand.android.core.OsKind
+import app.airhand.android.ui.sessionChoiceColumns
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionMenuTest {
+    @Test
+    fun balanceQualityAndCodecChoicesWithoutShrinkingLabels() {
+        assertEquals(5, sessionChoiceColumns(5, 5))
+        assertEquals(3, sessionChoiceColumns(5, 4))
+        assertEquals(2, sessionChoiceColumns(4, 3))
+        assertEquals(1, sessionChoiceColumns(3, 0))
+    }
+
+    @Test
+    fun activeFileRemainsVisibleBeyondTwentyFailuresAndAllReceiptsAreReachable() {
+        val tasks = (0..42).map { index ->
+            val state = when {
+                index < 20 -> ReceiveState.FAILED
+                index == 20 -> ReceiveState.RUNNING
+                else -> ReceiveState.QUEUED
+            }
+            ReceiveTask(Entry(listOf("file-$index.txt"), "file", 8, 0), state)
+        }
+        val pages = (0..8).map { receiveTaskPage(tasks, it) }
+        assertTrue(pages.all { it.first() == tasks[20] && it.count { row -> row == tasks[20] } == 1 })
+        assertEquals(tasks.toSet(), pages.flatten().toSet())
+        assertEquals(pages.last(), receiveTaskPage(tasks, 50))
+        assertTrue(receiveTaskPage(emptyList(), 0).isEmpty())
+        val saved = tasks.map { it.copy(state = ReceiveState.SAVED) }
+        assertEquals(saved, (0..8).flatMap { receiveTaskPage(saved, it) })
+    }
+
     @Test
     fun viewerHasNoInputTabsEvenIfHostSupportsGamepads() {
         val tabs = sessionPages(Mode.VIEW_ONLY, OsKind.WINDOWS, displays = 2, gamepads = true)

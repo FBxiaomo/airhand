@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -35,6 +36,7 @@ internal fun SessionControlCell(
     label: String, modifier: Modifier = Modifier, selected: Boolean = false,
     enabled: Boolean = true, role: Role = Role.Button, icon: ImageVector? = null,
     tier: QuickCellTier = QuickCellTier.CHOICE, detail: String? = null,
+    inlineIcon: Boolean = false,
     onClick: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -55,10 +57,16 @@ internal fun SessionControlCell(
         .then(if (selected) Modifier.border(1.dp, colors.primary.copy(alpha = 0.65f), SessionControlMetrics.shape) else Modifier)
         .then(behavior)
     when (tier) {
-        QuickCellTier.TOOL -> Column(shell.padding(horizontal = 6.dp, vertical = 5.dp),
+        QuickCellTier.TOOL -> if (inlineIcon) {
+            Row(shell.padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = foreground)
+                Text(label, style = MaterialTheme.typography.labelLarge, color = foreground)
+            }
+        } else Column(shell.padding(horizontal = 6.dp, vertical = 5.dp),
             horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically)) {
-            if (icon != null) Icon(icon, null, Modifier.size(19.dp), tint = foreground)
-            Text(label, style = MaterialTheme.typography.labelMedium, color = foreground, textAlign = TextAlign.Center)
+            if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = foreground)
+            Text(label, style = MaterialTheme.typography.labelLarge, color = foreground, textAlign = TextAlign.Center)
         }
         QuickCellTier.MODE -> Row(shell.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -76,6 +84,13 @@ internal fun SessionControlCell(
     }
 }
 
+/** Keep all rows balanced when the last item alone would otherwise wrap. */
+internal fun sessionChoiceColumns(count: Int, available: Int): Int {
+    val capacity = available.coerceIn(1, count)
+    val rows = (count + capacity - 1) / capacity
+    return (count + rows - 1) / rows
+}
+
 @Composable
 internal fun <T> SessionChoiceGrid(
     choices: List<T>, selected: T?, label: @Composable (T) -> String,
@@ -84,16 +99,20 @@ internal fun <T> SessionChoiceGrid(
     if (choices.isEmpty()) return
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val gap = SessionControlMetrics.gap
-        val columns = ((maxWidth + gap) / (56.dp * LocalDensity.current.fontScale.coerceAtLeast(1f) + gap))
-            .toInt().coerceIn(1, choices.size)
+        val measurer = rememberTextMeasurer()
+        val style = MaterialTheme.typography.labelLarge
+        val labels = choices.map { label(it) }
+        val widest = labels.maxOf { measurer.measure(it, style).size.width }
+        val cellWidth = maxOf(56.dp, with(LocalDensity.current) { widest.toDp() } + 12.dp)
+        val columns = sessionChoiceColumns(choices.size, ((maxWidth + gap) / (cellWidth + gap)).toInt())
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(gap)) {
-            choices.chunked(columns).forEach { group ->
+            choices.indices.chunked(columns).forEach { group ->
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(gap)) {
-                    group.forEach { value ->
-                        SessionControlCell(label(value), Modifier.weight(1f).fillMaxHeight(), value == selected,
+                    group.forEach { index ->
+                        val value = choices[index]
+                        SessionControlCell(labels[index], Modifier.weight(1f).fillMaxHeight(), value == selected,
                             enabled(value), Role.RadioButton) { onSelect(value) }
                     }
-                    repeat(columns - group.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }

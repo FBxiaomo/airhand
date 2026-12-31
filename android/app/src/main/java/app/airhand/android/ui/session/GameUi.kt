@@ -130,26 +130,32 @@ fun GamePage(code: String, onEdit: (GameLayout) -> Unit, onClose: () -> Unit) {
     var deleting by remember { mutableStateOf<GameLayout?>(null) }
     var creating by remember { mutableStateOf(false) }
 
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clickable(enabled = current != null) { games.setDevice(code, on = !on, layout = current?.id) }
-            .padding(horizontal = 24.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.game_show), style = MaterialTheme.typography.bodyLarge)
-            Text(stringResource(R.string.game_show_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Spacer(Modifier.width(16.dp))
-        Switch(checked = on && current != null, enabled = current != null, onCheckedChange = { games.setDevice(code, on = it, layout = current?.id) })
-    }
+    ToggleRow(
+        title = stringResource(R.string.game_show),
+        desc = stringResource(R.string.game_show_desc),
+        checked = on && current != null,
+        enabled = current != null,
+        onChange = { games.setDevice(code, on = it, layout = current?.id) },
+    )
     Text(
         stringResource(R.string.game_layouts),
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 16.dp, bottom = 4.dp),
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
     )
+    FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        OutlinedButton(onClick = { creating = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.game_new))
+        }
+        Button(onClick = { current?.let(onEdit) }, enabled = current != null, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.game_edit))
+        }
+    }
+
     if (data.layouts.isEmpty()) {
         Text(
             stringResource(R.string.game_no_layouts),
@@ -173,19 +179,6 @@ fun GamePage(code: String, onEdit: (GameLayout) -> Unit, onClose: () -> Unit) {
             onDelete = { deleting = l },
         )
     }
-    FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        OutlinedButton(onClick = { creating = true }) {
-            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.game_new))
-        }
-        Button(onClick = { current?.let(onEdit) }, enabled = current != null) {
-            Icon(Icons.Outlined.Edit, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.game_edit))
-        }
-    }
-
     renaming?.let { l ->
         EditTextDialog(
             title = stringResource(R.string.game_rename),

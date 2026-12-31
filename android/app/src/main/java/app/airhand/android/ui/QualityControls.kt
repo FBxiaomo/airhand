@@ -159,7 +159,7 @@ internal fun QualityControls(
             }
         }
         Text(
-            if (inSession) stringResource(R.string.quality_live_hint, q.codec.label) else stringResource(R.string.quality_codec_hint),
+            if (inSession) stringResource(R.string.session_quality_scope, q.codec.label) else stringResource(R.string.quality_codec_hint),
             color = colors.onSurfaceVariant,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(bottom = 8.dp),

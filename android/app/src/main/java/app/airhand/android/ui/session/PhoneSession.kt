@@ -50,6 +50,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardHide
@@ -212,7 +215,9 @@ fun PhoneSession(
     LaunchedEffect(keyboardOpen.value) { if (!keyboardOpen.value) shortcutsOpen = false }
     var confirmExit by remember { mutableStateOf(false) }
     var dismissed by remember { mutableStateOf(setOf<String>()) }
-    // 防窥模式没能打开：菜单关着时也要让用户知道（关掉提示之后再失败一次时重新显示）
+    // 忽略提示只影响本次故障，状态变化后恢复提示。
+    LaunchedEffect(audioError) { dismissed = dismissed - "localAudio" }
+    LaunchedEffect(notices["audio"]) { dismissed = dismissed - "audio" }
     LaunchedEffect(privacy, privacyDetail) { dismissed = dismissed - PRIVACY_NOTICE }
     LaunchedEffect(failedDecoder) {
         if (failedDecoder == null) dismissed = dismissed.filterNot { it.startsWith("decoder:") }.toSet()
@@ -477,6 +482,7 @@ fun PhoneSession(
     }
 
     if (menu && !compact) {
+        val inputReady = frameReady && phase == RemoteSession.Phase.Live && !access.viewOnly && !access.pending
         val close = { menu = false }
         SessionMenu(session, os, menuAtEnd, gameOn, menuTab, onDismiss = close, onDisconnect = { close(); confirmExit = true }) { page ->
             when (page) {
@@ -493,8 +499,9 @@ fun PhoneSession(
                         }?.let { openPip ->
                             { close(); openPip() }
                         },
+                        inputReady = inputReady,
+                        navActions = if (settings.navKeys && inputReady) navActions else emptyList(),
                         extra = {
-                            if (settings.navKeys && navActions.isNotEmpty()) AndroidNavBar(navActions, session::system, Modifier)
                             messages.forEach { (key, text) ->
                                 Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
                                     NoticePill(text) { dismissed = dismissed + key }
@@ -514,11 +521,11 @@ fun PhoneSession(
                         if (privacy != null) Privacy(session, os)
                     }
                 }
-                SessionPage.CLIPBOARD -> ClipboardActions(session, onDone = close)
+                SessionPage.CLIPBOARD -> ClipboardActions(session, inputReady, onDone = close)
                 SessionPage.FILES -> MobileFileCenter(session)
                 SessionPage.MOUSE_TOUCH -> MouseTouchCategoryPage(session, os, settings, mouse, app::updateSettings)
                 SessionPage.KEYBOARD -> KeyboardCategoryPage(
-                    session, os, actions, settings, app::updateSettings,
+                    session, os, actions, settings, app::updateSettings, inputReady,
                     onSendCombo = { kb.chord(it); close() },
                     onSendAction = { session.system(it); close() },
                 )
@@ -698,6 +705,8 @@ private fun QuickControls(
     onRotate: () -> Unit,
     onKeyboard: () -> Unit,
     onPip: (() -> Unit)?,
+    inputReady: Boolean,
+    navActions: List<SystemAction>,
     extra: @Composable () -> Unit,
 ) {
     val audioOn by session.audioOn.collectAsState()
@@ -705,30 +714,44 @@ private fun QuickControls(
     val rotateFromLandscape = extension?.takeIf { it.canRotate }?.size?.landscape ?: landscape
     val access by session.access.collectAsState()
 
-    QuickQuality(session)
-    HorizontalDivider(Modifier.padding(start = SessionControlMetrics.inset, end = SessionControlMetrics.inset, bottom = 8.dp),
-        thickness = Dp.Hairline, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
-    QuickRow(minRowWidth = if (access.viewOnly) 154.dp else 224.dp) { cell ->
-        if (!access.viewOnly) Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell, onClick = onKeyboard)
+    val audioError by session.audioError.collectAsState()
+    val notices by session.notices.collectAsState()
+    val audioFailed = audioOn && (audioError != null || notices["audio"] != null)
+
+    Spacer(Modifier.height(SessionControlMetrics.inset))
+    QuickRow(minRowWidth = if (access.viewOnly) 154.dp else 224.dp) { cell, stacked ->
+        if (!access.viewOnly) {
+            Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell,
+                stacked = stacked, enabled = inputReady, onClick = onKeyboard)
+        }
         Action(
-            if (audioOn) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
-            stringResource(if (audioOn) R.string.menu_sound_on else R.string.menu_sound_off),
-            cell, active = audioOn,
-        ) { session.setAudio(!audioOn) }
+            when {
+                audioFailed -> Icons.Outlined.WarningAmber
+                audioOn -> Icons.AutoMirrored.Outlined.VolumeUp
+                else -> Icons.AutoMirrored.Outlined.VolumeOff
+            },
+            stringResource(when {
+                audioOn && audioError != null -> R.string.session_audio_retry
+                audioFailed -> R.string.session_audio_problem
+                audioOn -> R.string.menu_sound_on
+                else -> R.string.menu_sound_off
+            }),
+            cell, active = audioOn && !audioFailed, stacked = stacked,
+        ) { session.setAudio(!audioOn || audioError != null) }
         Action(if (rotateFromLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
             stringResource(if (rotateFromLandscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
-            cell, onClick = onRotate)
+            cell, stacked = stacked, onClick = onRotate)
     }
+    if (navActions.isNotEmpty()) AndroidNavBar(navActions, session::system, Modifier)
     if (!access.viewOnly) {
-        HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp),
-            thickness = Dp.Hairline, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+        Spacer(Modifier.height(SessionControlMetrics.gap))
         val trackpadHint = stringResource(R.string.mode_trackpad_short)
         val touchHint = stringResource(when {
             nativeTablet -> R.string.mode_touch_tablet_short
             session.os == OsKind.ANDROID -> R.string.mode_touch_phone_short
             else -> R.string.mode_touch_short
         })
-        QuickRow(minRowWidth = 180.dp, choices = true) { cell ->
+        QuickRow(minRowWidth = 204.dp, choices = true) { cell, _ ->
             ModeCard(Icons.Outlined.Mouse, stringResource(R.string.mode_trackpad), trackpadHint, mode == UiMode.TRACKPAD, cell) {
                 onMode(UiMode.TRACKPAD)
             }
@@ -746,14 +769,23 @@ private fun QuickControls(
             )
         }
     }
-    MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc), onClick = onFit)
+    Spacer(Modifier.height(4.dp))
+    QuickQuality(session)
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp))
+    val transfer by session.receiveQueue.state.collectAsState()
+    var confirmPip by remember(onPip != null) { mutableStateOf(false) }
     if (access.locked != null) {
         val colors = MaterialTheme.colorScheme
         ToggleRow(
             title = stringResource(R.string.view_only),
-            desc = stringResource(if (access.locked == true) R.string.view_only_locked else R.string.view_only_hint),
+            desc = stringResource(when {
+                access.pending -> R.string.session_access_pending
+                access.locked == true -> R.string.view_only_locked
+                transfer.busy && !access.viewOnly -> R.string.session_view_stops_transfer
+                else -> R.string.view_only_hint
+            }),
             checked = access.viewOnly,
-            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+            modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(if (access.viewOnly) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.075f)),
             enabled = access.locked == false && !access.pending,
@@ -762,7 +794,24 @@ private fun QuickControls(
             onChange = session::setViewOnly,
         )
     }
-    if (onPip != null) MenuRow(stringResource(R.string.session_pip), stringResource(R.string.session_pip_desc), onClick = onPip)
+    MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc),
+        icon = Icons.Outlined.AspectRatio, onClick = onFit)
+    if (onPip != null) {
+        MenuRow(stringResource(R.string.session_pip), stringResource(R.string.session_pip_desc),
+            icon = Icons.Outlined.PictureInPictureAlt) {
+            if (session.receiveQueue.state.value.busy) confirmPip = true else onPip()
+        }
+        if (confirmPip) ConfirmDialog(
+            title = stringResource(R.string.session_pip),
+            text = stringResource(R.string.session_pip_stops_transfer),
+            confirm = stringResource(R.string.session_pip_continue),
+            destructive = true,
+            onDismiss = { confirmPip = false },
+            onConfirm = { confirmPip = false; onPip() },
+        )
+    }
+    extra()
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp))
     val hostName by session.hostName.collectAsState()
     val safety by session.safety.collectAsState()
     val stats by session.stats.collectAsState()
@@ -777,7 +826,6 @@ private fun QuickControls(
         Text(description, Modifier.padding(horizontal = 16.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    extra()
 }
 
 @Composable
@@ -810,34 +858,55 @@ private fun AudioPage(session: RemoteSession) {
     val audioOn by session.audioOn.collectAsState()
     val hostMute by session.hostMute.collectAsState()
     val avSyncOn by session.avSyncOn.collectAsState()
-    ToggleRow(title = stringResource(R.string.play_audio), checked = audioOn, onChange = session::setAudio)
-    hostMute?.let {
-        ToggleRow(
-            title = stringResource(R.string.host_mute),
-            desc = stringResource(if (it.failed) R.string.host_mute_failed else R.string.host_mute_desc),
-            checked = it.on,
-            onChange = session::setHostMute,
-        )
+    val audioError by session.audioError.collectAsState()
+    val notices by session.notices.collectAsState()
+    val ctx = LocalContext.current
+    val failure = when {
+        !audioOn -> null
+        audioError != null -> stringResource(R.string.audio_playback_failed, audioError.orEmpty())
+        else -> notices["audio"]?.let { Messages.notice(ctx, it, session.os) }
+    }
+    ToggleRow(
+        title = stringResource(R.string.session_play_system_audio),
+        checked = audioOn,
+        desc = failure ?: stringResource(R.string.session_play_system_hint),
+        warning = failure != null,
+        onChange = session::setAudio,
+    )
+    if (audioOn && audioError != null) {
+        TextButton(onClick = { session.setAudio(true) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(stringResource(R.string.session_audio_retry))
+        }
     }
     ToggleRow(
         title = stringResource(R.string.av_sync),
         desc = stringResource(R.string.av_sync_desc),
         checked = avSyncOn,
-        enabled = audioOn,
+        enabled = audioOn && failure == null,
         onChange = session::setAvSync,
     )
+    hostMute?.let {
+        HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset))
+        ToggleRow(
+            title = stringResource(R.string.session_mute_speakers),
+            desc = stringResource(if (it.failed) R.string.host_mute_failed else R.string.host_mute_desc),
+            checked = it.on,
+            warning = it.failed,
+            onChange = session::setHostMute,
+        )
+    }
 }
 
 /** 窄侧栏或大字体下改成整行按钮，图标移到文字旁边。 */
 @Composable
-private fun QuickRow(minRowWidth: Dp, choices: Boolean = false, content: @Composable (cell: Modifier) -> Unit) {
+private fun QuickRow(minRowWidth: Dp, choices: Boolean = false, content: @Composable (cell: Modifier, stacked: Boolean) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset)
         .then(if (choices) Modifier.selectableGroup() else Modifier)) {
         if (maxWidth < minRowWidth * LocalDensity.current.fontScale) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.fillMaxWidth()) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.fillMaxWidth(), true) }
         } else {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                content(Modifier.weight(1f).fillMaxHeight())
+                content(Modifier.weight(1f).fillMaxHeight(), false)
             }
         }
     }
@@ -854,10 +923,13 @@ private fun Action(
     icon: ImageVector,
     label: String,
     modifier: Modifier,
+    stacked: Boolean,
     active: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    SessionControlCell(label, modifier, selected = active, icon = icon, tier = QuickCellTier.TOOL, onClick = onClick)
+    SessionControlCell(label, modifier, selected = active, enabled = enabled, icon = icon,
+        tier = QuickCellTier.TOOL, inlineIcon = stacked, onClick = onClick)
 }
 
 /** 控制 Mac 时互换外接键盘的 Ctrl 和 ⌘：只换键盘上的键，下面的快捷键和键盘上方的特殊键不变。按设备记住 */
@@ -874,12 +946,12 @@ private fun SwapCtrlCommand(session: RemoteSession) {
 }
 
 /**
- * 快捷键（控制电脑时）：菜单 → 操作 → 键盘里是一列，键盘的快捷键面板（[panel]）里是一格格的按钮，点了就发。
+ * 快捷键（控制电脑时）：菜单与键盘面板共用流式按钮布局，编辑时才显示列表。
  * 两处都能添加、编辑（点名字改名字和按键、上下移、删自己加的）；按被控端的系统分开存，两处看的是同一份（[ShortcutStore]）
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean = false) {
+private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, canSend: Boolean = true) {
     if (!ShortcutDefaults.supports(os)) return
     val store = AirhandApp.instance.shortcuts
     val saved by store.flow.collectAsState()
@@ -907,25 +979,31 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
             )
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (items.isEmpty()) {
+        Text(stringResource(R.string.shortcut_profile_empty), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+    }
+    if (!editing) {
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items.forEach { item ->
+                Key(name(item), compact = true, feedback = true, enabled = canSend) { onSend(item.codes) }
+            }
+        }
+    }
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
         TextButton(onClick = { selected = SavedShortcut.custom() }) { Text(stringResource(R.string.shortcut_add)) }
-        Spacer(Modifier.weight(1f))
         if (editing) TextButton(onClick = { resetting = true }) { Text(stringResource(R.string.shortcut_profile_reset)) }
         TextButton(onClick = { editing = !editing }) {
             Text(stringResource(if (editing) R.string.shortcut_done else R.string.shortcut_edit))
         }
     }
-    if (items.isEmpty()) {
-        Text(stringResource(R.string.shortcut_profile_empty), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-    }
-    if (panel && !editing) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            items.forEach { item -> Key(name(item), compact = true, feedback = true) { onSend(item.codes) } }
-        }
-    } else items.forEachIndexed { index, item ->
+    if (editing) items.forEachIndexed { index, item ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 name(item),
@@ -934,23 +1012,21 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .clickable { if (editing) selected = item else onSend(item.codes) }
+                    .clickable { selected = item }
                     .padding(horizontal = 8.dp, vertical = 12.dp),
             )
-            if (editing) {
-                IconButton(onClick = { move(index, -1) }, enabled = index > 0) {
-                    Icon(Icons.Outlined.ArrowUpward, stringResource(R.string.shortcut_move_up))
+            IconButton(onClick = { move(index, -1) }, enabled = index > 0) {
+                Icon(Icons.Outlined.ArrowUpward, stringResource(R.string.shortcut_move_up))
+            }
+            IconButton(onClick = { move(index, 1) }, enabled = index < items.lastIndex) {
+                Icon(Icons.Outlined.ArrowDownward, stringResource(R.string.shortcut_move_down))
+            }
+            if (item.custom || profile != ShortcutProfile.SYSTEM) {
+                IconButton(onClick = { store.save(os, profile, items.filterNot { it.id == item.id }) }) {
+                    Icon(Icons.Outlined.Delete, stringResource(R.string.delete))
                 }
-                IconButton(onClick = { move(index, 1) }, enabled = index < items.lastIndex) {
-                    Icon(Icons.Outlined.ArrowDownward, stringResource(R.string.shortcut_move_down))
-                }
-                if (item.custom || profile != ShortcutProfile.SYSTEM) {
-                    IconButton(onClick = { store.save(os, profile, items.filterNot { it.id == item.id }) }) {
-                        Icon(Icons.Outlined.Delete, stringResource(R.string.delete))
-                    }
-                } else {
-                    Spacer(Modifier.size(48.dp))
-                }
+            } else {
+                Spacer(Modifier.size(48.dp))
             }
         }
     }
@@ -1060,9 +1136,9 @@ fun actionLabel(a: SystemAction): String = stringResource(
 )
 
 @Composable
-private fun SystemActions(actions: List<SystemAction>, onSend: (SystemAction) -> Unit) {
-    var lockConfirmation by remember { mutableStateOf(false) }
-    if (lockConfirmation && SystemAction.LOCK_SCREEN in actions) {
+private fun SystemActions(actions: List<SystemAction>, inputReady: Boolean, onSend: (SystemAction) -> Unit) {
+    var lockConfirmation by remember(inputReady) { mutableStateOf(false) }
+    if (lockConfirmation && inputReady && SystemAction.LOCK_SCREEN in actions) {
         ConfirmDialog(
             title = actionLabel(SystemAction.LOCK_SCREEN),
             text = stringResource(R.string.session_confirm_lock),
@@ -1077,8 +1153,12 @@ private fun SystemActions(actions: List<SystemAction>, onSend: (SystemAction) ->
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { if (a == SystemAction.LOCK_SCREEN) lockConfirmation = true else onSend(a) }
-                .padding(horizontal = 24.dp, vertical = 14.dp),
+                .clickable(enabled = inputReady, role = Role.Button) {
+                    if (a == SystemAction.LOCK_SCREEN) lockConfirmation = true else onSend(a)
+                }
+                .heightIn(min = SessionControlMetrics.height)
+                .padding(horizontal = SessionControlMetrics.inset, vertical = 14.dp),
+            color = if (inputReady) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -1120,12 +1200,6 @@ private fun VideoCategoryPage(
     val q by session.quality.collectAsState()
     val hello by session.hello.collectAsState()
     val encoder by session.encoder.collectAsState()
-    SessionOptions(
-        stringResource(R.string.show_stats),
-        listOf(0 to stringResource(R.string.session_hud_off),
-            1 to stringResource(R.string.session_stats_compact), 2 to stringResource(R.string.session_stats_full)),
-        if (!settings.showStats) 0 else if (settings.compactStats) 1 else 2,
-    ) { mode -> onUpdate { it.copy(showStats = mode != 0, compactStats = if (mode == 0) it.compactStats else mode == 1) } }
     QualityControls(
         q = q,
         preferred = Codec.fromWire(settings.codec),
@@ -1147,6 +1221,13 @@ private fun VideoCategoryPage(
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         )
     }
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp))
+    SessionOptions(
+        stringResource(R.string.show_stats),
+        listOf(0 to stringResource(R.string.session_hud_off),
+            1 to stringResource(R.string.session_stats_compact), 2 to stringResource(R.string.session_stats_full)),
+        if (!settings.showStats) 0 else if (settings.compactStats) 1 else 2,
+    ) { mode -> onUpdate { it.copy(showStats = mode != 0, compactStats = if (mode == 0) it.compactStats else mode == 1) } }
     if (session.extension == null) ToggleRow(
         title = stringResource(R.string.auto_rotate),
         desc = stringResource(R.string.auto_rotate_desc),
@@ -1209,14 +1290,14 @@ private fun MouseTouchCategoryPage(
     TextButton(onClick = { external = !external }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(stringResource(if (external) R.string.session_external_hide else R.string.session_external_show))
     }
+    if (lockable && (external || mouseLock)) {
+        ToggleRow(
+            title = stringResource(if (mouseLock) R.string.menu_mouse_lock_on else R.string.menu_mouse_lock_off),
+            desc = stringResource(R.string.menu_mouse_lock_desc),
+            checked = mouseLock,
+        ) { v -> session.mouseLock.value = v }
+    }
     if (external) {
-        if (lockable) {
-            ToggleRow(
-                title = stringResource(if (mouseLock) R.string.menu_mouse_lock_on else R.string.menu_mouse_lock_off),
-                desc = stringResource(R.string.menu_mouse_lock_desc),
-                checked = mouseLock,
-            ) { v -> session.mouseLock.value = v }
-        }
         MenuSection(stringResource(R.string.scroll_section_mouse))
         PercentSliderRow(
             label = stringResource(R.string.wheel_speed),
@@ -1267,9 +1348,18 @@ private fun KeyboardCategoryPage(
     actions: List<SystemAction>,
     settings: Settings,
     onUpdate: ((Settings) -> Settings) -> Unit,
+    inputReady: Boolean,
     onSendCombo: (List<String>) -> Unit,
     onSendAction: (SystemAction) -> Unit,
 ) {
+    if (!inputReady) WaitingForInput()
+    if (actions.isNotEmpty()) {
+        SystemActions(actions, inputReady, onSendAction)
+    } else {
+        Shortcuts(os, onSendCombo, canSend = inputReady)
+    }
+
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp))
     ToggleRow(
         title = stringResource(R.string.double_tap_keyboard),
         desc = stringResource(R.string.double_tap_keyboard_desc),
@@ -1277,16 +1367,18 @@ private fun KeyboardCategoryPage(
     ) { v -> onUpdate { it.copy(doubleTapKeyboard = v) } }
 
     MenuSection(stringResource(R.string.hardware_keys_section))
+    if (os == OsKind.MAC) SwapCtrlCommand(session)
     ExternalKeyboardCapture()
+}
 
-    MenuSection(stringResource(R.string.menu_shortcuts))
-    if (actions.isNotEmpty()) {
-        SystemActions(actions, onSendAction)
-    } else {
-        if (os == OsKind.MAC) SwapCtrlCommand(session)
-        Shortcuts(os, onSendCombo, panel = true)
-    }
-
+@Composable
+private fun WaitingForInput() {
+    Text(
+        stringResource(R.string.session_waiting_pointer_paused),
+        modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /**
@@ -1354,7 +1446,7 @@ private fun MenuSection(title: String) {
         title,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+        modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp),
     )
 }
 
@@ -1365,9 +1457,9 @@ private fun MenuSection(title: String) {
 @Composable
 private fun PercentSliderRow(label: String, value: Int, min: Int, max: Int, step: Int, defaultValue: Int? = null, onChange: (Int) -> Unit) {
     var shown by remember(value, min, max) { mutableIntStateOf(value.coerceIn(min, max)) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
             Text(
                 stringResource(R.string.percent, shown),
                 style = MaterialTheme.typography.labelLarge,
@@ -1389,7 +1481,7 @@ private fun PercentSliderRow(label: String, value: Int, min: Int, max: Int, step
 }
 
 @Composable
-private fun ClipboardActions(session: RemoteSession, onDone: () -> Unit) {
+private fun ClipboardActions(session: RemoteSession, inputReady: Boolean, onDone: () -> Unit) {
     val app = AirhandApp.instance
     val ctx = LocalContext.current
     fun withText(f: (String) -> Unit) {
@@ -1401,13 +1493,16 @@ private fun ClipboardActions(session: RemoteSession, onDone: () -> Unit) {
             onDone()
         }
     }
-    MenuRow(stringResource(R.string.clipboard_send), stringResource(R.string.clipboard_send_desc)) {
+    if (!inputReady) WaitingForInput()
+    MenuRow(stringResource(R.string.clipboard_send), stringResource(R.string.clipboard_send_desc),
+        enabled = inputReady, icon = Icons.Outlined.ContentPaste) {
         withText {
             session.sendClipboard(it)
             android.widget.Toast.makeText(ctx, R.string.clipboard_sent, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    MenuRow(stringResource(R.string.clipboard_type), stringResource(R.string.clipboard_type_desc)) {
+    MenuRow(stringResource(R.string.clipboard_type), stringResource(R.string.clipboard_type_desc),
+        enabled = inputReady, icon = Icons.Outlined.Keyboard) {
         withText { session.typeText(it) }
     }
 
@@ -1461,15 +1556,30 @@ private fun Privacy(session: RemoteSession, os: OsKind) {
 }
 
 @Composable
-internal fun MenuRow(title: String, desc: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+internal fun MenuRow(
+    title: String,
+    desc: String,
+    enabled: Boolean = true,
+    icon: ImageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)
+            .clip(SessionControlMetrics.shape)
+            .background(colors.onSurface.copy(alpha = 0.065f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = SessionControlMetrics.height)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.55f))
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        Icon(icon, null, Modifier.size(22.dp), tint = if (enabled) colors.primary else colors.onSurfaceVariant)
     }
 }
 
@@ -1644,7 +1754,7 @@ private fun KeysBar(
                         .verticalScroll(rememberScrollState())
                         .padding(bottom = 8.dp),
                 ) {
-                    Shortcuts(os, kb::chord, panel = true)
+                    Shortcuts(os, kb::chord)
                 }
             }
         }
@@ -1652,7 +1762,7 @@ private fun KeysBar(
 }
 
 @Composable
-private fun Key(label: String, compact: Boolean = false, feedback: Boolean = false, onClick: () -> Unit) {
+private fun Key(label: String, compact: Boolean = false, feedback: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     var flashSerial by remember { mutableIntStateOf(0) }
@@ -1663,22 +1773,22 @@ private fun Key(label: String, compact: Boolean = false, feedback: Boolean = fal
             flashSerial = 0
         }
     }
-    val click = if (feedback) Modifier.clickable(interactionSource = interaction, indication = null) {
+    val click = if (feedback) Modifier.clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button) {
         onClick()
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         flashSerial++
-    } else Modifier.clickable(onClick = onClick)
+    } else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     Box(
         Modifier
             .padding(horizontal = 2.dp)
-            .widthIn(min = 48.dp).height(48.dp)
+            .widthIn(min = 48.dp).heightIn(min = 48.dp)
             .clip(RoundedCornerShape(8.dp))
             .background(if (feedback && (pressed || flashSerial > 0)) Color(0xFF474A53) else Color(0xFF2C3244))
             .then(click)
             .padding(horizontal = if (compact) 8.dp else 10.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = Color.White, fontSize = if (compact) 13.sp else 14.sp)
+        Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.48f), textAlign = TextAlign.Center, fontSize = if (compact) 13.sp else 14.sp)
     }
 }
 
