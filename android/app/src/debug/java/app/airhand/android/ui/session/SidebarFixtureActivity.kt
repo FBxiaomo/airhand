@@ -73,6 +73,8 @@ class SidebarFixtureActivity : AirhandActivity() {
                     }
                 }
                 val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+                // Use the two large-text orientations to cover both input states.
+                val inputReady = !larger || !landscape
                 if (open) SessionMenu(session, os, !larger, false, SessionTab.QUICK, close,
                     onDisconnect = { close(); confirm = true }) { page ->
                     when (page) {
@@ -81,14 +83,14 @@ class SidebarFixtureActivity : AirhandActivity() {
                             hostOs = os, hostReady = true, onMode = { mode = it }, onFit = close,
                             onRotate = { requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
                                 else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE },
-                            onKeyboard = close, onPip = close, inputReady = !larger, navActions = emptyList(), extra = {},
+                            onKeyboard = close, onPip = close, inputReady = inputReady, navActions = emptyList(), extra = {},
                         )
                         SessionPage.VIDEO -> VideoCategoryPage(session, settings, app::updateSettings)
                         SessionPage.AUDIO -> AudioPage(session)
                         SessionPage.MOUSE_TOUCH -> MouseTouchCategoryPage(session, os, settings, VirtualMouse(), app::updateSettings)
                         SessionPage.KEYBOARD -> KeyboardCategoryPage(session, os, emptyList(), settings,
-                            app::updateSettings, !larger, {}, {})
-                        SessionPage.CLIPBOARD -> ClipboardActions(session, !larger, close)
+                            app::updateSettings, inputReady, {}, {})
+                        SessionPage.CLIPBOARD -> ClipboardActions(session, inputReady, close)
                         SessionPage.FILES -> MobileFileCenter(session)
                         SessionPage.GAME -> GamePage(session.deviceId, {}, close)
                         SessionPage.HELP -> GestureHelp(Gestures.Mode.TRACKPAD, false)

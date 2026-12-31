@@ -178,6 +178,23 @@ def main():
             normal,large=keyboard_width("01-quick"),keyboard_width("14-large-left")
             print("Keyboard text width at 100% and 130%:",normal,large,flush=True)
             if large < 1.12*normal:raise RuntimeError("System font change did not enlarge the actual keyboard label")
+            # The title alone may already be visible when the bottom of the
+            # action is still clipped. Require the complete card and its inset.
+            for view,label in (("03b-video-end","重力感应自动旋转"),
+                               ("08c-keyboard-end","快捷键服务未连接 · 去设置"),
+                               ("16b-portrait-end","重力感应自动旋转")):
+                def button_rect(text):
+                    item=locate(r["visible_nodes"][view],{"text":text})
+                    return rect({"bounds":item["target"]})
+                clearance=button_rect("断开")[1]-button_rect(label)[3]
+                print(view,"target-to-footer clearance (px)",clearance,flush=True)
+                if clearance < 14*c["density"]/160:raise RuntimeError(view+": incomplete final row")
+            for view in ("01-quick","14-large-left","15-portrait"):
+                def label_height(text):
+                    _,t,_,b=rect(locate(r["visible_nodes"][view],{"text":text}))
+                    return b-t
+                if label_height("静音，关窗断开")>label_height("恢复完整画面")+2:
+                    raise RuntimeError(view+": mini-window caption overflow")
         finish(a.out,r,True); print(f"{len(r['screenshots'])} actual Android screenshots")
     except Exception as e:
         if fixture and launched:
