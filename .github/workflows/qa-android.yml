@@ -64,6 +64,11 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/agent-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name agent-ui --device pixel_6 --package "system-images;android-$QA_ANDROID_API;$QA_SYSTEM_IMAGE;$QA_ABI"
+          # Simulate a connected keyboard. The disposable device's on-screen keyboard
+          # preference can now exercise both IME + row and hardware-only row.
+          profile="$ANDROID_AVD_HOME/agent-ui.avd/config.ini"
+          sed -i '/^hw.keyboard[[:space:]]*=/d' "$profile"
+          echo "hw.keyboard=yes" >> "$profile"
           adb start-server
           emulator -avd agent-ui -port 5554 -accel on -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -cores 2 -memory 2048 -camera-back none -camera-front none >"$RUNNER_TEMP/emulator.log" 2>&1 </dev/null &
           pid=$!

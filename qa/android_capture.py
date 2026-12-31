@@ -37,6 +37,8 @@ def main():
     def sh(*args):return adb("shell",*args).decode("utf8","replace").strip()
     fixture=c["kind"]=="native-fixture" and c.get("synthetic_fixture_confirmed") is True
     sidebar=fixture and activity=="app.airhand.android.ui.session.SidebarFixtureActivity"
+    keyboard=fixture and activity=="app.airhand.android.ui.session.KeyboardFixtureActivity"
+    ime_preference=None
     original_scale=None
     font_scale=None
     launched=False
@@ -48,7 +50,7 @@ def main():
         else: sh("uiautomator","dump","--compressed",path)
         root=ET.fromstring(adb("exec-out","cat",path))
         all_nodes=[n.attrib for n in root.iter("node")]
-        if sidebar and not r.get("tutorial_dismissed"):
+        if (sidebar or keyboard) and not r.get("tutorial_dismissed"):
             tip=immersive_tip(all_nodes)
             if tip:
                 x1,y1,x2,y2=tip
@@ -99,6 +101,10 @@ def main():
             raise RuntimeError("APK has network permission; rebuild offline fixture before starting")
         sh("input","keyevent","KEYCODE_WAKEUP");sh("wm","dismiss-keyguard")
         sh("am","force-stop",pkg)
+        if keyboard:
+            import keyboard_trace
+            ime_preference=sh("settings","get","secure","show_ime_with_hard_keyboard")
+            keyboard_trace.soft_keyboard(sh,True)
         if sidebar:
             original_scale=sh("settings","get","system","font_scale")
             sh("settings","put","system","font_scale","1.0")
@@ -116,13 +122,19 @@ def main():
         if "Error" in result:raise RuntimeError("Launch failed")
         launched=True
         print(result,flush=True)
-        if sidebar:time.sleep(2)
+        if sidebar or keyboard:time.sleep(2)
         for case in c["cases"]:
             stage=safe_name(case["name"])
             print("Checking",stage,flush=True)
             for action in case.get("actions",[]):
                 if "tap" in action:
                     x1,y1,x2,y2=rect(wait([action["tap"]])[0]); sh("input","tap",(x1+x2)//2,(y1+y2)//2)
+                    if keyboard:time.sleep(1.1)
+                elif keyboard and action.get("key") in ("F1","F2","F3","F4","F5","F6","BACK"):
+                    sh("input","keyevent","KEYCODE_"+action["key"])
+                    time.sleep(1.1)
+                elif keyboard and isinstance(action.get("soft"),bool):
+                    keyboard_trace.soft_keyboard(sh,action["soft"])
                 elif "swipe" in action:
                     v=action["swipe"]
                     if len(v)!=5 or not all(isinstance(i,int) and i>=0 for i in v):raise ValueError("Swipe requires integer x1,y1,x2,y2,ms")
@@ -167,7 +179,11 @@ def main():
             if fixture:
                 r.setdefault("visible_nodes",{})[stage]=r.pop("last_nodes")
                 if sidebar:r.setdefault("system_font_scale",{})[stage]=font_scale
+                if keyboard:
+                    keyboard_trace.observe(adb,sh,r,case,checks,r["visible_nodes"][stage],c["density"])
             capture(a.out,r,case["name"],adb("exec-out","screencap","-p"),checks)
+        if r.get("geometry_errors"):
+            raise RuntimeError("Keyboard checks failed: "+str(r["geometry_errors"]))
         if r.get("assertion_failures"):
             raise RuntimeError("Unmet sidebar assertions: "+", ".join(r["assertion_failures"]))
         if sidebar:
@@ -213,6 +229,9 @@ def main():
         finish(a.out,r,False,str(e) if fixture and isinstance(e,RuntimeError) else type(e).__name__)
         raise
     finally:
+        if ime_preference is not None:
+            if ime_preference=="null":sh("settings","delete","secure","show_ime_with_hard_keyboard")
+            else:sh("settings","put","secure","show_ime_with_hard_keyboard",str(int(ime_preference)))
         if original_scale is not None:
             if original_scale=="null":sh("settings","delete","system","font_scale")
             else:sh("settings","put","system","font_scale",str(float(original_scale)))
