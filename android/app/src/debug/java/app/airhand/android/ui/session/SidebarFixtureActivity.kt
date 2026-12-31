@@ -14,10 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -48,19 +46,19 @@ class SidebarFixtureActivity : AirhandActivity() {
             WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
         }
         val app = AirhandApp.instance
+        val larger = intent.getBooleanExtra("qa_large", false)
         setContent {
             val session = remember {
                 RemoteSession(app, "123456", RemoteSession.Mode.CONTROL).apply {
                     hostOs.value = "windows"
                     hostName.value = "QA Laptop"
+                    if (larger) audioOn.value = false
                     hostMute.value = RemoteSession.HostMute(false, false)
                 }
             }
             DisposableEffect(session) { onDispose { session.close() } }
             val settings by app.settings.flow.collectAsState()
             var open by remember { mutableStateOf(false) }
-            var openedOnce by remember { mutableStateOf(false) }
-            var larger by remember { mutableStateOf(false) }
             var mode by remember { mutableStateOf(UiMode.TRACKPAD) }
             var confirm by remember { mutableStateOf(false) }
             val close = { open = false }
@@ -69,42 +67,39 @@ class SidebarFixtureActivity : AirhandActivity() {
                 Box(Modifier.fillMaxSize().background(if (larger) Color.White else Color(0xFF111927))) {
                     if (open) Text("Motide · QA", color = if (larger) Color.DarkGray else Color.LightGray,
                         modifier = Modifier.align(if (larger) Alignment.TopEnd else Alignment.TopStart).padding(32.dp))
-                    else Button(onClick = { larger = openedOnce; openedOnce = true; open = true },
+                    else Button(onClick = { open = true },
                         modifier = Modifier.align(Alignment.Center)) {
-                        Text(if (openedOnce) "QA 130%" else "QA 100%")
+                        Text(if (larger) "QA 130%" else "QA 100%")
                     }
                 }
-                val density = LocalDensity.current
                 val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-                CompositionLocalProvider(LocalDensity provides Density(density.density, if (larger) 1.3f else 1f)) {
-                    if (open) SessionMenu(session, os, !larger, false, SessionTab.QUICK, close,
-                        onDisconnect = { close(); confirm = true }) { page ->
-                        when (page) {
-                            SessionPage.QUICK -> QuickControls(
-                                session = session, landscape = landscape, mode = mode, tablet = false, nativeTablet = false,
-                                hostOs = os, hostReady = true, onMode = { mode = it }, onFit = close,
-                                onRotate = { requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                    else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE },
-                                onKeyboard = close, onPip = close, inputReady = !larger, navActions = emptyList(), extra = {},
-                            )
-                            SessionPage.VIDEO -> VideoCategoryPage(session, settings, app::updateSettings)
-                            SessionPage.AUDIO -> AudioPage(session)
-                            SessionPage.MOUSE_TOUCH -> MouseTouchCategoryPage(session, os, settings, VirtualMouse(), app::updateSettings)
-                            SessionPage.KEYBOARD -> KeyboardCategoryPage(session, os, emptyList(), settings,
-                                app::updateSettings, !larger, {}, {})
-                            SessionPage.CLIPBOARD -> ClipboardActions(session, !larger, close)
-                            SessionPage.FILES -> MobileFileCenter(session)
-                            SessionPage.GAME -> GamePage(session.deviceId, {}, close)
-                            SessionPage.HELP -> GestureHelp(Gestures.Mode.TRACKPAD, false)
-                            else -> error("Unavailable fixture page")
-                        }
+                if (open) SessionMenu(session, os, !larger, false, SessionTab.QUICK, close,
+                    onDisconnect = { close(); confirm = true }) { page ->
+                    when (page) {
+                        SessionPage.QUICK -> QuickControls(
+                            session = session, landscape = landscape, mode = mode, tablet = false, nativeTablet = false,
+                            hostOs = os, hostReady = true, onMode = { mode = it }, onFit = close,
+                            onRotate = { requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE },
+                            onKeyboard = close, onPip = close, inputReady = !larger, navActions = emptyList(), extra = {},
+                        )
+                        SessionPage.VIDEO -> VideoCategoryPage(session, settings, app::updateSettings)
+                        SessionPage.AUDIO -> AudioPage(session)
+                        SessionPage.MOUSE_TOUCH -> MouseTouchCategoryPage(session, os, settings, VirtualMouse(), app::updateSettings)
+                        SessionPage.KEYBOARD -> KeyboardCategoryPage(session, os, emptyList(), settings,
+                            app::updateSettings, !larger, {}, {})
+                        SessionPage.CLIPBOARD -> ClipboardActions(session, !larger, close)
+                        SessionPage.FILES -> MobileFileCenter(session)
+                        SessionPage.GAME -> GamePage(session.deviceId, {}, close)
+                        SessionPage.HELP -> GestureHelp(Gestures.Mode.TRACKPAD, false)
+                        else -> error("Unavailable fixture page")
                     }
-                    if (confirm) ConfirmDialog(
-                        title = stringResource(R.string.disconnect_title), text = stringResource(R.string.disconnect_text, "QA Laptop"),
-                        confirm = stringResource(R.string.disconnect), onDismiss = { confirm = false },
-                        onConfirm = { confirm = false }, destructive = true,
-                    )
                 }
+                if (confirm) ConfirmDialog(
+                    title = stringResource(R.string.disconnect_title), text = stringResource(R.string.disconnect_text, "QA Laptop"),
+                    confirm = stringResource(R.string.disconnect), onDismiss = { confirm = false },
+                    onConfirm = { confirm = false }, destructive = true,
+                )
             }
         }
     }

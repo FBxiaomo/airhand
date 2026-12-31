@@ -37,6 +37,8 @@ def main():
     def sh(*args):return adb("shell",*args).decode("utf8","replace").strip()
     fixture=c["kind"]=="native-fixture" and c.get("synthetic_fixture_confirmed") is True
     sidebar=fixture and activity=="app.airhand.android.ui.session.SidebarFixtureActivity"
+    original_scale=None
+    font_scale=None
     launched=False
     stage="launch"
     def nodes():
@@ -56,8 +58,20 @@ def main():
                 raise LookupError("Waiting for the fullscreen tutorial to close")
         visible=[node for node in all_nodes if node.get("package")==pkg]
         if fixture:
-            r["last_nodes"]=[{k:n.get(k,"")[:160] for k in ("text","content-desc","bounds","enabled","selected","checked","clickable")}
-                             for n in visible if n.get("text") or n.get("content-desc")][:100]
+            # Text and the button receiving the tap can have different bounds.
+            def labels(element,button=None):
+                n=element.attrib
+                if n.get("package")==pkg:
+                    if n.get("clickable")=="true" or n.get("checkable")=="true":
+                        button=n
+                    if n.get("text") or n.get("content-desc"):
+                        data={k:n.get(k,"")[:160] for k in ("text","content-desc","bounds","enabled","selected","checked","clickable")}
+                        if button:
+                            data.update(target=button["bounds"],target_enabled=button.get("enabled"))
+                        yield data
+                for child in element:
+                    yield from labels(child,button)
+            r["last_nodes"]=list(labels(root))[:100]
         return visible
     def wait(specs):
         last=None
@@ -85,6 +99,11 @@ def main():
             raise RuntimeError("APK has network permission; rebuild offline fixture before starting")
         sh("input","keyevent","KEYCODE_WAKEUP");sh("wm","dismiss-keyguard")
         sh("am","force-stop",pkg)
+        if sidebar:
+            original_scale=sh("settings","get","system","font_scale")
+            sh("settings","put","system","font_scale","1.0")
+            font_scale=float(sh("settings","get","system","font_scale"))
+            if font_scale!=1.0:raise RuntimeError("Could not set baseline system font")
         # Optional app-specific synthetic fixture, ONLY in a disposable debug APK.
         if c.get("seed_json"):
             if not c.get("synthetic_fixture_confirmed"):raise ValueError("Explicit synthetic fixture confirmation required")
@@ -108,6 +127,18 @@ def main():
                     v=action["swipe"]
                     if len(v)!=5 or not all(isinstance(i,int) and i>=0 for i in v):raise ValueError("Swipe requires integer x1,y1,x2,y2,ms")
                     sh("input","swipe",*v)
+                    if sidebar:time.sleep(.8)
+                elif sidebar and action.get("large_font") is True:
+                    # On this disposable emulator the Dialog has its own Android
+                    # composition. Exercise the system scale and cold-start it.
+                    sh("am","force-stop",pkg)
+                    sh("settings","put","system","font_scale","1.30")
+                    time.sleep(2)
+                    font_scale=float(sh("settings","get","system","font_scale"))
+                    if font_scale!=1.30:raise RuntimeError("Failed to apply system font scale")
+                    result=sh("am","start","-W","-n",pkg+"/"+activity,"--ez","qa_large","true")
+                    if "Error" in result:raise RuntimeError("Large-font fixture launch failed")
+                    print("Large-font launch",font_scale,result,flush=True)
                 else:raise ValueError("Unsupported action")
             if not case.get("assert"):raise ValueError("Each case needs assertions")
             # Assert all labels and relationships on the same window snapshot.
@@ -135,9 +166,18 @@ def main():
                     n=next(verified);checks.append({"selector":spec,"bounds":rect(n)})
             if fixture:
                 r.setdefault("visible_nodes",{})[stage]=r.pop("last_nodes")
+                if sidebar:r.setdefault("system_font_scale",{})[stage]=font_scale
             capture(a.out,r,case["name"],adb("exec-out","screencap","-p"),checks)
         if r.get("assertion_failures"):
             raise RuntimeError("Unmet sidebar assertions: "+", ".join(r["assertion_failures"]))
+        if sidebar:
+            def keyboard_width(case):
+                keyboard=locate(r["visible_nodes"][case],{"text":"键盘"})
+                x,_,right,_=rect(keyboard)
+                return right-x
+            normal,large=keyboard_width("01-quick"),keyboard_width("14-large-left")
+            print("Keyboard text width at 100% and 130%:",normal,large,flush=True)
+            if large < 1.12*normal:raise RuntimeError("System font change did not enlarge the actual keyboard label")
         finish(a.out,r,True); print(f"{len(r['screenshots'])} actual Android screenshots")
     except Exception as e:
         if fixture and launched:
@@ -156,6 +196,9 @@ def main():
         finish(a.out,r,False,str(e) if fixture and isinstance(e,RuntimeError) else type(e).__name__)
         raise
     finally:
+        if original_scale is not None:
+            if original_scale=="null":sh("settings","delete","system","font_scale")
+            else:sh("settings","put","system","font_scale",str(float(original_scale)))
         try:sh("am","force-stop",pkg)
         except Exception:pass
 if __name__=="__main__":main()
