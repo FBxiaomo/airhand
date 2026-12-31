@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -109,6 +110,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -315,8 +317,8 @@ fun PhoneSession(
     var imeWasVisible by remember { mutableStateOf(false) }
     val hasShortcuts = ShortcutDefaults.supports(os)
     val shortcutPanel = !compact && !access.viewOnly && hasShortcuts && keyboardOpen.value && shortcutsOpen
-    LaunchedEffect(keyboardOpen.value, shortcutPanel, compact) {
-        if (!compact && keyboardOpen.value && !shortcutPanel) view.showKeyboard() else view.hideKeyboard()
+    LaunchedEffect(keyboardOpen.value, shortcutPanel, compact, access.viewOnly) {
+        if (!compact && !access.viewOnly && keyboardOpen.value && !shortcutPanel) view.showKeyboard() else view.hideKeyboard()
     }
     LaunchedEffect(imeVisible) {
         // 换成快捷键面板时系统键盘是我们收起来的，不算关键盘
@@ -1715,6 +1717,7 @@ private fun SessionKeyboard(
     modifier: Modifier,
 ) {
     val ime = WindowInsets.ime
+    val imeTarget = WindowInsets.imeAnimationTarget
     val density = LocalDensity.current
     val panel = remember(landscape, density) { Animatable(0f) }
     var replacedIme by remember(panel) { mutableIntStateOf(0) }
@@ -1728,11 +1731,17 @@ private fun SessionKeyboard(
             if (replacedIme < with(density) { 120.dp.roundToPx() }) panel.animateTo(fallback, tween(180))
         } else if (panel.value > 0f) {
             if (visible && replacedIme > 0) {
-                withTimeoutOrNull(500L) {
-                    snapshotFlow { ime.getBottom(density) }.first { it >= replacedIme }
+                // 等 IME 的实际底边到达目标再撤掉面板。仅凭可见标记或固定延时会在动画
+                // 收尾时先露出一截画面、再缩回去。超时只用于系统拒绝显示的情况。
+                withTimeoutOrNull(1_200L) {
+                    snapshotFlow {
+                        val target = imeTarget.getBottom(density).takeIf { it > 0 } ?: replacedIme
+                        ime.getBottom(density) >= target
+                    }.first { it }
                 }
             }
-            panel.animateTo(0f, tween(180))
+            if (ime.getBottom(density) >= panel.value) panel.snapTo(0f)
+            else panel.animateTo(0f, tween(180))
         }
     }
     DisposableEffect(view) {
@@ -1741,6 +1750,7 @@ private fun SessionKeyboard(
             onInset(0.dp)
         }
     }
+    val composing = if (visible && WindowInsets.isImeVisible && !shortcuts) kb.composing else ""
     Column(
         modifier.fillMaxWidth().onSizeChanged { size ->
             view.setKeyboardInset(size.height.toFloat())
@@ -1749,7 +1759,7 @@ private fun SessionKeyboard(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         AnimatedVisibility(
-            visible = visible && WindowInsets.isImeVisible && !shortcuts && kb.composing.isNotEmpty(),
+            visible = !landscape && composing.isNotEmpty(),
             enter = expandVertically(tween(120), expandFrom = Alignment.Bottom),
             exit = shrinkVertically(tween(120), shrinkTowards = Alignment.Bottom),
         ) {
@@ -1758,8 +1768,8 @@ private fun SessionKeyboard(
                 color = Color.Black.copy(alpha = 0.8f),
                 modifier = Modifier.padding(bottom = 8.dp),
             ) {
-                Text(kb.composing, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                    fontSize = 18.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                Text(composing, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         AnimatedVisibility(
@@ -1767,19 +1777,20 @@ private fun SessionKeyboard(
             enter = expandVertically(tween(160), expandFrom = Alignment.Bottom),
             exit = shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom),
         ) {
-            KeysBar(kb, os, landscape, shortcuts, onShortcuts, onHide)
+            KeysBar(kb, os, landscape, shortcuts, onShortcuts, onHide, if (landscape) composing else "")
         }
-        Box(Modifier.fillMaxWidth()) {
+        // 缩放后的画面不能从系统输入法两侧的透明区域透出。
+        BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black)) {
+            val panelWidth = maxWidth
             Spacer(Modifier.windowInsetsBottomHeight(ime))
             if (panel.value > 0f) {
-                CompositionLocalProvider(LocalContentColor provides Color.White) {
-                    BoxWithConstraints(
-                        Modifier.fillMaxWidth().height(with(density) { panel.value.toDp() }).background(Color(0xFF1B1F2B)),
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                    Column(
+                        Modifier.fillMaxWidth().height(with(density) { panel.value.toDp() })
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .verticalScroll(rememberScrollState()).padding(bottom = 8.dp),
                     ) {
-                        val panelWidth = maxWidth
-                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
-                            Shortcuts(os, kb::chord, availableWidth = panelWidth)
-                        }
+                        Shortcuts(os, kb::chord, canSend = shortcuts, availableWidth = panelWidth)
                     }
                 }
             }
@@ -1799,9 +1810,10 @@ private fun KeysBar(
     shortcuts: Boolean = false,
     onShortcuts: (() -> Unit)?,
     onHide: () -> Unit,
+    composing: String,
 ) {
     val meta = if (os == OsKind.MAC) "⌘" else if (os == OsKind.ANDROID) "◯" else "Win"
-    Column(Modifier.fillMaxWidth().background(Color(0xFF1B1F2B))) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)) {
         var group by rememberSaveable { mutableIntStateOf(0) }
         var chooseGroup by remember { mutableStateOf(false) }
         val groups = listOf(R.string.session_keys_basic, R.string.session_keys_navigation, R.string.session_keys_function)
@@ -1847,11 +1859,19 @@ private fun KeysBar(
                     else -> for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
                 }
             }
+            // 横屏复用按键栏空位，拼音每次组字、确认都不再挤压画面。
+            if (composing.isNotEmpty()) {
+                Text(
+                    composing, color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(0.25f).padding(horizontal = 8.dp),
+                    textAlign = TextAlign.Center, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (onShortcuts != null) {
                 Key(stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts), compact, onClick = onShortcuts)
             }
             IconButton(onClick = onHide, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
+                Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
