@@ -26,12 +26,11 @@
       "settings.json": {
         "server": "127.0.0.1:1",
         "serverName": "QA Offline",
-        "language": "zh-CN",
         "checkUpdates": false
       }
     },
     "cases": [
-      {"name":"01-quick","assert":[{"text":"键盘"},{"text":"声音：开"},{"text":"切到竖屏"},{"text":"常用"},{"text":"手势"},{"text":"断开"},{"text":"游戏"},{"text":"均衡"},{"above":[{"text":"键盘"},{"text":"均衡"}]}]},
+      {"name":"01-quick","actions":[{"tap":{"text":"QA 100%"}}],"assert":[{"text":"键盘"},{"text":"声音：开"},{"text":"切到竖屏"},{"text":"常用"},{"text":"手势"},{"text":"断开"},{"text":"游戏"},{"text":"均衡"},{"above":[{"text":"键盘"},{"text":"均衡"}]}]},
       {"name":"02-quality-sound","actions":[{"tap":{"text":"高清"}},{"tap":{"text":"声音：开"}}],"assert":[{"text":"画质 · 高清"},{"text":"声音：关"},{"text":"断开"}]},
       {"name":"03-video","actions":[{"tap":{"text":"影音"}}],"assert":[{"text":"画质预设"},{"text":"省流"},{"text":"原画"},{"text":"音频"},{"above":[{"text":"画质预设"},{"text":"高清"}]}]},
       {"name":"04-audio","actions":[{"tap":{"text":"音频"}}],"assert":[{"text":"播放远端系统声音"},{"text":"音画同步"},{"text":"静音远端扬声器"}]},
@@ -44,7 +43,9 @@
       {"name":"11-layout","actions":[{"tap":{"text":"游戏"}}],"assert":[{"text":"方案"},{"text":"新建方案"},{"text":"编辑布局"},{"text":"断开"}]},
       {"name":"12-quick-restored","actions":[{"tap":{"text":"常用"}}],"assert":[{"text":"画质 · 高清"},{"text":"声音：关"},{"text":"手势"}]},
       {"name":"13-confirm","actions":[{"tap":{"text":"断开"}}],"assert":[{"text":"断开连接？"},{"text":"取消"}]},
-      {"name":"14-large-left","actions":[{"tap":{"text":"取消"}},{"tap":{"text":"QA 130%"}}],"assert":[{"text":"键盘"},{"text":"声音：关"},{"text":"切到竖屏"},{"text":"手势"},{"text":"断开"}]}
+      {"name":"14-large-left","actions":[{"tap":{"text":"取消"}},{"tap":{"text":"QA 130%"}}],"assert":[{"text":"键盘"},{"text":"声音：关"},{"text":"切到竖屏"},{"text":"手势"},{"text":"断开"}]},
+      {"name":"15-portrait","actions":[{"tap":{"text":"切到竖屏"}}],"assert":[{"text":"键盘"},{"text":"切到横屏"},{"text":"声音：关"},{"text":"手势"},{"text":"断开"},{"text":"常用"}]},
+      {"name":"16-portrait-quality","actions":[{"tap":{"text":"影音"}}],"assert":[{"text":"画质预设"},{"text":"省流"},{"text":"高清"},{"text":"音频"},{"text":"断开"}]}
     ]
   },
   "browser": {

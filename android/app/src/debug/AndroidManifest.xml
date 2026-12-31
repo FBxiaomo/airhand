@@ -2,6 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <application>
         <activity android:name="app.airhand.android.ui.session.SidebarFixtureActivity"
-            android:screenOrientation="landscape" android:exported="true" android:theme="@style/Theme.Airhand.Session" />
+            android:screenOrientation="landscape" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:exported="true" android:theme="@style/Theme.Airhand.Session" />
     </application>
 </manifest>

@@ -2,7 +2,7 @@
 """Actual native Android UI verification. Refuse physical/personal devices."""
 import argparse,json,os,re,subprocess,time,xml.etree.ElementTree as ET
 from pathlib import Path
-from evidence import load_config,start,capture,finish,safe_name
+from evidence import load_config,start,capture,finish,safe_name,png_info
 def rect(n):
     b=list(map(int,re.findall(r"-?\d+",n["bounds"])))
     if len(b)!=4 or b[2]<=b[0] or b[3]<=b[1]:raise ValueError("Invalid node bounds")
@@ -11,7 +11,7 @@ def locate(ns,spec):
     keys={"text":"text","id":"resource-id","desc":"content-desc"}
     got=[n for n in ns if all(n.get(keys[k])==v for k,v in spec.items() if k in keys)]
     if not any(k in spec for k in keys): raise ValueError("Selector needs text/id/desc")
-    if len(got)!=1: raise LookupError("Expected one visible matching node")
+    if len(got)!=1: raise LookupError(f"{spec}: expected a unique node, got {len(got)}")
     rect(got[0]); return got[0]
 
 def main():
@@ -25,19 +25,30 @@ def main():
     def adb(*args,timeout=30,data=None):
         proc=subprocess.run(["adb","-s",a.serial,*map(str,args)],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=True);return proc.stdout
     def sh(*args):return adb("shell",*args).decode("utf8","replace").strip()
+    fixture=c["kind"]=="native-fixture" and c.get("synthetic_fixture_confirmed") is True
+    launched=False
+    stage="launch"
     def nodes():
         path="/data/local/tmp/agent-qa-window.xml"
-        sh("uiautomator","dump","--compressed",path)
+        # Keep the Compose dialog's full accessibility tree for the fixture.
+        if fixture: sh("uiautomator","dump",path)
+        else: sh("uiautomator","dump","--compressed",path)
         root=ET.fromstring(adb("exec-out","cat",path))
-        return [n.attrib for n in root.iter("node") if n.get("package")==pkg]
+        visible=[n.attrib for n in root.iter("node") if n.get("package")==pkg]
+        if fixture:
+            r["last_nodes"]=[{k:n.get(k,"")[:160] for k in ("text","content-desc","bounds","enabled","selected","checked","clickable")}
+                             for n in visible if n.get("text") or n.get("content-desc")][:100]
+        return visible
     def wait(specs):
         last=None
-        for _ in range(16):
+        for attempt in range(10):
             try:
                 ns=nodes();return [locate(ns,s) for s in specs]
-            except (LookupError,ValueError,ET.ParseError,subprocess.SubprocessError) as e:last=e
+            except (LookupError,ValueError,ET.ParseError,subprocess.SubprocessError) as e:
+                last=e
+                if attempt==0 and fixture:print(stage,str(e),r.get("last_nodes"),flush=True)
             time.sleep(.5)
-        raise RuntimeError(f"Expected Android UI not found for {specs}") from last
+        raise RuntimeError(f"{stage}: expected Android UI not found: {last}") from last
     try:
         if sh("getprop","ro.kernel.qemu")!="1":raise RuntimeError("Not emulator")
         if sh("settings","get","global","airplane_mode_on")!="1":raise RuntimeError("Airplane mode must be on")
@@ -56,8 +67,11 @@ def main():
                 adb("exec-in",f"run-as {pkg} sh -c 'cat > files/{name}'",data=json.dumps(obj,ensure_ascii=False).encode())
         result=sh("am","start","-W","-n",pkg+"/"+activity)
         if "Error" in result:raise RuntimeError("Launch failed")
+        launched=True
+        print(result,flush=True)
         for case in c["cases"]:
-            safe_name(case["name"])
+            stage=safe_name(case["name"])
+            print("Checking",stage,flush=True)
             for action in case.get("actions",[]):
                 if "tap" in action:
                     x1,y1,x2,y2=rect(wait([action["tap"]])[0]); sh("input","tap",(x1+x2)//2,(y1+y2)//2)
@@ -67,17 +81,37 @@ def main():
                     sh("input","swipe",*v)
                 else:raise ValueError("Unsupported action")
             if not case.get("assert"):raise ValueError("Each case needs assertions")
+            # Assert all labels and relationships on the same window snapshot.
+            specs=[item for spec in case["assert"] for item in spec.get("above",[spec])]
+            verified=iter(wait(specs))
             checks=[]
             for spec in case["assert"]:
                 if "above" in spec:
-                    x,y=wait(spec["above"]); b1,b2=rect(x),rect(y)
+                    x,y=next(verified),next(verified); b1,b2=rect(x),rect(y)
                     if b1[3]>b2[1]:raise RuntimeError("Expected first element above second")
                     checks.append({"above":spec["above"],"bounds":[b1,b2]})
                 else:
-                    n=wait([spec])[0];checks.append({"selector":spec,"bounds":rect(n)})
+                    n=next(verified);checks.append({"selector":spec,"bounds":rect(n)})
+            if fixture:
+                r.setdefault("visible_nodes",{})[stage]=r.pop("last_nodes")
             capture(a.out,r,case["name"],adb("exec-out","screencap","-p"),checks)
         finish(a.out,r,True); print(f"{len(r['screenshots'])} actual Android screenshots")
-    except Exception as e:finish(a.out,r,False,type(e).__name__);raise
+    except Exception as e:
+        if fixture and launched:
+            # Keep diagnostic evidence distinct from successful assertions.
+            r["failed_case"]=stage
+            try:
+                frame=adb("exec-out","screencap","-p")
+                r["diagnostic"]={"file":"diagnostic.png",**png_info(frame)}
+                (Path(a.out)/"diagnostic.png").write_bytes(frame)
+                print("Last visible app nodes",r.get("last_nodes"),flush=True)
+                print([line for line in sh("dumpsys","window","windows").splitlines()
+                       if "mCurrentFocus" in line or "mFocusedApp" in line],flush=True)
+                print(sh("logcat","-d","-b","crash","-t","90","AndroidRuntime:E","*:S"),flush=True)
+            except Exception as diagnostic_error:
+                print("Diagnostic capture failed:",type(diagnostic_error).__name__,flush=True)
+        finish(a.out,r,False,str(e) if fixture and isinstance(e,RuntimeError) else type(e).__name__)
+        raise
     finally:
         try:sh("am","force-stop",pkg)
         except Exception:pass

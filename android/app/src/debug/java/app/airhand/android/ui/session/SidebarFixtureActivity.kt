@@ -1,6 +1,10 @@
 package app.airhand.android.ui.session
 
+import android.content.Context
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.os.Bundle
+import java.util.Locale
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -11,6 +15,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -28,6 +33,14 @@ import app.airhand.android.ui.theme.AirhandTheme
 
 /** Offline debug fixture for the real menu. No start(), live peer, network or synthetic frames. */
 class SidebarFixtureActivity : AirhandActivity() {
+    // Apply the fixture locale before creating the Activity or the Compose dialog.
+    // Avoid restarting this first launch during a system app-language migration.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(newBase.createConfigurationContext(Configuration().apply {
+            setLocale(Locale.SIMPLIFIED_CHINESE)
+        }))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
@@ -43,7 +56,8 @@ class SidebarFixtureActivity : AirhandActivity() {
             }
             DisposableEffect(session) { onDispose { session.close() } }
             val settings by app.settings.flow.collectAsState()
-            var open by remember { mutableStateOf(true) }
+            var open by remember { mutableStateOf(false) }
+            var openedOnce by remember { mutableStateOf(false) }
             var larger by remember { mutableStateOf(false) }
             var mode by remember { mutableStateOf(UiMode.TRACKPAD) }
             var confirm by remember { mutableStateOf(false) }
@@ -53,18 +67,22 @@ class SidebarFixtureActivity : AirhandActivity() {
                 Box(Modifier.fillMaxSize().background(if (larger) Color.White else Color(0xFF111927))) {
                     if (open) Text("Motide · QA", color = if (larger) Color.DarkGray else Color.LightGray,
                         modifier = Modifier.align(if (larger) Alignment.TopEnd else Alignment.TopStart).padding(32.dp))
-                    else Button(onClick = { larger = true; open = true }, modifier = Modifier.align(Alignment.Center)) {
-                        Text("QA 130%")
+                    else Button(onClick = { larger = openedOnce; openedOnce = true; open = true },
+                        modifier = Modifier.align(Alignment.Center)) {
+                        Text(if (openedOnce) "QA 130%" else "QA 100%")
                     }
                 }
                 val density = LocalDensity.current
+                val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
                 CompositionLocalProvider(LocalDensity provides Density(density.density, if (larger) 1.3f else 1f)) {
                     if (open) SessionMenu(session, os, !larger, false, SessionTab.QUICK, close,
                         onDisconnect = { close(); confirm = true }) { page ->
                         when (page) {
                             SessionPage.QUICK -> QuickControls(
-                                session = session, landscape = true, mode = mode, tablet = false, nativeTablet = false,
-                                hostOs = os, hostReady = true, onMode = { mode = it }, onFit = close, onRotate = close,
+                                session = session, landscape = landscape, mode = mode, tablet = false, nativeTablet = false,
+                                hostOs = os, hostReady = true, onMode = { mode = it }, onFit = close,
+                                onRotate = { requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                    else ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE },
                                 onKeyboard = close, onPip = close, inputReady = !larger, navActions = emptyList(), extra = {},
                             )
                             SessionPage.VIDEO -> VideoCategoryPage(session, settings, app::updateSettings)
