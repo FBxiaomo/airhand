@@ -3,8 +3,12 @@ package app.airhand.android.ui.session
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,7 +25,6 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +46,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -91,11 +95,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
@@ -142,6 +148,8 @@ import app.airhand.android.ui.screenResolution
 import app.airhand.android.ui.snapPercent
 import app.airhand.android.ui.theme.Brand
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -149,8 +157,8 @@ import kotlin.math.roundToInt
  * 手机上的远程画面。
  *
  * 画面占满屏幕，从贴边细线向内滑动打开 [SessionMenu]。
- * 打开键盘时上面多一排特殊键（Esc、Tab、Ctrl、方向键……）。画面不缩小：键盘上面放得下就挪到键盘上面，
- * 放不下（横屏、对方是竖着的手机）就跟着光标挪，光标所在的地方一直在键盘上面（[RemoteView.setKeyboardInset]）。
+ * 打开键盘时上面多一排特殊键（Esc、Tab、Ctrl、方向键……）。画面随输入区等比缩放、居中，
+ * 收起后恢复原来的取景（[RemoteView.setKeyboardInset]）。
  * 控制手机时底部有返回 / 主页 / 最近任务三个键。第一次使用某种操作方式时先说明手势。
  * 控制电脑时可以在画面上叠一层游戏按键（菜单 → 游戏，见 [GameControls]），编辑方案时盖上 [GameEditOverlay]。
  * 设置里打开状态信息时画面上方显示它（[StatsHud]）。
@@ -306,7 +314,7 @@ fun PhoneSession(
     val imeVisible = WindowInsets.isImeVisible
     var imeWasVisible by remember { mutableStateOf(false) }
     val hasShortcuts = ShortcutDefaults.supports(os)
-    val shortcutPanel = hasShortcuts && keyboardOpen.value && shortcutsOpen
+    val shortcutPanel = !compact && !access.viewOnly && hasShortcuts && keyboardOpen.value && shortcutsOpen
     LaunchedEffect(keyboardOpen.value, shortcutPanel, compact) {
         if (!compact && keyboardOpen.value && !shortcutPanel) view.showKeyboard() else view.hideKeyboard()
     }
@@ -322,24 +330,8 @@ fun PhoneSession(
     // 系统键盘没弹出来（快捷键面板、实体键盘）时返回键关掉键盘；弹出来时返回键是系统键盘自己收
     BackHandler(enabled = inputBar && !imeVisible && !menu && editor == null) { keyboardOpen.value = false }
 
-    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    val keyRow = 48.dp
-    // 快捷键面板和刚才的系统键盘一样高，换的时候画面不跳；这个方向上还没弹出过系统键盘时用个差不多的高度
-    var imeHeight by remember(landscape) { mutableStateOf(0.dp) }
-    LaunchedEffect(imeBottom) { if (imeVisible && imeBottom > imeHeight) imeHeight = imeBottom }
-    val panelHeight = if (imeHeight >= 120.dp) imeHeight else if (landscape) 180.dp else 260.dp
-    val keysBar = when {
-        shortcutPanel -> keyRow + panelHeight
-        inputBar -> keyRow
-        else -> 0.dp
-    }
-    // 特殊键下面是系统键盘；快捷键面板时它们在最下面
-    val barBottom = if (shortcutPanel) 0.dp else imeBottom
+    var inputInset by remember(view) { mutableStateOf(0.dp) }
     val navActions = listOf(SystemAction.BACK, SystemAction.HOME, SystemAction.RECENTS).filter { it in actions }
-    // 画面不跟着键盘缩小：键盘和特殊键挡着多高告诉 RemoteView，它把画面（放不下时是光标所在的地方）挪到键盘上面
-    val density = LocalDensity.current
-    val imeInsetPx = if (inputBar) with(density) { (barBottom + keysBar).toPx() } else 0f
-    LaunchedEffect(imeInsetPx, landscape) { view.setKeyboardInset(imeInsetPx) }
 
     // 被控端的提示（采集失败、不能操作……）和本机的问题
     val messages = notices.entries.filter { it.key !in dismissed }.mapNotNull {
@@ -402,31 +394,15 @@ fun PhoneSession(
                 }
             }
 
-            // 组字中的文字（拼音等），显示在特殊键上方
-            if (imeVisible && kb.composing.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.Black.copy(alpha = 0.8f),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = imeBottom + keysBar + 8.dp),
-                ) {
-                    Text(kb.composing, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 18.sp)
-                }
-            }
-
-            if (inputBar) {
-                KeysBar(
-                    kb,
-                    os,
-                    compact = landscape,
+            if (!access.viewOnly) {
+                SessionKeyboard(
+                    kb, os, landscape, view,
+                    visible = inputBar,
                     shortcuts = shortcutPanel,
                     onShortcuts = if (hasShortcuts) ({ shortcutsOpen = !shortcutsOpen }) else null,
                     onHide = { keyboardOpen.value = false },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = barBottom)
-                        .height(keysBar),
+                    onInset = { inputInset = it },
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
 
@@ -435,7 +411,7 @@ fun PhoneSession(
                     atEnd = menuAtEnd,
                     initialFraction = settings.sidebarFraction,
                     visible = !menu,
-                    bottomInset = barBottom + keysBar,
+                    bottomInset = inputInset,
                     onOpen = { openMenu(SessionTab.QUICK) },
                     onSwapSide = { app.updateSettings { it.copy(sidebarAtEnd = !it.sidebarAtEnd) } },
                     onMove = { fraction -> app.updateSettings { it.copy(sidebarFraction = fraction) } },
@@ -448,7 +424,7 @@ fun PhoneSession(
                         session,
                         onOpen = { openMenu(SessionTab.FILES) },
                         modifier = Modifier.align(Alignment.BottomCenter)
-                            .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(bottom = barBottom + keysBar)))
+                            .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(bottom = inputInset)))
                             .padding(horizontal = 24.dp, vertical = 8.dp)
                             .widthIn(max = 340.dp),
                     )
@@ -1723,6 +1699,94 @@ private fun GestureTips(mode: Gestures.Mode, nativeTablet: Boolean, onDone: () -
 
 // ───────────────────────────── 键盘上方的特殊键 / 手机导航键 ─────────────────────────────
 
+/** 实际量出的输入区高度也是画面的底边。系统 IME 自带逐帧的 inset，只有应用自己的控件需要动画。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SessionKeyboard(
+    kb: KeyboardController,
+    os: OsKind,
+    landscape: Boolean,
+    view: RemoteView,
+    visible: Boolean,
+    shortcuts: Boolean,
+    onShortcuts: (() -> Unit)?,
+    onHide: () -> Unit,
+    onInset: (Dp) -> Unit,
+    modifier: Modifier,
+) {
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val panel = remember(landscape, density) { Animatable(0f) }
+    var replacedIme by remember(panel) { mutableIntStateOf(0) }
+    // 面板与 IME 在同一个 Box 内交替出现，重叠期间取较高者。切回 IME 时保留高度直到
+    // 它接手，外接键盘或系统拒绝弹出时也能退回只有一排按键的状态。
+    LaunchedEffect(panel, visible, shortcuts) {
+        if (shortcuts) {
+            replacedIme = ime.getBottom(density)
+            val fallback = with(density) { (if (landscape) 180.dp else 260.dp).toPx() }
+            if (replacedIme > 0) panel.snapTo(replacedIme.toFloat())
+            if (replacedIme < with(density) { 120.dp.roundToPx() }) panel.animateTo(fallback, tween(180))
+        } else if (panel.value > 0f) {
+            if (visible && replacedIme > 0) {
+                withTimeoutOrNull(500L) {
+                    snapshotFlow { ime.getBottom(density) }.first { it >= replacedIme }
+                }
+            }
+            panel.animateTo(0f, tween(180))
+        }
+    }
+    DisposableEffect(view) {
+        onDispose {
+            view.setKeyboardInset(0f)
+            onInset(0.dp)
+        }
+    }
+    Column(
+        modifier.fillMaxWidth().onSizeChanged { size ->
+            view.setKeyboardInset(size.height.toFloat())
+            onInset(with(density) { size.height.toDp() })
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AnimatedVisibility(
+            visible = visible && WindowInsets.isImeVisible && !shortcuts && kb.composing.isNotEmpty(),
+            enter = expandVertically(tween(120), expandFrom = Alignment.Bottom),
+            exit = shrinkVertically(tween(120), shrinkTowards = Alignment.Bottom),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.8f),
+                modifier = Modifier.padding(bottom = 8.dp),
+            ) {
+                Text(kb.composing, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    fontSize = 18.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            }
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = expandVertically(tween(160), expandFrom = Alignment.Bottom),
+            exit = shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom),
+        ) {
+            KeysBar(kb, os, landscape, shortcuts, onShortcuts, onHide)
+        }
+        Box(Modifier.fillMaxWidth()) {
+            Spacer(Modifier.windowInsetsBottomHeight(ime))
+            if (panel.value > 0f) {
+                CompositionLocalProvider(LocalContentColor provides Color.White) {
+                    BoxWithConstraints(
+                        Modifier.fillMaxWidth().height(with(density) { panel.value.toDp() }).background(Color(0xFF1B1F2B)),
+                    ) {
+                        val panelWidth = maxWidth
+                        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
+                            Shortcuts(os, kb::chord, availableWidth = panelWidth)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * 键盘上方的特殊键。控制电脑时右边多一个“快捷键”（[onShortcuts]）：点了把系统键盘换成快捷键面板
  * （[shortcuts]，在特殊键下面），这时它变成“键盘”，再点换回来
@@ -1735,10 +1799,9 @@ private fun KeysBar(
     shortcuts: Boolean = false,
     onShortcuts: (() -> Unit)?,
     onHide: () -> Unit,
-    modifier: Modifier,
 ) {
     val meta = if (os == OsKind.MAC) "⌘" else if (os == OsKind.ANDROID) "◯" else "Win"
-    Column(modifier.fillMaxWidth().background(Color(0xFF1B1F2B))) {
+    Column(Modifier.fillMaxWidth().background(Color(0xFF1B1F2B))) {
         var group by rememberSaveable { mutableIntStateOf(0) }
         var chooseGroup by remember { mutableStateOf(false) }
         val groups = listOf(R.string.session_keys_basic, R.string.session_keys_navigation, R.string.session_keys_function)
@@ -1789,17 +1852,6 @@ private fun KeysBar(
             }
             IconButton(onClick = onHide, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
-            }
-        }
-        if (shortcuts) {
-            // 没套 Surface：面板里没写颜色的字和图标用白色（不然是黑色）
-            CompositionLocalProvider(LocalContentColor provides Color.White) {
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                    val panelWidth = maxWidth
-                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
-                        Shortcuts(os, kb::chord, availableWidth = panelWidth)
-                    }
-                }
             }
         }
     }
