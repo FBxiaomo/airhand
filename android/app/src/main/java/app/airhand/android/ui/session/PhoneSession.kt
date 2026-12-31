@@ -77,6 +77,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -1868,7 +1869,15 @@ private fun KeysBar(
                 )
             }
             if (onShortcuts != null) {
-                Key(stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts), compact, onClick = onShortcuts)
+                // 两种名称共用一个触控范围，切换时不挤压旁边可横滑的特殊键。
+                val keyboard = stringResource(R.string.menu_keyboard)
+                val panel = stringResource(R.string.menu_shortcuts)
+                val measure = rememberTextMeasurer()
+                val style = LocalTextStyle.current.copy(fontSize = 13.sp)
+                val labelWidth = maxOf(measure.measure(keyboard, style).size.width, measure.measure(panel, style).size.width)
+                // 与紧凑键每侧 8 dp 内边距和 2 dp 外边距一致。
+                val toggleWidth = maxOf(60.dp, with(LocalDensity.current) { labelWidth.toDp() } + 20.dp)
+                Key(if (shortcuts) keyboard else panel, compact = true, modifier = Modifier.width(toggleWidth), onClick = onShortcuts)
             }
             IconButton(onClick = onHide, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = MaterialTheme.colorScheme.onSurface)
@@ -1908,7 +1917,7 @@ private fun Key(
         contentAlignment = Alignment.Center,
     ) {
         Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.48f), textAlign = TextAlign.Center,
-            style = if (feedback) MaterialTheme.typography.labelLarge else androidx.compose.material3.LocalTextStyle.current,
+            style = if (feedback) MaterialTheme.typography.labelLarge else LocalTextStyle.current,
             fontSize = if (compact) 13.sp else 14.sp)
     }
 }

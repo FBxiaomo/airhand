@@ -612,10 +612,18 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         if (editor == null) wheelBy(h.toFloat(), v.toFloat(), t)
     }
 
+    private fun overKeyboard(e: MotionEvent): Boolean {
+        if (keyboardInset <= 0f || e.y < visibleHeight()) return false
+        // Android 14 起双指滚动事件的位置是系统合成的，并非鼠标落点。
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            e.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val action = e.actionMasked
-        val owner = permittedOwner()
+        // 输入区空隙上的按下不能变成远端底边的点击。已从画面开始的拖动仍须正常松开。
+        val owner = if (action == MotionEvent.ACTION_DOWN && overKeyboard(e)) null else permittedOwner()
         val epoch = host.pointerEpoch()
         if (sequence.invalid(owner, epoch)) cancelPointerSequence()
         if (action == MotionEvent.ACTION_CANCEL) {
@@ -793,6 +801,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         if (permittedOwner() != TouchOwner.REMOTE) return super.onGenericMotionEvent(e)
         if (touchpadScroll(e)) return true
         if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
+        if (!mouseButtons.pressed && overKeyboard(e)) return true
         // 鼠标指针停在哪（编辑方案时也记着）：被系统改成滑动的滚轮从这里开始
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) swipeWheel.pointerAt(e.x, e.y)
         // 编辑方案时不操作对方
