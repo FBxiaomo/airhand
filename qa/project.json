@@ -17,93 +17,34 @@
     "abi": "x86_64",
     "ndk": "27.2.12479018",
     "package": "app.airhand.android.debug",
-    "activity": "app.airhand.android.ui.MainActivity",
+    "activity": "app.airhand.android.ui.session.SidebarFixtureActivity",
     "size": "1080x2400",
-    "density": 360,
-    "kind": "native-app",
+    "density": 400,
+    "kind": "native-fixture",
     "synthetic_fixture_confirmed": true,
     "seed_json": {
       "settings.json": {
         "server": "127.0.0.1:1",
-        "serverName": "QA Relay A",
-        "fingerprint": "",
-        "language": "en",
-        "relays": [
-          {"server": "127.0.0.1:2", "name": "QA Relay B", "fingerprint": ""}
-        ],
-        "selectedServer": "",
+        "serverName": "QA Offline",
+        "language": "zh-CN",
         "checkUpdates": false
-      },
-      "pairing.json": {
-        "code": "360247",
-        "locked": false,
-        "paired": [
-          {"key": "abababababababababababababababababababababababababababababababab", "name": "QA Controller", "since": 1780000000000}
-        ]
-      },
-      "devices.json": [
-        {
-          "server": "127.0.0.1:2",
-          "code": "123456",
-          "hostName": "QA Laptop",
-          "hostOs": "windows",
-          "lastUsed": 1780000000000
-        }
-      ]
+      }
     },
     "cases": [
-      {
-        "name": "relay-a-empty-devices",
-        "assert": [
-          {"text": "6-digit control code"},
-          {"text": "My devices"},
-          {"above": [{"text": "6-digit control code"}, {"text": "My devices"}]}
-        ]
-      },
-      {
-        "name": "switch-to-relay-b",
-        "actions": [
-          {"tap": {"text": "QA Relay A"}},
-          {"tap": {"text": "QA Relay B"}}
-        ],
-        "assert": [
-          {"text": "6-digit control code"},
-          {"text": "Recent device"},
-          {"text": "QA Laptop"},
-          {"above": [{"text": "6-digit control code"}, {"text": "Recent device"}]}
-        ]
-      },
-      {
-        "name": "switch-back-relay-a",
-        "actions": [
-          {"tap": {"text": "QA Relay B"}},
-          {"tap": {"text": "QA Relay A"}}
-        ],
-        "assert": [
-          {"text": "6-digit control code"},
-          {"text": "My devices"},
-          {"above": [{"text": "6-digit control code"}, {"text": "My devices"}]}
-        ]
-      },
-      {
-        "name": "paired-controller",
-        "actions": [
-          {"tap": {"text": "Settings"}},
-          {"tap": {"text": "Network"}},
-          {"tap": {"text": "Paired devices"}}
-        ],
-        "assert": [{"text": "QA Controller"}, {"text": "Forget"}]
-      },
-      {
-        "name": "forget-one-confirm",
-        "actions": [{"tap": {"text": "Forget"}}],
-        "assert": [{"text": "Forget this device?"}, {"text": "Forget"}]
-      },
-      {
-        "name": "forgot-one-controller",
-        "actions": [{"tap": {"text": "Forget"}}],
-        "assert": [{"text": "Paired devices"}, {"text": "None yet"}]
-      }
+      {"name":"01-quick","assert":[{"text":"键盘"},{"text":"声音：开"},{"text":"切到竖屏"},{"text":"常用"},{"text":"手势"},{"text":"断开"},{"text":"游戏"},{"text":"均衡"},{"above":[{"text":"键盘"},{"text":"均衡"}]}]},
+      {"name":"02-quality-sound","actions":[{"tap":{"text":"高清"}},{"tap":{"text":"声音：开"}}],"assert":[{"text":"画质 · 高清"},{"text":"声音：关"},{"text":"断开"}]},
+      {"name":"03-video","actions":[{"tap":{"text":"影音"}}],"assert":[{"text":"画质预设"},{"text":"省流"},{"text":"原画"},{"text":"音频"},{"above":[{"text":"画质预设"},{"text":"高清"}]}]},
+      {"name":"04-audio","actions":[{"tap":{"text":"音频"}}],"assert":[{"text":"播放远端系统声音"},{"text":"音画同步"},{"text":"静音远端扬声器"}]},
+      {"name":"05-help","actions":[{"tap":{"text":"手势"}}],"assert":[{"text":"手势说明"},{"text":"单击"},{"text":"返回"},{"text":"断开"}]},
+      {"name":"06-return-audio","actions":[{"tap":{"text":"返回"}}],"assert":[{"text":"播放远端系统声音"},{"text":"音画同步"},{"text":"手势"}]},
+      {"name":"07-touch","actions":[{"tap":{"text":"操作"}}],"assert":[{"text":"鼠标与触控"},{"text":"双指滑动速度"},{"text":"剪贴板"}]},
+      {"name":"08-shortcuts","actions":[{"tap":{"text":"键盘"}}],"assert":[{"text":"系统"},{"text":"办公"},{"text":"编程"},{"text":"断开"}]},
+      {"name":"09-clipboard","actions":[{"tap":{"text":"剪贴板"}}],"assert":[{"text":"同步到对方的剪贴板"},{"text":"作为键盘输入发送"}]},
+      {"name":"10-files","actions":[{"tap":{"text":"文件"}}],"assert":[{"text":"文件传输中心"},{"text":"发送文件"},{"above":[{"text":"文件传输中心"},{"text":"发送文件"}]}]},
+      {"name":"11-layout","actions":[{"tap":{"text":"游戏"}}],"assert":[{"text":"方案"},{"text":"新建方案"},{"text":"编辑布局"},{"text":"断开"}]},
+      {"name":"12-quick-restored","actions":[{"tap":{"text":"常用"}}],"assert":[{"text":"画质 · 高清"},{"text":"声音：关"},{"text":"手势"}]},
+      {"name":"13-confirm","actions":[{"tap":{"text":"断开"}}],"assert":[{"text":"断开连接？"},{"text":"取消"}]},
+      {"name":"14-large-left","actions":[{"tap":{"text":"取消"}},{"tap":{"text":"QA 130%"}}],"assert":[{"text":"键盘"},{"text":"声音：关"},{"text":"切到竖屏"},{"text":"手势"},{"text":"断开"}]}
     ]
   },
   "browser": {

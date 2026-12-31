@@ -692,7 +692,7 @@ private fun HudItem(label: String, value: String) {
 // ───────────────────────────── 菜单 ─────────────────────────────
 
 @Composable
-private fun QuickControls(
+internal fun QuickControls(
     session: RemoteSession,
     landscape: Boolean,
     mode: UiMode,
@@ -854,7 +854,7 @@ private fun SessionDisplayTools(session: RemoteSession) {
 }
 
 @Composable
-private fun AudioPage(session: RemoteSession) {
+internal fun AudioPage(session: RemoteSession) {
     val audioOn by session.audioOn.collectAsState()
     val hostMute by session.hostMute.collectAsState()
     val avSyncOn by session.avSyncOn.collectAsState()
@@ -1192,7 +1192,7 @@ private fun Displays(session: RemoteSession, onDone: () -> Unit) {
 }
 
 @Composable
-private fun VideoCategoryPage(
+internal fun VideoCategoryPage(
     session: RemoteSession,
     settings: Settings,
     onUpdate: ((Settings) -> Settings) -> Unit,
@@ -1255,7 +1255,7 @@ private fun VirtualMouseOptions(code: String, mouse: VirtualMouse) {
 /** 鼠标与触控（虚拟鼠标、锁定鼠标、本地光标、外接鼠标滚轮、屏幕双指滑动） */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun MouseTouchCategoryPage(
+internal fun MouseTouchCategoryPage(
     session: RemoteSession,
     os: OsKind,
     settings: Settings,
@@ -1342,7 +1342,7 @@ private fun MouseTouchCategoryPage(
 
 /** 键盘与输入（双击侧边线开关键盘、Mac 互换 Ctrl/⌘、快捷键/系统操作） */
 @Composable
-private fun KeyboardCategoryPage(
+internal fun KeyboardCategoryPage(
     session: RemoteSession,
     os: OsKind,
     actions: List<SystemAction>,
@@ -1481,7 +1481,7 @@ private fun PercentSliderRow(label: String, value: Int, min: Int, max: Int, step
 }
 
 @Composable
-private fun ClipboardActions(session: RemoteSession, inputReady: Boolean, onDone: () -> Unit) {
+internal fun ClipboardActions(session: RemoteSession, inputReady: Boolean, onDone: () -> Unit) {
     val app = AirhandApp.instance
     val ctx = LocalContext.current
     fun withText(f: (String) -> Unit) {
@@ -1626,7 +1626,7 @@ private fun gestureList(mode: Gestures.Mode, nativeTablet: Boolean): List<Pair<I
 }
 
 @Composable
-private fun GestureHelp(mode: Gestures.Mode, nativeTablet: Boolean) {
+internal fun GestureHelp(mode: Gestures.Mode, nativeTablet: Boolean) {
     gestureList(mode, nativeTablet).forEach { (g, a) ->
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(stringResource(g), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(0.42f))
