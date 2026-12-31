@@ -1,6 +1,7 @@
 """Measurements of the real Android SurfaceView, IME, extra keys and touch events."""
 import hashlib
 from pathlib import Path
+import re
 import subprocess
 import time
 
@@ -52,6 +53,48 @@ def observe(adb, sh, result, case, checks, nodes, density):
         x, y, r, b = next(o["bounds"] for o in checks if o.get("selector") == {"desc": "收起键盘"})
         top = (y + b - row) / 2
         checks.append({"keysTop": top})
+        targets = {}
+        for label in ("Esc", "Tab", "Ctrl", "Alt", "⇧", "键盘" if mode == "panel" else "快捷键"):
+            bounds = next((n.get("target", "") for n in nodes if n.get("text") == label), "")
+            coords = list(map(int, re.findall(r"-?\d+", bounds)))
+            check(len(coords) == 4, "missing key " + label)
+            if len(coords) == 4:
+                l, t, right, bottom = coords
+                check(right-l >= row and bottom-t >= row, "incomplete target " + label)
+                targets[label] = coords
+        checks.append({"keyTargets": targets})
+        toggle = targets.get("键盘" if mode == "panel" else "快捷键")
+        if toggle:
+            bounds = toggle[::2]
+            baseline = result.setdefault("toggleBounds", {}).setdefault(str(int(f["vw"])), bounds)
+            check(bounds == baseline, "toggle moved between modes")
+        if name in ("02-wide-ime", "07-hardware-row", "17-tall-ime", "18-tall-panel"):
+            def inputs(lines):
+                return [s for s in lines if s.startswith(("move ", "button "))]
+            # The center of a measured gap between Esc and Tab. Also try the wide empty
+            # section of the keyboard where the video used to be visible.
+            gap = (targets["Esc"][2] + targets["Tab"][0]) // 2
+            points = [[gap, round(top+row/2)]]
+            if f["vw"] == 2400:
+                points.append([1200, round(top+row/2)])
+            for pt in points:
+                sh("input","tap",*pt)
+            time.sleep(.4)
+            after = log(adb)
+            new = inputs(after)[len(inputs(raw)):]
+            check(not new, "keyboard gap leaked pointer input")
+            checks.append({"keyboardGaps": points, "remoteEvents": new})
+            raw = after
+        if name == "07-hardware-row":
+            start = [1200, round(top-300)]
+            end = [1200, round(top+row/2)]
+            sh("input","swipe",*start,*end,300)
+            time.sleep(.5)
+            before_edges = [s for s in raw if s.startswith("button ")]
+            raw = log(adb)
+            edges = [s for s in raw if s.startswith("button ")][len(before_edges):]
+            check(edges == ["button true","button false"], "drag to keyboard must release once")
+            checks.append({"dragAcross": [start,end], "buttonEdges": edges})
         if mode in ("row", "ime"):
             check(abs(top - (f["vh"] - row - f["ime"])) <= 2, "extra row not aligned to keyboard")
         if mode == "panel":

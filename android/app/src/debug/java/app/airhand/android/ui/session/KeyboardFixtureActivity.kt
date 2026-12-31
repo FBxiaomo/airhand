@@ -165,6 +165,8 @@ class KeyboardFixtureActivity : AirhandActivity(), RemoteView.Host {
         for (event in events.filterIsInstance<JSONObject>()) {
             if (event.optString("type") == "mouseMove") {
                 Log.i("KeyboardQA", "move " + event.getDouble("x") + " " + event.getDouble("y"))
+            } else if (event.optString("type") == "mouseButton") {
+                Log.i("KeyboardQA", "button " + event.getBoolean("down"))
             }
         }
     }
