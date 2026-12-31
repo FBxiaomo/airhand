@@ -14,6 +14,16 @@ def locate(ns,spec):
     if len(got)!=1: raise LookupError(f"{spec}: expected a unique node, got {len(got)}")
     rect(got[0]); return got[0]
 
+def immersive_tip(nodes):
+    """Only acknowledge Android's first-use gesture tutorial on the disposable emulator."""
+    system = [n for n in nodes if n.get("package") in {"android", "com.android.systemui"}]
+    titles = [n for n in system if n.get("text","").strip().casefold()=="viewing full screen"]
+    buttons = [n for n in system if n.get("text","").strip().casefold()=="got it"
+               and n.get("enabled")=="true" and n.get("clickable")=="true"]
+    if len(titles)==1 and len(buttons)==1 and titles[0]["package"]==buttons[0]["package"]:
+        return rect(buttons[0])
+    return None
+
 def main():
     p=argparse.ArgumentParser();p.add_argument("--config",default="qa/project.json");p.add_argument("--apk",required=True);p.add_argument("--serial",default="emulator-5554");p.add_argument("--out",required=True);a=p.parse_args()
     c=load_config(a.config,"android"); pkg=c["package"];activity=c["activity"]
@@ -26,6 +36,7 @@ def main():
         proc=subprocess.run(["adb","-s",a.serial,*map(str,args)],input=data,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=timeout,check=True);return proc.stdout
     def sh(*args):return adb("shell",*args).decode("utf8","replace").strip()
     fixture=c["kind"]=="native-fixture" and c.get("synthetic_fixture_confirmed") is True
+    sidebar=fixture and activity=="app.airhand.android.ui.session.SidebarFixtureActivity"
     launched=False
     stage="launch"
     def nodes():
@@ -34,7 +45,16 @@ def main():
         if fixture: sh("uiautomator","dump",path)
         else: sh("uiautomator","dump","--compressed",path)
         root=ET.fromstring(adb("exec-out","cat",path))
-        visible=[n.attrib for n in root.iter("node") if n.get("package")==pkg]
+        all_nodes=[n.attrib for n in root.iter("node")]
+        if sidebar and not r.get("tutorial_dismissed"):
+            tip=immersive_tip(all_nodes)
+            if tip:
+                x1,y1,x2,y2=tip
+                print("Dismissing Android fullscreen gesture tutorial",tip,flush=True)
+                sh("input","tap",(x1+x2)//2,(y1+y2)//2)
+                r["tutorial_dismissed"]=True
+                raise LookupError("Waiting for the fullscreen tutorial to close")
+        visible=[node for node in all_nodes if node.get("package")==pkg]
         if fixture:
             r["last_nodes"]=[{k:n.get(k,"")[:160] for k in ("text","content-desc","bounds","enabled","selected","checked","clickable")}
                              for n in visible if n.get("text") or n.get("content-desc")][:100]
@@ -47,6 +67,14 @@ def main():
             except (LookupError,ValueError,ET.ParseError,subprocess.SubprocessError) as e:
                 last=e
                 if attempt==0 and fixture:print(stage,str(e),r.get("last_nodes"),flush=True)
+                if (sidebar and attempt==3 and specs==[{"text":"QA 100%"}] and not r.get("last_nodes")
+                        and not r["screenshots"]):
+                    # A non-accessible system tutorial can own the window. Never guess tap coordinates.
+                    print("No app nodes on initial launch. Reopening fixture with system bars visible.",flush=True)
+                    sh("am","force-stop",pkg)
+                    result=sh("am","start","-W","-n",pkg+"/"+activity,"--ez","qa_keep_system_bars","true")
+                    if "Error" in result:raise RuntimeError("System-bar fixture launch failed")
+                    r["kept_system_bars"]=True
             time.sleep(.5)
         raise RuntimeError(f"{stage}: expected Android UI not found: {last}") from last
     try:
@@ -69,6 +97,7 @@ def main():
         if "Error" in result:raise RuntimeError("Launch failed")
         launched=True
         print(result,flush=True)
+        if sidebar:time.sleep(2)
         for case in c["cases"]:
             stage=safe_name(case["name"])
             print("Checking",stage,flush=True)
@@ -83,7 +112,19 @@ def main():
             if not case.get("assert"):raise ValueError("Each case needs assertions")
             # Assert all labels and relationships on the same window snapshot.
             specs=[item for spec in case["assert"] for item in spec.get("above",[spec])]
-            verified=iter(wait(specs))
+            try:
+                verified=iter(wait(specs))
+            except RuntimeError as error:
+                if not sidebar or not r.get("last_nodes"):raise
+                # A failed assertion still fails the run. Collect the other views if
+                # the next action can be uniquely located in this same test package.
+                frame=adb("exec-out","screencap","-p")
+                filename=safe_name("diagnostic-"+stage+".png")
+                r.setdefault("assertion_failures",{})[stage]={"file":filename,**png_info(frame),
+                    "error":str(error),"nodes":r.pop("last_nodes")}
+                (Path(a.out)/filename).write_bytes(frame)
+                print("Failed UI assertion:",error,flush=True)
+                continue
             checks=[]
             for spec in case["assert"]:
                 if "above" in spec:
@@ -95,6 +136,8 @@ def main():
             if fixture:
                 r.setdefault("visible_nodes",{})[stage]=r.pop("last_nodes")
             capture(a.out,r,case["name"],adb("exec-out","screencap","-p"),checks)
+        if r.get("assertion_failures"):
+            raise RuntimeError("Unmet sidebar assertions: "+", ".join(r["assertion_failures"]))
         finish(a.out,r,True); print(f"{len(r['screenshots'])} actual Android screenshots")
     except Exception as e:
         if fixture and launched:
@@ -105,7 +148,7 @@ def main():
                 r["diagnostic"]={"file":"diagnostic.png",**png_info(frame)}
                 (Path(a.out)/"diagnostic.png").write_bytes(frame)
                 print("Last visible app nodes",r.get("last_nodes"),flush=True)
-                print([line for line in sh("dumpsys","window","windows").splitlines()
+                print([line for line in sh("dumpsys","window").splitlines()
                        if "mCurrentFocus" in line or "mFocusedApp" in line],flush=True)
                 print(sh("logcat","-d","-b","crash","-t","90","AndroidRuntime:E","*:S"),flush=True)
             except Exception as diagnostic_error:

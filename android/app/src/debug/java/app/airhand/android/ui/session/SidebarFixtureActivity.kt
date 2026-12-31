@@ -44,7 +44,9 @@ class SidebarFixtureActivity : AirhandActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
+        if (!intent.getBooleanExtra("qa_keep_system_bars", false)) {
+            WindowInsetsControllerCompat(window, window.decorView).hide(WindowInsetsCompat.Type.systemBars())
+        }
         val app = AirhandApp.instance
         setContent {
             val session = remember {

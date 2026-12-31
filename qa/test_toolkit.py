@@ -2,13 +2,22 @@
 import io,json,os,struct,subprocess,sys,tempfile,unittest,zlib
 from pathlib import Path
 from evidence import png_info,start,capture,finish,safe_name
-from android_capture import locate,rect
+from android_capture import locate,rect,immersive_tip
 def sample_png():
     def chunk(kind,data):
         return struct.pack(">I",len(data))+kind+data+struct.pack(">I",zlib.crc32(kind+data)&0xffffffff)
     # Real PNG encoder, synthetic solid-color test data, never a UI screenshot.
     return b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR",struct.pack(">IIBBBBB",64,64,8,2,0,0,0))+chunk(b"IDAT",zlib.compress((b"\x00"+b"\xaa\xbb\xcc"*64)*64))+chunk(b"IEND",b"")
 class KitTests(unittest.TestCase):
+    def test_immersive_tutorial_requires_matched_system_window(self):
+        title={"text":"Viewing full screen","package":"com.android.systemui"}
+        ok={"text":"Got it","package":title["package"],"clickable":"true","enabled":"true","bounds":"[1589,413][1765,533]"}
+        self.assertEqual(immersive_tip([title,ok]),[1589,413,1765,533])
+        self.assertIsNone(immersive_tip([ok]))
+        self.assertIsNone(immersive_tip([title,ok,ok]))
+        self.assertIsNone(immersive_tip([title,dict(ok,package="app.airhand.android.debug")]))
+        self.assertIsNone(immersive_tip([title,dict(ok,enabled="false")]))
+        self.assertIsNone(immersive_tip([title,dict(ok,text="Allow")]))
     def test_png_dimensions(self):
         self.assertEqual((png_info(sample_png())["width"],png_info(sample_png())["height"]),(64,64))
     def test_corrupt_png(self):
