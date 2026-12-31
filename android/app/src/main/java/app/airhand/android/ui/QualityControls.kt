@@ -109,6 +109,7 @@ internal fun QualityControls(
     onCodec: (Codec?) -> Unit,
     inSession: Boolean = false,
     horizontalPadding: Dp = 16.dp,
+    onSaveDefault: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val preset = Preset.match(q)
@@ -141,6 +142,12 @@ internal fun QualityControls(
             q.adaptive,
             horizontalPadding = horizontalPadding,
         ) { onQuality(q.copy(adaptive = it)) }
+    }
+    if (inSession) {
+        TextButton(
+            onClick = { onSaveDefault?.invoke() }, enabled = onSaveDefault != null,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding).heightIn(min = SessionControlMetrics.height),
+        ) { Text(stringResource(R.string.session_quality_save_default)) }
     }
     Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.codec), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))

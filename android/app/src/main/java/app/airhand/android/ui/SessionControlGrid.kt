@@ -68,7 +68,16 @@ internal fun SessionControlCell(
             if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = foreground)
             Text(label, style = MaterialTheme.typography.labelLarge, color = foreground, textAlign = TextAlign.Center)
         }
-        QuickCellTier.MODE -> Row(shell.padding(horizontal = 10.dp, vertical = 6.dp),
+        QuickCellTier.MODE -> if (LocalDensity.current.fontScale > 1.15f) {
+            // Put the icon on the title line so the hint gets the full width.
+            Column(shell.padding(horizontal = 10.dp, vertical = 6.dp), verticalArrangement = Arrangement.Center) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                    if (icon != null) Icon(icon, null, Modifier.size(20.dp), tint = foreground)
+                    Text(label, style = MaterialTheme.typography.labelLarge, color = foreground)
+                }
+                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            }
+        } else Row(shell.padding(horizontal = 10.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
             if (icon != null) Icon(icon, null, Modifier.size(20.dp), tint = foreground)
             Column(Modifier.weight(1f)) {

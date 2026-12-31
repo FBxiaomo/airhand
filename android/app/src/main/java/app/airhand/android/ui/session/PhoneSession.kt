@@ -1238,12 +1238,8 @@ internal fun VideoCategoryPage(
         onQuality = session::setQuality,
         onCodec = session::setCodec,
         inSession = true,
+        onSaveDefault = if (settings.quality(q.codec) != q) session::saveCurrentQualityAsDefault else null,
     )
-    TextButton(
-        onClick = session::saveCurrentQualityAsDefault,
-        enabled = settings.quality(q.codec) != q,
-        modifier = Modifier.padding(horizontal = 12.dp),
-    ) { Text(stringResource(R.string.session_quality_save_default)) }
     encoder?.let { e ->
         Text(
             stringResource(R.string.encoder_info, e.codec.label, e.width, e.height, e.name, stringResource(if (e.hardware) R.string.hardware else R.string.software)),

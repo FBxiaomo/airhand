@@ -180,7 +180,7 @@
     <string name="hardware_keys_section">外接键盘</string>
     <string name="hardware_keys_ready">服务已连接。返回远程桌面后可尝试 Win、Alt+Tab 等快捷键；如系统仍占用快捷键，请使用下方快捷键面板。</string>
     <string name="hardware_keys_enable">发送 Win 键和组合键</string>
-    <string name="hardware_keys_enable_desc">打开无障碍服务，在可操作的远程会话内尝试透传 Win、Alt+Tab 等组合键。不同平板系统的保留键可能仍无法捕获。</string>
+    <string name="hardware_keys_enable_desc">开启无障碍服务可转发 Win、Alt+Tab 等组合键。部分系统保留键无法转发。</string>
 
     <!-- 通知 -->
     <string name="notification_channel">屏幕共享</string>
@@ -772,7 +772,7 @@
     <string name="g_touch">点按、长按、滑动</string>
     <string name="g_nav_keys">底部三个键</string>
     <string name="g_move_pointer">移动指针</string>
-    <string name="g_left_click">左键单击，连点两次双击</string>
+    <string name="g_left_click">左键单击，连点两次为双击</string>
     <string name="g_right_click">右键</string>
     <string name="g_click_there">在手指处单击</string>
     <string name="g_right_click_there">在手指处右键</string>

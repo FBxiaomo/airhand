@@ -18,7 +18,7 @@
     <string name="session_view_stops_transfer">切换到仅观看会停止当前文件接收。</string>
     <string name="session_pip_stops_transfer">进入小窗会停止当前文件接收，已保存的文件会保留。</string>
     <string name="session_pip_continue">停止接收并进入小窗</string>
-    <string name="session_quality_scope">当前请求 %1$s。编码偏好自动保存，其他画质调整仅本次生效，可在下方设为默认。</string>
+    <string name="session_quality_scope">请求 %1$s。编码偏好自动保存，画质参数需手动设为默认。</string>
     <string name="session_fit_hint">恢复完整画面</string>
-    <string name="session_pip_hint">静音 · 关闭即断开</string>
+    <string name="session_pip_hint">静音，关窗断开</string>
 </resources>

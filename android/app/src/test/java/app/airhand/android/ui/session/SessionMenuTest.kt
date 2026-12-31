@@ -37,6 +37,16 @@ class SessionMenuTest {
     }
 
     @Test
+    fun scrollingToTheEndCanClearASliverWithoutLeavingALargeGap() {
+        val tops = intArrayOf(0, 48, 112, 168)
+        assertEquals(9, sessionEndSpace(tops, 103, 24))
+        assertEquals(0, sessionEndSpace(tops, 112, 24))
+        assertEquals(0, sessionEndSpace(tops, 62, 24))
+        assertEquals(0, sessionEndSpace(tops, -1, 24))
+        assertEquals(0, sessionEndSpace(tops, 192, 24))
+    }
+
+    @Test
     fun balanceQualityAndCodecChoicesWithoutShrinkingLabels() {
         assertEquals(5, sessionChoiceColumns(5, 5))
         assertEquals(3, sessionChoiceColumns(5, 4))

@@ -183,7 +183,7 @@
     <string name="hardware_keys_section">External keyboard</string>
     <string name="hardware_keys_ready">Service connected. Return to the remote desktop and try Win or Alt+Tab. If the system still reserves a shortcut, use the shortcut panel below.</string>
     <string name="hardware_keys_enable">Send Win key and shortcuts</string>
-    <string name="hardware_keys_enable_desc">Enable Motide\'s accessibility service to forward Win, Alt+Tab and similar shortcuts in a controllable remote session. Some tablet systems may still reserve certain keys.</string>
+    <string name="hardware_keys_enable_desc">Enable the accessibility service to forward Win and Alt+Tab. Some keys may be reserved by Android.</string>
 
     <!-- Notification -->
     <string name="notification_channel">Screen sharing</string>

@@ -352,6 +352,14 @@ internal fun sessionRowTop(top: Int, height: Int, viewport: Int, maxGap: Int): I
     return if (top > 0 && remaining in 1..maxGap && height > remaining && height <= viewport) viewport else top
 }
 
+/** When the list reaches its end, avoid leaving a sliver of the preceding
+ * row under the tabs. A taller cut belongs to a normal, freely scrolling list. */
+internal fun sessionEndSpace(tops: IntArray, endOffset: Int, limit: Int): Int {
+    if (endOffset <= 0) return 0
+    val next = tops.firstOrNull { it >= endOffset } ?: return 0
+    return (next - endOffset).takeIf { it <= limit } ?: 0
+}
+
 internal val LocalSessionBodyWidth = staticCompositionLocalOf { Dp.Unspecified }
 
 @Composable
@@ -384,7 +392,9 @@ private fun SessionPageBody(content: @Composable () -> Unit) {
                 tops[i] = sessionRowTop(bottom, row.height, viewport, maxGap)
                 bottom = tops[i] + row.height
             }
-            layout(bounds.maxWidth, maxOf(bounds.minHeight, bottom + 8.dp.roundToPx())) {
+            val total = bottom + 8.dp.roundToPx()
+            val endSpace = sessionEndSpace(tops, total - viewport, 24.dp.roundToPx())
+            layout(bounds.maxWidth, maxOf(bounds.minHeight, total + endSpace)) {
                 rows.forEachIndexed { i, row -> row.placeRelative(0, tops[i]) }
             }
         }
