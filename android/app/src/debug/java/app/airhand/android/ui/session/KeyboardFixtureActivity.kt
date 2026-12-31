@@ -14,6 +14,7 @@ import android.view.KeyEvent
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalConfiguration
@@ -185,7 +186,7 @@ class KeyboardFixtureActivity : AirhandActivity(), RemoteView.Host {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.keyCode !in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F6) return super.dispatchKeyEvent(event)
+        if (event.keyCode !in KeyEvent.KEYCODE_F1..KeyEvent.KEYCODE_F8) return super.dispatchKeyEvent(event)
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_F1 -> onToggleKeyboard()
@@ -198,6 +199,10 @@ class KeyboardFixtureActivity : AirhandActivity(), RemoteView.Host {
                 KeyEvent.KEYCODE_F4 -> remote.fit()
                 KeyEvent.KEYCODE_F5 -> keyboard.composing = "pin yin"
                 KeyEvent.KEYCODE_F6 -> keyboard.composing = ""
+                // Gboard can keep a system accessory strip even with the soft keyboard
+                // preference off. Exercise an actual zero-IME window without overriding insets.
+                KeyEvent.KEYCODE_F7 -> window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
+                KeyEvent.KEYCODE_F8 -> window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
             }
         }
         return true

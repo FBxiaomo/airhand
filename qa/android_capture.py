@@ -130,11 +130,9 @@ def main():
                 if "tap" in action:
                     x1,y1,x2,y2=rect(wait([action["tap"]])[0]); sh("input","tap",(x1+x2)//2,(y1+y2)//2)
                     if keyboard:time.sleep(1.1)
-                elif keyboard and action.get("key") in ("F1","F2","F3","F4","F5","F6","BACK"):
+                elif keyboard and action.get("key") in ("F1","F2","F3","F4","F5","F6","F7","F8","BACK"):
                     sh("input","keyevent","KEYCODE_"+action["key"])
                     time.sleep(1.1)
-                elif keyboard and isinstance(action.get("soft"),bool):
-                    keyboard_trace.soft_keyboard(sh,action["soft"])
                 elif "swipe" in action:
                     v=action["swipe"]
                     if len(v)!=5 or not all(isinstance(i,int) and i>=0 for i in v):raise ValueError("Swipe requires integer x1,y1,x2,y2,ms")
@@ -182,6 +180,12 @@ def main():
                 if keyboard:
                     keyboard_trace.observe(adb,sh,r,case,checks,r["visible_nodes"][stage],c["density"])
             capture(a.out,r,case["name"],adb("exec-out","screencap","-p"),checks)
+        if keyboard:
+            try:
+                keyboard_trace.record(a.serial,adb,sh,r,a.out)
+            except (RuntimeError,subprocess.SubprocessError) as recording_error:
+                r["recording_error"]=str(recording_error)[:500]
+                print("Emulator recording unavailable:",r["recording_error"],flush=True)
         if r.get("geometry_errors"):
             raise RuntimeError("Keyboard checks failed: "+str(r["geometry_errors"]))
         if r.get("assertion_failures"):

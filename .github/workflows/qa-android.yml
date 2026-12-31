@@ -64,8 +64,8 @@ jobs:
           export ANDROID_AVD_HOME="$RUNNER_TEMP/agent-avd"
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --name agent-ui --device pixel_6 --package "system-images;android-$QA_ANDROID_API;$QA_SYSTEM_IMAGE;$QA_ABI"
-          # Simulate a connected keyboard. The disposable device's on-screen keyboard
-          # preference can now exercise both IME + row and hardware-only row.
+          # Simulate a connected keyboard. Only the debug window is switched to
+          # a no-IME configuration for the hardware-only row cases.
           profile="$ANDROID_AVD_HOME/agent-ui.avd/config.ini"
           sed -i '/^hw.keyboard[[:space:]]*=/d' "$profile"
           echo "hw.keyboard=yes" >> "$profile"
@@ -108,6 +108,7 @@ jobs:
           name: android-ui-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/android-ui/*.png
+            ${{ runner.temp }}/android-ui/keyboard-motion.mp4
             ${{ runner.temp }}/android-ui/verification.json
           if-no-files-found: warn
           retention-days: 7

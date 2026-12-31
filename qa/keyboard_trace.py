@@ -1,4 +1,7 @@
 """Measurements of the real Android SurfaceView, IME, extra keys and touch events."""
+import hashlib
+from pathlib import Path
+import subprocess
 import time
 
 
@@ -59,15 +62,14 @@ def observe(adb, sh, result, case, checks, nodes, density):
 
     if case.get("compose"):
         label = next(o["bounds"] for o in checks if o.get("selector") == {"text": "pin yin"})
-        top = label[1]
-        check(f["y"] + f["h"] <= top + 1, "composition covers video")
+        check(f["y"] + f["h"] <= label[1] + 1, "composition covers video")
+        check(top <= label[1] < label[3] <= top + row, "composition should be inside the landscape row")
     if not case.get("zoom"):
         check(f["x"] >= -1 and f["y"] >= -1 and f["x"] + f["w"] <= f["vw"] + 1, "cropped edges")
         check(f["y"] + f["h"] <= top + 1, "keyboard or shortcuts cover video")
         check(abs(2*f["x"] + f["w"] - f["vw"]) < 2, "not centered horizontally")
-        if not case.get("compose"):
-            check(abs(2*f["y"] + f["h"] - top) < 3, "not centered above controls")
-            check(abs(f["w"] - f["vw"]) < 2 or abs(f["h"] - top) < 2, "needless downscaling")
+        check(abs(2*f["y"] + f["h"] - top) < 3, "not centered above controls")
+        check(abs(f["w"] - f["vw"]) < 2 or abs(f["h"] - top) < 2, "needless downscaling")
     else:
         check(abs(f["h"] - top * 1.8) < 2, "pinch factor lost")
     if case.get("match"):
@@ -75,6 +77,9 @@ def observe(adb, sh, result, case, checks, nodes, density):
         for k in ("x", "y", "w", "h"):
             check(abs(f[k] - baseline[k]) <= 1, "did not restore " + k)
     previous = list(final.values())[-2] if len(final) > 1 else None
+    if name[:2] in ("03","04","05","18") and previous:
+        for u in trace[name]:
+            check(abs(u["h"] - previous["h"]) <= 2, "unnecessary video bounce during handoff")
     if previous and name[:2] not in ("11", "14", "16"):
         check(previous["surfaces"] == f["surfaces"], "surface was recreated")
         check(previous["zoomEvents"] == f["zoomEvents"], "keyboard triggered stream zoom change")
@@ -89,3 +94,47 @@ def observe(adb, sh, result, case, checks, nodes, density):
             pos = list(map(float, moves[-1].split()[1:]))
             checks.append({"tap": pt, "remote": pos})
             check(max(abs(x - .75) for x in pos) < .006, "tap mapped to wrong content point")
+
+
+def record(serial, adb, sh, result, out):
+    """After assertions, record a new keyboard cycle on the same offline fixture."""
+    remote = "/data/local/tmp/keyboard-qa.mp4"
+    args = ["adb", "-s", serial, "shell", "screenrecord", "--size", "720x1600",
+            "--bit-rate", "4000000", "--time-limit", "14", remote]
+    def press(key):
+        sh("input", "keyevent", "KEYCODE_" + key)
+    def tap(name, selector):
+        shot = next(s for s in result["screenshots"] if s["case"] == name)
+        x, y, r, b = next(c["bounds"] for c in shot["checks"] if c.get("selector") == selector)
+        sh("input", "tap", (x+r)//2, (y+b)//2)
+    with subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE) as proc:
+        try:
+            time.sleep(1)
+            if proc.poll() is None:
+                press("F7")
+                time.sleep(.4)
+                press("F1")
+                time.sleep(2)
+                press("F1")
+                time.sleep(1)
+                press("F8")
+                time.sleep(.7)
+                press("F1")
+                time.sleep(2.5)
+                tap("17-tall-ime", {"text":"快捷键"})
+                time.sleep(2)
+                tap("18-tall-panel", {"desc":"收起键盘"})
+            _, err = proc.communicate(timeout=25)
+        finally:
+            if proc.poll() is None:
+                proc.terminate()
+                proc.wait(timeout=5)
+    if proc.returncode:
+        raise RuntimeError("screenrecord failed: " + err.decode("utf8","replace")[-400:])
+    raw = adb("exec-out","cat",remote)
+    if b"ftyp" not in raw[:32] or b"moov" not in raw:
+        raise RuntimeError("Incomplete emulator recording")
+    path = Path(out)/"keyboard-motion.mp4"
+    path.write_bytes(raw)
+    result["recording"] = {"file":path.name,"bytes":len(raw),"sha256":hashlib.sha256(raw).hexdigest()}
+    print("Silent emulator recording",result["recording"],flush=True)
