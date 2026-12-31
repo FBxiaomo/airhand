@@ -759,7 +759,7 @@
     <string name="tips_trackpad">触控板模式</string>
     <string name="tips_touch">触屏模式</string>
     <string name="tips_passthrough">像操作自己的手机一样</string>
-    <string name="tips_menu">从侧边细线向内滑动或轻点打开菜单，向外滑动收起。上下拖动细线可调整位置，长按可换边。</string>
+    <string name="tips_menu">轻点侧边线或向内滑打开菜单，向外滑收起。上下拖动可调整位置，长按可换边。</string>
     <string name="g_slide">单指滑动</string>
     <string name="g_tap">单击</string>
     <string name="g_long_press">长按</string>
@@ -772,20 +772,20 @@
     <string name="g_touch">点按、长按、滑动</string>
     <string name="g_nav_keys">底部三个键</string>
     <string name="g_move_pointer">移动指针</string>
-    <string name="g_left_click">左键单击（快速点两下 = 双击）</string>
+    <string name="g_left_click">左键单击，连点两次双击</string>
     <string name="g_right_click">右键</string>
     <string name="g_click_there">在手指处单击</string>
     <string name="g_right_click_there">在手指处右键</string>
-    <string name="g_drag">按住左键拖动（选文字、拖窗口）</string>
+    <string name="g_drag">按住左键选文字或拖动窗口</string>
     <string name="g_scroll">滚动</string>
-    <string name="g_zoom">放大画面（指针会带着画面走）</string>
-    <string name="g_zoom_pan">放大 / 移动画面</string>
-    <string name="g_zoom_pan_local">放大 / 移动画面（不影响对方）</string>
-    <string name="g_keyboard">打开 / 收起键盘</string>
+    <string name="g_zoom">缩放画面，视图跟随指针</string>
+    <string name="g_zoom_pan">缩放或移动画面</string>
+    <string name="g_zoom_pan_local">仅在本机缩放或移动画面</string>
+    <string name="g_keyboard">打开或收起键盘</string>
     <string name="g_same_as_phone">直接作用在对方手机上</string>
     <string name="g_nav_keys_desc">返回、主页、最近任务</string>
     <string name="g_fingers">两个及以上手指</string>
-    <string name="g_fingers_desc">也原样传过去：双指缩放、多指手势</string>
+    <string name="g_fingers_desc">将缩放等多指手势传给对方</string>
     <string name="g_menu_keyboard">常用 → 键盘</string>
 
     <!-- 被控端的提示 -->

@@ -42,16 +42,16 @@ Tap a server in Settings to edit it or remove an additional server. Close its se
 
 **Swipe inward** from the thin line at the edge or tap it to open the translucent side panel. The category rail and the remote canvas stay in place; the panel floats over the picture rather than reserving screen space. Drag the line up or down to reposition it, or hold to switch sides. Motide remembers the side and height for new sessions and after restarting the app. Swipe outward from the panel's dedicated handle, tap × or tap outside to close. Back from Help restores the previous page. From a category, Back returns to Quick and then closes the panel.
 
-Choose a category at the side and a tab at the top. **Quick** starts with the keyboard, sound and rotation, followed by input modes and three quality presets. Scroll for view-only access, fit screen, picture-in-picture, device details and the safety code. The footer keeps **Help** and **Disconnect** in reach. Disconnect asks for confirmation. View-only sessions hide input controls and gesture help.
+Choose a category at the side and a tab at the top. **Quick** starts with the keyboard, sound and rotation. Fit screen and picture-in-picture follow the input modes, above the three quality presets. The scroll indicator shows your position. Scroll for view-only access, device details and the safety code. The footer keeps **Help** and **Disconnect** in reach. Disconnect asks for confirmation. View-only sessions hide input controls and gesture help.
 
 - **Media → Quality**: choose a preset or tap a value to edit the resolution (short side 64–65535 px, 0 for native), frame rate (1–120 fps) or bitrate (0.1–100 Mbps). Also includes adaptive bitrate, codec preference, stats overlay and auto-rotate. Codec preferences are saved automatically. Other changes apply to this session unless you tap “Use this quality for future sessions”. Actual output depends on the source, connection and decoder.
 - Auto picks the first mutually supported format in order: AV1, HEVC, H.264. Decoder errors, missing output or persistent suspected black AV1 output after a refresh trigger a fallback for this session only. You can also pick H.264 manually.
 - **Media → Audio**: listen to remote system audio, adjust A/V sync or mute remote speakers. System audio excludes the remote microphone. Retry local playback if it fails. **Media → Displays** offers monitor switching, virtual displays and privacy mode when supported.
 - **Input → Pointer**: virtual mouse, mouse lock, local cursor, wheel and two-finger scrolling.
-- **Input → Keyboard**: shortcuts (system actions for a phone) appear before shortcut editing, edge double-tap settings and physical keyboard options.
+- **Input → Keyboard**: shortcuts keep their saved order in two equal columns. Long labels get a full row. Phones show system actions. Scroll down for editing, edge double-tap and physical keyboard options.
 - **Input → Clipboard**: send to the remote clipboard or type the text.
 - **Game**: game keys and gamepads for computers. For phones, **Keys** controls the navigation bar instead.
-- **Help**: gestures for the current input mode.
+- **Help** lists gestures for the current input mode. Descriptions move below their labels when space is tight.
 
 **Typing in VMware Workstation**: click inside the VM to give it keyboard focus. When the Windows host recognizes the guest console, it automatically converts text from the phone keyboard and **Type it in** to keystrokes. For text that requires an input method, such as Chinese, copy it on the phone, choose **Input → Clipboard → Send to the remote clipboard**, then paste inside the VM (usually `Ctrl+Shift+V` in GNOME Terminal). This requires [VMware clipboard sharing](limitations.md#windows).
 

@@ -126,19 +126,23 @@ internal fun QualityControls(
             }
         }
         QualityFields(q, inSession) { editing = it }
-        if (inSession) ToggleRow(
-            title = stringResource(R.string.quality_adaptive),
-            desc = stringResource(R.string.quality_adaptive_hint),
-            checked = q.adaptive,
-            horizontalPadding = 0.dp,
-        ) { onQuality(q.copy(adaptive = it)) }
-        else Toggle(
+    }
+    if (inSession) ToggleRow(
+        title = stringResource(R.string.quality_adaptive),
+        desc = stringResource(R.string.quality_adaptive_hint),
+        checked = q.adaptive,
+        horizontalPadding = horizontalPadding,
+    ) { onQuality(q.copy(adaptive = it)) }
+    else Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+        Toggle(
             Icons.Outlined.Speed,
             stringResource(R.string.quality_adaptive),
             stringResource(R.string.quality_adaptive_hint),
             q.adaptive,
-            horizontalPadding = 0.dp,
+            horizontalPadding = horizontalPadding,
         ) { onQuality(q.copy(adaptive = it)) }
+    }
+    Column(Modifier.fillMaxWidth().padding(horizontal = horizontalPadding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.codec), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
         val codecs = listOf<Codec?>(null) + Codec.ANDROID
         if (inSession) SessionChoiceGrid(codecs, preferred, label = { codec ->
@@ -173,12 +177,12 @@ internal fun QualityControls(
     }
 }
 
-/** 窄屏、大字体和会话侧栏里，三个参数分别占一行，给名称和码率单位留出空间。 */
+/** 宽度足够时并排显示三个参数，窄屏和大字号下每项独占一行。 */
 @Composable
 private fun QualityFields(q: Quality, inSession: Boolean, onEdit: (QualityParameter) -> Unit) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (inSession || maxWidth < 312.dp * LocalDensity.current.fontScale) {
+        if (maxWidth < 312.dp * LocalDensity.current.fontScale) {
             Column(Modifier.clip(RoundedCornerShape(14.dp)).background(colors.onSurface.copy(alpha = 0.075f))) {
                 QualityParameter.entries.forEach { param ->
                     Row(
@@ -197,8 +201,9 @@ private fun QualityFields(q: Quality, inSession: Boolean, onEdit: (QualityParame
                 Surface(
                     onClick = { onEdit(param) },
                     shape = RoundedCornerShape(14.dp),
-                    color = colors.surfaceContainerHigh,
-                    modifier = Modifier.weight(1f),
+                    color = if (inSession) colors.onSurface.copy(alpha = 0.075f) else colors.surfaceContainerHigh,
+                    contentColor = colors.onSurface,
+                    modifier = Modifier.weight(1f).heightIn(min = SessionControlMetrics.height),
                 ) {
                     Column(Modifier.padding(horizontal = 9.dp, vertical = 12.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

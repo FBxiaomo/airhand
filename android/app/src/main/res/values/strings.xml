@@ -780,20 +780,20 @@
     <string name="g_touch">Tap, hold, swipe</string>
     <string name="g_nav_keys">The three keys below</string>
     <string name="g_move_pointer">Move the pointer</string>
-    <string name="g_left_click">Click (tap twice to double-click)</string>
+    <string name="g_left_click">Left-click. Tap twice to double-click.</string>
     <string name="g_right_click">Right-click</string>
     <string name="g_click_there">Click under your finger</string>
     <string name="g_right_click_there">Right-click under your finger</string>
-    <string name="g_drag">Drag with the left button (select text, move windows)</string>
+    <string name="g_drag">Drag to select text or move windows</string>
     <string name="g_scroll">Scroll</string>
-    <string name="g_zoom">Zoom in (the view follows the pointer)</string>
+    <string name="g_zoom">Zoom and follow the pointer</string>
     <string name="g_zoom_pan">Zoom and move the view</string>
-    <string name="g_zoom_pan_local">Zoom and move the view (only here)</string>
-    <string name="g_keyboard">Show / hide the keyboard</string>
+    <string name="g_zoom_pan_local">Zoom and pan on this device</string>
+    <string name="g_keyboard">Show or hide the keyboard</string>
     <string name="g_same_as_phone">Work directly on the other phone</string>
     <string name="g_nav_keys_desc">Back, Home, Recent apps</string>
     <string name="g_fingers">Two or more fingers</string>
-    <string name="g_fingers_desc">Passed through as well: pinch to zoom, multi-finger gestures</string>
+    <string name="g_fingers_desc">Send pinch and multi-finger gestures</string>
     <string name="g_menu_keyboard">Quick → Keyboard</string>
 
     <!-- Notices from the host -->

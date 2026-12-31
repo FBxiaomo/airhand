@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -74,11 +76,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -313,9 +317,7 @@ internal fun SessionMenu(
                 val holder = rememberSaveableStateHolder()
                 Crossfade(page, Modifier.weight(1f), animationSpec = tween(120), label = "sessionPage") { p ->
                     holder.SaveableStateProvider(p) {
-                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-                            content(p)
-                        }
+                        SessionPageBody { content(p) }
                     }
                 }
                 HorizontalDivider()
@@ -339,6 +341,52 @@ internal fun SessionMenu(
                 }
             }
             if (atEnd) rail()
+        }
+    }
+}
+
+/** If a short control would straddle the initial viewport edge, start it below
+ * that edge. Never move a tall section or reserve a large empty strip. */
+internal fun sessionRowTop(top: Int, height: Int, viewport: Int, maxGap: Int): Int {
+    val remaining = viewport - top
+    return if (top > 0 && remaining in 1..maxGap && height > remaining && height <= viewport) viewport else top
+}
+
+internal val LocalSessionBodyWidth = staticCompositionLocalOf { Dp.Unspecified }
+
+@Composable
+private fun SessionPageBody(content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    val indicator = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
+        val viewport = constraints.maxHeight
+        val width = maxWidth
+        Layout(
+            content = { CompositionLocalProvider(LocalSessionBodyWidth provides width, content = content) },
+            modifier = Modifier.fillMaxSize().drawWithContent {
+                drawContent()
+                val extent = scroll.maxValue
+                if (extent > 0 && extent != Int.MAX_VALUE && size.height > 0f) {
+                    val track = (size.height - 8.dp.toPx()).coerceAtLeast(0f)
+                    val thumb = (track * size.height / (size.height + extent)).coerceIn(minOf(24.dp.toPx(), track), track)
+                    val x = if (layoutDirection == LayoutDirection.Ltr) size.width - 5.dp.toPx() else 5.dp.toPx()
+                    val y = 4.dp.toPx() + (track - thumb) * (scroll.value.toFloat() / extent)
+                    drawLine(indicator, Offset(x, y), Offset(x, y + thumb), 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+            }.verticalScroll(scroll),
+        ) { children, bounds ->
+            val rowBounds = bounds.copy(minWidth = 0, minHeight = 0)
+            val rows = children.map { it.measure(rowBounds) }
+            val tops = IntArray(rows.size)
+            var bottom = 0
+            val maxGap = minOf(72.dp.roundToPx(), viewport / 3)
+            rows.forEachIndexed { i, row ->
+                tops[i] = sessionRowTop(bottom, row.height, viewport, maxGap)
+                bottom = tops[i] + row.height
+            }
+            layout(bounds.maxWidth, maxOf(bounds.minHeight, bottom + 8.dp.roundToPx())) {
+                rows.forEachIndexed { i, row -> row.placeRelative(0, tops[i]) }
+            }
         }
     }
 }
@@ -372,13 +420,13 @@ private fun PageTabs(pages: List<SessionPage>, current: SessionPage, onSelect: (
     Row(
         Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = SessionControlMetrics.gap)
             .background(Color.Black.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
-            .padding(3.dp).selectableGroup(),
+            .padding(3.dp).height(IntrinsicSize.Min).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (page in pages) {
             val active = page == current
             Box(
-                Modifier.weight(1f).heightIn(min = SessionControlMetrics.height).clip(SessionControlMetrics.shape)
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = SessionControlMetrics.height).clip(SessionControlMetrics.shape)
                     .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                     .selectable(active, role = Role.Tab) { onSelect(page) },
                 contentAlignment = Alignment.Center,

@@ -13,6 +13,30 @@ import org.junit.Test
 
 class SessionMenuTest {
     @Test
+    fun shortcutsKeepTheirOrderAndLongNamesUseTheWholeRow() {
+        val system = listOf(96, 118, 70, 107, 140, 83, 116, 180)
+        assertEquals(listOf(0..1, 2..3, 4..5, 6..6, 7..7), shortcutRows(system, 146))
+        assertEquals(listOf(0..0, 1..1, 2..3, 4..4), shortcutRows(listOf(72, 170, 140, 82, 85), 140))
+        assertTrue(shortcutRows(emptyList(), 100).isEmpty())
+        for (width in listOf(0, 80, 110, 175, 200)) {
+            val rows = shortcutRows(system, width)
+            assertEquals(system.indices.toList(), rows.flatten())
+            assertTrue(rows.all { it.count() == 1 || it.count() == 2 && it.all { key -> system[key] <= width } })
+        }
+    }
+
+    @Test
+    fun avoidHalfButtonsAtTheFirstFoldWhileRetainingAnUnboundedScrollRange() {
+        assertEquals(232, sessionRowTop(232, 56, 288, 72))
+        assertEquals(288, sessionRowTop(240, 56, 288, 72))
+        assertEquals(288, sessionRowTop(287, 56, 288, 72))
+        assertEquals(0, sessionRowTop(0, 400, 288, 72))
+        assertEquals(210, sessionRowTop(210, 164, 288, 72))
+        assertEquals(296, sessionRowTop(296, 56, 288, 72))
+        assertEquals(242, sessionRowTop(242, 600, 288, 72))
+    }
+
+    @Test
     fun balanceQualityAndCodecChoicesWithoutShrinkingLabels() {
         assertEquals(5, sessionChoiceColumns(5, 5))
         assertEquals(3, sessionChoiceColumns(5, 4))

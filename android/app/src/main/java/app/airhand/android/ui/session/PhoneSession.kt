@@ -101,8 +101,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -769,11 +769,32 @@ internal fun QuickControls(
             )
         }
     }
-    Spacer(Modifier.height(4.dp))
-    QuickQuality(session)
-    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp))
     val transfer by session.receiveQueue.state.collectAsState()
     var confirmPip by remember(onPip != null) { mutableStateOf(false) }
+    Spacer(Modifier.height(SessionControlMetrics.gap))
+    QuickRow(minRowWidth = if (onPip == null) 0.dp else 204.dp) { cell, _ ->
+        SessionControlCell(
+            stringResource(R.string.menu_fit), cell, icon = Icons.Outlined.AspectRatio,
+            tier = QuickCellTier.MODE, detail = stringResource(R.string.session_fit_hint), onClick = onFit,
+        )
+        if (onPip != null) {
+            SessionControlCell(
+                stringResource(R.string.session_pip), cell, icon = Icons.Outlined.PictureInPictureAlt,
+                tier = QuickCellTier.MODE, detail = stringResource(R.string.session_pip_hint),
+            ) {
+                if (session.receiveQueue.state.value.busy) confirmPip = true else onPip()
+            }
+        }
+    }
+    if (onPip != null && confirmPip) ConfirmDialog(
+        title = stringResource(R.string.session_pip),
+        text = stringResource(R.string.session_pip_stops_transfer),
+        confirm = stringResource(R.string.session_pip_continue),
+        destructive = true,
+        onDismiss = { confirmPip = false },
+        onConfirm = { confirmPip = false; onPip() },
+    )
+    QuickQuality(session)
     if (access.locked != null) {
         val colors = MaterialTheme.colorScheme
         ToggleRow(
@@ -792,22 +813,6 @@ internal fun QuickControls(
             icon = if (access.locked == true) Icons.Outlined.Lock else Icons.Outlined.Visibility,
             horizontalPadding = 12.dp,
             onChange = session::setViewOnly,
-        )
-    }
-    MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc),
-        icon = Icons.Outlined.AspectRatio, onClick = onFit)
-    if (onPip != null) {
-        MenuRow(stringResource(R.string.session_pip), stringResource(R.string.session_pip_desc),
-            icon = Icons.Outlined.PictureInPictureAlt) {
-            if (session.receiveQueue.state.value.busy) confirmPip = true else onPip()
-        }
-        if (confirmPip) ConfirmDialog(
-            title = stringResource(R.string.session_pip),
-            text = stringResource(R.string.session_pip_stops_transfer),
-            confirm = stringResource(R.string.session_pip_continue),
-            destructive = true,
-            onDismiss = { confirmPip = false },
-            onConfirm = { confirmPip = false; onPip() },
         )
     }
     extra()
@@ -945,13 +950,28 @@ private fun SwapCtrlCommand(session: RemoteSession) {
     HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 16.dp))
 }
 
+/** Never reorder a user's layout to fill a gap before a long shortcut. */
+internal fun shortcutRows(labelWidths: List<Int>, halfCellTextWidth: Int): List<IntRange> = buildList {
+    var index = 0
+    while (index < labelWidths.size) {
+        val pair = index < labelWidths.lastIndex && labelWidths[index] <= halfCellTextWidth &&
+            labelWidths[index + 1] <= halfCellTextWidth
+        val next = index + if (pair) 2 else 1
+        add(index until next)
+        index = next
+    }
+}
+
 /**
- * 快捷键（控制电脑时）：菜单与键盘面板共用流式按钮布局，编辑时才显示列表。
+ * 快捷键（控制电脑时）：菜单与键盘面板共用等宽按钮，编辑时才显示列表。
  * 两处都能添加、编辑（点名字改名字和按键、上下移、删自己加的）；按被控端的系统分开存，两处看的是同一份（[ShortcutStore]）
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, canSend: Boolean = true) {
+private fun Shortcuts(
+    os: OsKind, onSend: (List<String>) -> Unit, canSend: Boolean = true,
+    availableWidth: Dp = LocalSessionBodyWidth.current,
+) {
     if (!ShortcutDefaults.supports(os)) return
     val store = AirhandApp.instance.shortcuts
     val saved by store.flow.collectAsState()
@@ -966,30 +986,32 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, canSend: Boole
     var resetting by remember(os, profile) { mutableStateOf(false) }
     fun move(index: Int, by: Int) = store.save(os, profile, items.toMutableList().apply { add(index + by, removeAt(index)) })
 
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ShortcutProfile.entries.forEach { option ->
-            FilterChip(
-                selected = profile == option,
-                onClick = { store.select(os, option) },
-                label = { Text(stringResource(option.label), maxLines = 1) },
-            )
+    Column(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)) {
+        SessionChoiceGrid(ShortcutProfile.entries, profile, label = { stringResource(it.label) }) {
+            store.select(os, it)
         }
     }
     if (items.isEmpty()) {
-        Text(stringResource(R.string.shortcut_profile_empty), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+        Text(stringResource(R.string.shortcut_profile_empty), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
     }
     if (!editing) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            items.forEach { item ->
-                Key(name(item), compact = true, feedback = true, enabled = canSend) { onSend(item.codes) }
+        val measurer = rememberTextMeasurer()
+        val style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp)
+        val half = (availableWidth - SessionControlMetrics.inset * 2 - SessionControlMetrics.gap) / 2
+        val cellText = with(LocalDensity.current) { (half - 22.dp).roundToPx() }
+        val names = items.map(::name)
+        val widths = names.map { measurer.measure(it, style).size.width }
+        for (indices in shortcutRows(widths, cellText)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(SessionControlMetrics.gap),
+            ) {
+                indices.forEach { index ->
+                    Key(names[index], feedback = true, enabled = canSend, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        onSend(items[index].codes)
+                    }
+                }
             }
         }
     }
@@ -1004,17 +1026,14 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, canSend: Boole
         }
     }
     if (editing) items.forEachIndexed { index, item ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        val title = @Composable { cell: Modifier ->
             Text(
-                name(item),
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { selected = item }
-                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                name(item), style = MaterialTheme.typography.bodyLarge,
+                modifier = cell.clickable(role = Role.Button) { selected = item }
+                    .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 12.dp),
             )
+        }
+        val actions = @Composable {
             IconButton(onClick = { move(index, -1) }, enabled = index > 0) {
                 Icon(Icons.Outlined.ArrowUpward, stringResource(R.string.shortcut_move_up))
             }
@@ -1027,6 +1046,18 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, canSend: Boole
                 }
             } else {
                 Spacer(Modifier.size(48.dp))
+            }
+        }
+        val row = Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset)
+        if (availableWidth < 300.dp * LocalDensity.current.fontScale) {
+            Column(row) {
+                title(Modifier.fillMaxWidth())
+                Row(Modifier.align(Alignment.End)) { actions() }
+            }
+        } else {
+            Row(row, verticalAlignment = Alignment.CenterVertically) {
+                title(Modifier.weight(1f))
+                actions()
             }
         }
     }
@@ -1627,12 +1658,32 @@ private fun gestureList(mode: Gestures.Mode, nativeTablet: Boolean): List<Pair<I
 
 @Composable
 internal fun GestureHelp(mode: Gestures.Mode, nativeTablet: Boolean) {
-    gestureList(mode, nativeTablet).forEach { (g, a) ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(g), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(0.42f))
-            Text(stringResource(a), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.58f))
+    val rows = gestureList(mode, nativeTablet).map { (gesture, action) ->
+        stringResource(gesture) to stringResource(action)
+    }
+    val measure = rememberTextMeasurer()
+    val body = MaterialTheme.typography.bodyMedium
+    val heading = body.copy(fontWeight = FontWeight.SemiBold)
+    val widest = rows.maxOf { measure.measure(it.first, heading).size.width }
+    val labelWidth = maxOf(84.dp, with(LocalDensity.current) { widest.toDp() } + 2.dp)
+    val hint = MaterialTheme.colorScheme.onSurfaceVariant
+    rows.forEach { (gesture, action) ->
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 7.dp)
+            .semantics(mergeDescendants = true) {}) {
+            if (maxWidth - labelWidth - 12.dp < 156.dp * LocalDensity.current.fontScale) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(gesture, style = heading)
+                    Text(action, style = body, color = hint)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(gesture, Modifier.width(labelWidth), style = heading)
+                    Text(action, Modifier.weight(1f), style = body, color = hint)
+                }
+            }
         }
     }
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp))
     Text(
         stringResource(R.string.tips_menu),
         style = MaterialTheme.typography.bodySmall,
@@ -1747,14 +1798,11 @@ private fun KeysBar(
         if (shortcuts) {
             // 没套 Surface：面板里没写颜色的字和图标用白色（不然是黑色）
             CompositionLocalProvider(LocalContentColor provides Color.White) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(bottom = 8.dp),
-                ) {
-                    Shortcuts(os, kb::chord)
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                    val panelWidth = maxWidth
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 8.dp)) {
+                        Shortcuts(os, kb::chord, availableWidth = panelWidth)
+                    }
                 }
             }
         }
@@ -1762,7 +1810,10 @@ private fun KeysBar(
 }
 
 @Composable
-private fun Key(label: String, compact: Boolean = false, feedback: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+private fun Key(
+    label: String, compact: Boolean = false, feedback: Boolean = false, enabled: Boolean = true,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     var flashSerial by remember { mutableIntStateOf(0) }
@@ -1779,16 +1830,18 @@ private fun Key(label: String, compact: Boolean = false, feedback: Boolean = fal
         flashSerial++
     } else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     Box(
-        Modifier
-            .padding(horizontal = 2.dp)
+        modifier
+            .padding(horizontal = if (feedback) 0.dp else 2.dp)
             .widthIn(min = 48.dp).heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .clip(if (feedback) SessionControlMetrics.shape else RoundedCornerShape(8.dp))
             .background(if (feedback && (pressed || flashSerial > 0)) Color(0xFF474A53) else Color(0xFF2C3244))
             .then(click)
-            .padding(horizontal = if (compact) 8.dp else 10.dp),
+            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (feedback) 6.dp else 0.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.48f), textAlign = TextAlign.Center, fontSize = if (compact) 13.sp else 14.sp)
+        Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.48f), textAlign = TextAlign.Center,
+            style = if (feedback) MaterialTheme.typography.labelLarge else androidx.compose.material3.LocalTextStyle.current,
+            fontSize = if (compact) 13.sp else 14.sp)
     }
 }
 
