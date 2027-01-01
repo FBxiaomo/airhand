@@ -427,6 +427,16 @@ FunctionEnd
   ${If} $AirhandExisting == ""
     DeleteRegValue SHCTX "${AIRHAND_STARTUPKEY}" "Airhand"
   ${EndIf}
+  ; 直连要由被控端接受对端发来的入站 UDP（打洞包和直连的 QUIC 连接）。为所有用户安装时被控端是 SYSTEM 服务，
+  ; Windows 不会为它弹出"允许访问"提示，也不会自动加规则；这里给 airhand.exe 加一条程序级入站 UDP 规则
+  ; （所有网络配置文件）。同名规则先删后加，升级时不重复；卸载时按程序路径的删除会一并删掉它
+  ${If} $AirhandAdmin == 1
+    DetailPrint "Allowing Airhand through Windows Firewall (UDP)…"
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall delete rule name="Airhand Direct"'
+    Pop $0
+    nsExec::ExecToLog '"$SYSDIR\netsh.exe" advfirewall firewall add rule name="Airhand Direct" dir=in action=allow program="$INSTDIR\${MAINBINARYNAME}.exe" protocol=udp profile=any enable=yes'
+    Pop $0
+  ${EndIf}
   ; 虚拟显示器驱动（见文件开头）：启动服务之前装好、停用好
   ${If} $MultiUser.InstallMode == "AllUsers"
     ReadRegStr $0 HKLM "${AIRHAND_VDDKEY}" "Instance"
