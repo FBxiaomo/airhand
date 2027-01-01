@@ -97,9 +97,14 @@ jobs:
           Start-Sleep -Seconds 1
           $cfg = Join-Path $installDir 'config.toml'
           $text = if (Test-Path -LiteralPath $cfg) { Get-Content -Raw -LiteralPath $cfg } else { '' }
-          $text = "server = `"$listen`"`nserver_fp = `"`"`nautostart = true`n" + $text
-          $text += "`n[[paired]]`nkey = `"$pub`"`nname = `"ci-direct-probe`"`n"
-          [System.IO.File]::WriteAllText($cfg, $text)
+          $lines = if ($text) { @($text -split "`n") } else { @() }
+          $firstTable = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].TrimStart().StartsWith('[')) { $firstTable = $i; break } }
+          $head = if ($firstTable -ge 0) { @($lines[0..($firstTable - 1)]) } else { $lines }
+          $tail = if ($firstTable -ge 0) { @($lines[$firstTable..($lines.Count - 1)]) } else { @() }
+          $head = @($head | Where-Object { $_ -notmatch '^\s*(server|server_fp|autostart)\s*=' })
+          $merged = @("server = `"$listen`"", 'server_fp = ""', 'autostart = true') + $head + $tail
+          [System.IO.File]::WriteAllText($cfg, ($merged -join "`n") + "`n[[paired]]`nkey = `"$pub`"`nname = `"ci-direct-probe`"`n")
           Write-Host 'updated installed config.toml (server, empty server_fp, paired controller key)'
 
           $relayOut = Join-Path $env:RUNNER_TEMP 'relay.out.log'
@@ -134,6 +139,12 @@ jobs:
               Get-Content $relayOut -ErrorAction SilentlyContinue | Select-Object -Last 40
               Write-Host '--- relay stderr ---'
               Get-Content $relayErr -ErrorAction SilentlyContinue | Select-Object -Last 40
+              Write-Host '--- service ---'
+              Get-Service Airhand -ErrorAction SilentlyContinue | Format-List Name, Status, StartType
+              Write-Host '--- config head ---'
+              Get-Content -LiteralPath $cfg -TotalCount 12
+              Write-Host '--- system events ---'
+              Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'airhand' } | Select-Object TimeCreated, Id, Message | Format-List
               throw 'host service did not register with the relay'
             }
             Write-Host "host registered with control code $code"
