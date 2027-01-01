@@ -79,16 +79,18 @@ jobs:
         run: |
           $exe = 'C:\Program Files\Airhand\airhand.exe'
           $installDir = Split-Path $exe
-          $cand = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.AddressState -eq 'Preferred' -and $_.InterfaceAlias -notmatch 'Loopback' -and $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -notlike '127.*' }
-          $ip = ($cand | Select-Object -First 1).IPAddress
+          $cand = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.AddressState -eq 'Preferred' -and $_.InterfaceAlias -notmatch 'Loopback' -and $_.InterfaceAlias -notmatch 'vEthernet' -and $_.InterfaceAlias -notmatch 'WSL' -and $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -notlike '127.*' }
+          $ip = ($cand | Sort-Object @{Expression={ $_.InterfaceAlias -eq 'Ethernet' }; Descending=$true}, InterfaceIndex | Select-Object -First 1).IPAddress
           if (-not $ip) { throw 'no LAN IPv4 address' }
           $listen = "${ip}:4433"
           Write-Host "LAN address for relay and direct candidates: $listen"
 
           $rng = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
           $priv = ($rng | ForEach-Object { $_.ToString('x2') }) -join ''
-          $pub = (& target/debug/examples/direct_probe.exe --print-key $priv | Select-Object -First 1).Trim()
-          if ($LASTEXITCODE -ne 0 -or $pub -notmatch '^[0-9a-f]{64}$') { throw "print-key failed: $pub" }
+          $pubOut = & target/debug/examples/direct_probe.exe --print-key $priv
+          $keyExit = $LASTEXITCODE
+          $pub = ($pubOut | Out-String).Trim()
+          if ($keyExit -ne 0 -or $pub -notmatch '^[0-9a-f]{64}$') { throw "print-key failed: exit=$keyExit out=$pub" }
           Write-Host "controller public key: $pub"
 
           Stop-Service Airhand -ErrorAction SilentlyContinue
@@ -122,6 +124,7 @@ jobs:
               foreach ($f in @($relayOut, $relayErr)) {
                 if (Test-Path -LiteralPath $f) {
                   $line = Get-Content -LiteralPath $f -ErrorAction SilentlyContinue | Where-Object { $_ -match 'host registered' } | Select-Object -Last 1
+                  if ($line) { $line = $line -replace '\x1b\[[0-9;]*m', '' }
                   if ($line -and $line -match 'code=(\d{4,})') { $code = $Matches[1] }
                 }
               }
