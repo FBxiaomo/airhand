@@ -53,7 +53,11 @@ impl SessionUi for Ui {
                     self.direct.store(true, Ordering::Relaxed);
                 }
             }
-            _ => {}
+            _ => {
+                if let Ok(s) = serde_json::to_string(&e) {
+                    println!("event: {s}");
+                }
+            }
         }
         Ok(())
     }
@@ -134,14 +138,17 @@ fn main() {
     println!("session {}: {} ({})", info.sid, info.host_name, info.host_os);
 
     let start = Instant::now();
-    let mut ok = false;
-    while start.elapsed() < Duration::from_secs(secs) {
-        if ui.direct.load(Ordering::Relaxed) {
-            ok = true;
-            break;
+    let ok = rt.block_on(async {
+        loop {
+            if ui.direct.load(Ordering::Relaxed) {
+                return true;
+            }
+            if start.elapsed() >= Duration::from_secs(secs) {
+                return false;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
         }
-        std::thread::sleep(Duration::from_millis(100));
-    }
+    });
     if ok {
         println!(
             "RESULT: direct media path established after {} ms",
@@ -151,7 +158,7 @@ fn main() {
         println!("RESULT: direct media path NOT established within {secs}s");
     }
     let _ = svc.disconnect(info.sid);
-    std::thread::sleep(Duration::from_millis(300));
+    rt.block_on(async { tokio::time::sleep(Duration::from_millis(300)).await });
     if !ok {
         std::process::exit(1);
     }
