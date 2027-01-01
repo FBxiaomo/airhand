@@ -3,8 +3,12 @@ package app.airhand.android.ui.session
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,13 +25,13 @@ import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imeAnimationTarget
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -43,6 +47,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.windowInsetsBottomHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -50,6 +55,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowDownward
 import androidx.compose.material.icons.outlined.ArrowUpward
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.ContentPaste
+import androidx.compose.material.icons.outlined.PictureInPictureAlt
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardHide
@@ -69,6 +77,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -88,16 +97,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -139,6 +151,8 @@ import app.airhand.android.ui.screenResolution
 import app.airhand.android.ui.snapPercent
 import app.airhand.android.ui.theme.Brand
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -146,8 +160,8 @@ import kotlin.math.roundToInt
  * 手机上的远程画面。
  *
  * 画面占满屏幕，从贴边细线向内滑动打开 [SessionMenu]。
- * 打开键盘时上面多一排特殊键（Esc、Tab、Ctrl、方向键……）。画面不缩小：键盘上面放得下就挪到键盘上面，
- * 放不下（横屏、对方是竖着的手机）就跟着光标挪，光标所在的地方一直在键盘上面（[RemoteView.setKeyboardInset]）。
+ * 打开键盘时上面多一排特殊键（Esc、Tab、Ctrl、方向键……）。画面随输入区等比缩放、居中，
+ * 收起后恢复原来的取景（[RemoteView.setKeyboardInset]）。
  * 控制手机时底部有返回 / 主页 / 最近任务三个键。第一次使用某种操作方式时先说明手势。
  * 控制电脑时可以在画面上叠一层游戏按键（菜单 → 游戏，见 [GameControls]），编辑方案时盖上 [GameEditOverlay]。
  * 设置里打开状态信息时画面上方显示它（[StatsHud]）。
@@ -212,7 +226,9 @@ fun PhoneSession(
     LaunchedEffect(keyboardOpen.value) { if (!keyboardOpen.value) shortcutsOpen = false }
     var confirmExit by remember { mutableStateOf(false) }
     var dismissed by remember { mutableStateOf(setOf<String>()) }
-    // 防窥模式没能打开：菜单关着时也要让用户知道（关掉提示之后再失败一次时重新显示）
+    // 忽略提示只影响本次故障，状态变化后恢复提示。
+    LaunchedEffect(audioError) { dismissed = dismissed - "localAudio" }
+    LaunchedEffect(notices["audio"]) { dismissed = dismissed - "audio" }
     LaunchedEffect(privacy, privacyDetail) { dismissed = dismissed - PRIVACY_NOTICE }
     LaunchedEffect(failedDecoder) {
         if (failedDecoder == null) dismissed = dismissed.filterNot { it.startsWith("decoder:") }.toSet()
@@ -301,9 +317,9 @@ fun PhoneSession(
     val imeVisible = WindowInsets.isImeVisible
     var imeWasVisible by remember { mutableStateOf(false) }
     val hasShortcuts = ShortcutDefaults.supports(os)
-    val shortcutPanel = hasShortcuts && keyboardOpen.value && shortcutsOpen
-    LaunchedEffect(keyboardOpen.value, shortcutPanel, compact) {
-        if (!compact && keyboardOpen.value && !shortcutPanel) view.showKeyboard() else view.hideKeyboard()
+    val shortcutPanel = !compact && !access.viewOnly && hasShortcuts && keyboardOpen.value && shortcutsOpen
+    LaunchedEffect(keyboardOpen.value, shortcutPanel, compact, access.viewOnly) {
+        if (!compact && !access.viewOnly && keyboardOpen.value && !shortcutPanel) view.showKeyboard() else view.hideKeyboard()
     }
     LaunchedEffect(imeVisible) {
         // 换成快捷键面板时系统键盘是我们收起来的，不算关键盘
@@ -317,24 +333,8 @@ fun PhoneSession(
     // 系统键盘没弹出来（快捷键面板、实体键盘）时返回键关掉键盘；弹出来时返回键是系统键盘自己收
     BackHandler(enabled = inputBar && !imeVisible && !menu && editor == null) { keyboardOpen.value = false }
 
-    val imeBottom = WindowInsets.ime.asPaddingValues().calculateBottomPadding()
-    val keyRow = 48.dp
-    // 快捷键面板和刚才的系统键盘一样高，换的时候画面不跳；这个方向上还没弹出过系统键盘时用个差不多的高度
-    var imeHeight by remember(landscape) { mutableStateOf(0.dp) }
-    LaunchedEffect(imeBottom) { if (imeVisible && imeBottom > imeHeight) imeHeight = imeBottom }
-    val panelHeight = if (imeHeight >= 120.dp) imeHeight else if (landscape) 180.dp else 260.dp
-    val keysBar = when {
-        shortcutPanel -> keyRow + panelHeight
-        inputBar -> keyRow
-        else -> 0.dp
-    }
-    // 特殊键下面是系统键盘；快捷键面板时它们在最下面
-    val barBottom = if (shortcutPanel) 0.dp else imeBottom
+    var inputInset by remember(view) { mutableStateOf(0.dp) }
     val navActions = listOf(SystemAction.BACK, SystemAction.HOME, SystemAction.RECENTS).filter { it in actions }
-    // 画面不跟着键盘缩小：键盘和特殊键挡着多高告诉 RemoteView，它把画面（放不下时是光标所在的地方）挪到键盘上面
-    val density = LocalDensity.current
-    val imeInsetPx = if (inputBar) with(density) { (barBottom + keysBar).toPx() } else 0f
-    LaunchedEffect(imeInsetPx, landscape) { view.setKeyboardInset(imeInsetPx) }
 
     // 被控端的提示（采集失败、不能操作……）和本机的问题
     val messages = notices.entries.filter { it.key !in dismissed }.mapNotNull {
@@ -397,31 +397,15 @@ fun PhoneSession(
                 }
             }
 
-            // 组字中的文字（拼音等），显示在特殊键上方
-            if (imeVisible && kb.composing.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = Color.Black.copy(alpha = 0.8f),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = imeBottom + keysBar + 8.dp),
-                ) {
-                    Text(kb.composing, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp), fontSize = 18.sp)
-                }
-            }
-
-            if (inputBar) {
-                KeysBar(
-                    kb,
-                    os,
-                    compact = landscape,
+            if (!access.viewOnly) {
+                SessionKeyboard(
+                    kb, os, landscape, view,
+                    visible = inputBar,
                     shortcuts = shortcutPanel,
                     onShortcuts = if (hasShortcuts) ({ shortcutsOpen = !shortcutsOpen }) else null,
                     onHide = { keyboardOpen.value = false },
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = barBottom)
-                        .height(keysBar),
+                    onInset = { inputInset = it },
+                    modifier = Modifier.align(Alignment.BottomCenter),
                 )
             }
 
@@ -430,7 +414,7 @@ fun PhoneSession(
                     atEnd = menuAtEnd,
                     initialFraction = settings.sidebarFraction,
                     visible = !menu,
-                    bottomInset = barBottom + keysBar,
+                    bottomInset = inputInset,
                     onOpen = { openMenu(SessionTab.QUICK) },
                     onSwapSide = { app.updateSettings { it.copy(sidebarAtEnd = !it.sidebarAtEnd) } },
                     onMove = { fraction -> app.updateSettings { it.copy(sidebarFraction = fraction) } },
@@ -443,7 +427,7 @@ fun PhoneSession(
                         session,
                         onOpen = { openMenu(SessionTab.FILES) },
                         modifier = Modifier.align(Alignment.BottomCenter)
-                            .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(bottom = barBottom + keysBar)))
+                            .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(bottom = inputInset)))
                             .padding(horizontal = 24.dp, vertical = 8.dp)
                             .widthIn(max = 340.dp),
                     )
@@ -477,6 +461,7 @@ fun PhoneSession(
     }
 
     if (menu && !compact) {
+        val inputReady = frameReady && phase == RemoteSession.Phase.Live && !access.viewOnly && !access.pending
         val close = { menu = false }
         SessionMenu(session, os, menuAtEnd, gameOn, menuTab, onDismiss = close, onDisconnect = { close(); confirmExit = true }) { page ->
             when (page) {
@@ -493,8 +478,9 @@ fun PhoneSession(
                         }?.let { openPip ->
                             { close(); openPip() }
                         },
+                        inputReady = inputReady,
+                        navActions = if (settings.navKeys && inputReady) navActions else emptyList(),
                         extra = {
-                            if (settings.navKeys && navActions.isNotEmpty()) AndroidNavBar(navActions, session::system, Modifier)
                             messages.forEach { (key, text) ->
                                 Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
                                     NoticePill(text) { dismissed = dismissed + key }
@@ -514,11 +500,11 @@ fun PhoneSession(
                         if (privacy != null) Privacy(session, os)
                     }
                 }
-                SessionPage.CLIPBOARD -> ClipboardActions(session, onDone = close)
+                SessionPage.CLIPBOARD -> ClipboardActions(session, inputReady, onDone = close)
                 SessionPage.FILES -> MobileFileCenter(session)
                 SessionPage.MOUSE_TOUCH -> MouseTouchCategoryPage(session, os, settings, mouse, app::updateSettings)
                 SessionPage.KEYBOARD -> KeyboardCategoryPage(
-                    session, os, actions, settings, app::updateSettings,
+                    session, os, actions, settings, app::updateSettings, inputReady,
                     onSendCombo = { kb.chord(it); close() },
                     onSendAction = { session.system(it); close() },
                 )
@@ -698,6 +684,8 @@ private fun QuickControls(
     onRotate: () -> Unit,
     onKeyboard: () -> Unit,
     onPip: (() -> Unit)?,
+    inputReady: Boolean,
+    navActions: List<SystemAction>,
     extra: @Composable () -> Unit,
 ) {
     val audioOn by session.audioOn.collectAsState()
@@ -705,30 +693,44 @@ private fun QuickControls(
     val rotateFromLandscape = extension?.takeIf { it.canRotate }?.size?.landscape ?: landscape
     val access by session.access.collectAsState()
 
-    QuickQuality(session)
-    HorizontalDivider(Modifier.padding(start = SessionControlMetrics.inset, end = SessionControlMetrics.inset, bottom = 8.dp),
-        thickness = Dp.Hairline, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
-    QuickRow(minRowWidth = if (access.viewOnly) 154.dp else 224.dp) { cell ->
-        if (!access.viewOnly) Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell, onClick = onKeyboard)
+    val audioError by session.audioError.collectAsState()
+    val notices by session.notices.collectAsState()
+    val audioFailed = audioOn && (audioError != null || notices["audio"] != null)
+
+    Spacer(Modifier.height(SessionControlMetrics.inset))
+    QuickRow(minRowWidth = if (access.viewOnly) 154.dp else 224.dp) { cell, stacked ->
+        if (!access.viewOnly) {
+            Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell,
+                stacked = stacked, enabled = inputReady, onClick = onKeyboard)
+        }
         Action(
-            if (audioOn) Icons.AutoMirrored.Outlined.VolumeUp else Icons.AutoMirrored.Outlined.VolumeOff,
-            stringResource(if (audioOn) R.string.menu_sound_on else R.string.menu_sound_off),
-            cell, active = audioOn,
-        ) { session.setAudio(!audioOn) }
+            when {
+                audioFailed -> Icons.Outlined.WarningAmber
+                audioOn -> Icons.AutoMirrored.Outlined.VolumeUp
+                else -> Icons.AutoMirrored.Outlined.VolumeOff
+            },
+            stringResource(when {
+                audioOn && audioError != null -> R.string.session_audio_retry
+                audioFailed -> R.string.session_audio_problem
+                audioOn -> R.string.menu_sound_on
+                else -> R.string.menu_sound_off
+            }),
+            cell, active = audioOn && !audioFailed, stacked = stacked,
+        ) { session.setAudio(!audioOn || audioError != null) }
         Action(if (rotateFromLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
             stringResource(if (rotateFromLandscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
-            cell, onClick = onRotate)
+            cell, stacked = stacked, onClick = onRotate)
     }
+    if (navActions.isNotEmpty()) AndroidNavBar(navActions, session::system, Modifier)
     if (!access.viewOnly) {
-        HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp),
-            thickness = Dp.Hairline, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
+        Spacer(Modifier.height(SessionControlMetrics.gap))
         val trackpadHint = stringResource(R.string.mode_trackpad_short)
         val touchHint = stringResource(when {
             nativeTablet -> R.string.mode_touch_tablet_short
             session.os == OsKind.ANDROID -> R.string.mode_touch_phone_short
             else -> R.string.mode_touch_short
         })
-        QuickRow(minRowWidth = 180.dp, choices = true) { cell ->
+        QuickRow(minRowWidth = 204.dp, choices = true) { cell, _ ->
             ModeCard(Icons.Outlined.Mouse, stringResource(R.string.mode_trackpad), trackpadHint, mode == UiMode.TRACKPAD, cell) {
                 onMode(UiMode.TRACKPAD)
             }
@@ -746,14 +748,44 @@ private fun QuickControls(
             )
         }
     }
-    MenuRow(stringResource(R.string.menu_fit), stringResource(R.string.menu_fit_desc), onClick = onFit)
+    val transfer by session.receiveQueue.state.collectAsState()
+    var confirmPip by remember(onPip != null) { mutableStateOf(false) }
+    Spacer(Modifier.height(SessionControlMetrics.gap))
+    QuickRow(minRowWidth = if (onPip == null) 0.dp else 204.dp) { cell, _ ->
+        SessionControlCell(
+            stringResource(R.string.menu_fit), cell, icon = Icons.Outlined.AspectRatio,
+            tier = QuickCellTier.MODE, detail = stringResource(R.string.session_fit_hint), onClick = onFit,
+        )
+        if (onPip != null) {
+            SessionControlCell(
+                stringResource(R.string.session_pip), cell, icon = Icons.Outlined.PictureInPictureAlt,
+                tier = QuickCellTier.MODE, detail = stringResource(R.string.session_pip_hint),
+            ) {
+                if (session.receiveQueue.state.value.busy) confirmPip = true else onPip()
+            }
+        }
+    }
+    if (onPip != null && confirmPip) ConfirmDialog(
+        title = stringResource(R.string.session_pip),
+        text = stringResource(R.string.session_pip_stops_transfer),
+        confirm = stringResource(R.string.session_pip_continue),
+        destructive = true,
+        onDismiss = { confirmPip = false },
+        onConfirm = { confirmPip = false; onPip() },
+    )
+    QuickQuality(session)
     if (access.locked != null) {
         val colors = MaterialTheme.colorScheme
         ToggleRow(
             title = stringResource(R.string.view_only),
-            desc = stringResource(if (access.locked == true) R.string.view_only_locked else R.string.view_only_hint),
+            desc = stringResource(when {
+                access.pending -> R.string.session_access_pending
+                access.locked == true -> R.string.view_only_locked
+                transfer.busy && !access.viewOnly -> R.string.session_view_stops_transfer
+                else -> R.string.view_only_hint
+            }),
             checked = access.viewOnly,
-            modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp)
+            modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)
                 .clip(RoundedCornerShape(16.dp))
                 .background(if (access.viewOnly) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.075f)),
             enabled = access.locked == false && !access.pending,
@@ -762,7 +794,8 @@ private fun QuickControls(
             onChange = session::setViewOnly,
         )
     }
-    if (onPip != null) MenuRow(stringResource(R.string.session_pip), stringResource(R.string.session_pip_desc), onClick = onPip)
+    extra()
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp))
     val hostName by session.hostName.collectAsState()
     val safety by session.safety.collectAsState()
     val stats by session.stats.collectAsState()
@@ -777,7 +810,6 @@ private fun QuickControls(
         Text(description, Modifier.padding(horizontal = 16.dp),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
-    extra()
 }
 
 @Composable
@@ -810,34 +842,55 @@ private fun AudioPage(session: RemoteSession) {
     val audioOn by session.audioOn.collectAsState()
     val hostMute by session.hostMute.collectAsState()
     val avSyncOn by session.avSyncOn.collectAsState()
-    ToggleRow(title = stringResource(R.string.play_audio), checked = audioOn, onChange = session::setAudio)
-    hostMute?.let {
-        ToggleRow(
-            title = stringResource(R.string.host_mute),
-            desc = stringResource(if (it.failed) R.string.host_mute_failed else R.string.host_mute_desc),
-            checked = it.on,
-            onChange = session::setHostMute,
-        )
+    val audioError by session.audioError.collectAsState()
+    val notices by session.notices.collectAsState()
+    val ctx = LocalContext.current
+    val failure = when {
+        !audioOn -> null
+        audioError != null -> stringResource(R.string.audio_playback_failed, audioError.orEmpty())
+        else -> notices["audio"]?.let { Messages.notice(ctx, it, session.os) }
+    }
+    ToggleRow(
+        title = stringResource(R.string.session_play_system_audio),
+        checked = audioOn,
+        desc = failure ?: stringResource(R.string.session_play_system_hint),
+        warning = failure != null,
+        onChange = session::setAudio,
+    )
+    if (audioOn && audioError != null) {
+        TextButton(onClick = { session.setAudio(true) }, modifier = Modifier.padding(horizontal = 8.dp)) {
+            Text(stringResource(R.string.session_audio_retry))
+        }
     }
     ToggleRow(
         title = stringResource(R.string.av_sync),
         desc = stringResource(R.string.av_sync_desc),
         checked = avSyncOn,
-        enabled = audioOn,
+        enabled = audioOn && failure == null,
         onChange = session::setAvSync,
     )
+    hostMute?.let {
+        HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset))
+        ToggleRow(
+            title = stringResource(R.string.session_mute_speakers),
+            desc = stringResource(if (it.failed) R.string.host_mute_failed else R.string.host_mute_desc),
+            checked = it.on,
+            warning = it.failed,
+            onChange = session::setHostMute,
+        )
+    }
 }
 
 /** 窄侧栏或大字体下改成整行按钮，图标移到文字旁边。 */
 @Composable
-private fun QuickRow(minRowWidth: Dp, choices: Boolean = false, content: @Composable (cell: Modifier) -> Unit) {
+private fun QuickRow(minRowWidth: Dp, choices: Boolean = false, content: @Composable (cell: Modifier, stacked: Boolean) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset)
         .then(if (choices) Modifier.selectableGroup() else Modifier)) {
         if (maxWidth < minRowWidth * LocalDensity.current.fontScale) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.fillMaxWidth()) }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { content(Modifier.fillMaxWidth(), true) }
         } else {
             Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                content(Modifier.weight(1f).fillMaxHeight())
+                content(Modifier.weight(1f).fillMaxHeight(), false)
             }
         }
     }
@@ -854,10 +907,13 @@ private fun Action(
     icon: ImageVector,
     label: String,
     modifier: Modifier,
+    stacked: Boolean,
     active: Boolean = false,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
-    SessionControlCell(label, modifier, selected = active, icon = icon, tier = QuickCellTier.TOOL, onClick = onClick)
+    SessionControlCell(label, modifier, selected = active, enabled = enabled, icon = icon,
+        tier = QuickCellTier.TOOL, inlineIcon = stacked, onClick = onClick)
 }
 
 /** 控制 Mac 时互换外接键盘的 Ctrl 和 ⌘：只换键盘上的键，下面的快捷键和键盘上方的特殊键不变。按设备记住 */
@@ -873,13 +929,28 @@ private fun SwapCtrlCommand(session: RemoteSession) {
     HorizontalDivider(Modifier.padding(vertical = 8.dp, horizontal = 16.dp))
 }
 
+/** Never reorder a user's layout to fill a gap before a long shortcut. */
+internal fun shortcutRows(labelWidths: List<Int>, halfCellTextWidth: Int): List<IntRange> = buildList {
+    var index = 0
+    while (index < labelWidths.size) {
+        val pair = index < labelWidths.lastIndex && labelWidths[index] <= halfCellTextWidth &&
+            labelWidths[index + 1] <= halfCellTextWidth
+        val next = index + if (pair) 2 else 1
+        add(index until next)
+        index = next
+    }
+}
+
 /**
- * 快捷键（控制电脑时）：菜单 → 操作 → 键盘里是一列，键盘的快捷键面板（[panel]）里是一格格的按钮，点了就发。
+ * 快捷键（控制电脑时）：菜单与键盘面板共用等宽按钮，编辑时才显示列表。
  * 两处都能添加、编辑（点名字改名字和按键、上下移、删自己加的）；按被控端的系统分开存，两处看的是同一份（[ShortcutStore]）
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean = false) {
+private fun Shortcuts(
+    os: OsKind, onSend: (List<String>) -> Unit, canSend: Boolean = true,
+    availableWidth: Dp = LocalSessionBodyWidth.current,
+) {
     if (!ShortcutDefaults.supports(os)) return
     val store = AirhandApp.instance.shortcuts
     val saved by store.flow.collectAsState()
@@ -894,63 +965,78 @@ private fun Shortcuts(os: OsKind, onSend: (List<String>) -> Unit, panel: Boolean
     var resetting by remember(os, profile) { mutableStateOf(false) }
     fun move(index: Int, by: Int) = store.save(os, profile, items.toMutableList().apply { add(index + by, removeAt(index)) })
 
-    Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ShortcutProfile.entries.forEach { option ->
-            FilterChip(
-                selected = profile == option,
-                onClick = { store.select(os, option) },
-                label = { Text(stringResource(option.label), maxLines = 1) },
-            )
+    Column(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)) {
+        SessionChoiceGrid(ShortcutProfile.entries, profile, label = { stringResource(it.label) }) {
+            store.select(os, it)
         }
     }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (items.isEmpty()) {
+        Text(stringResource(R.string.shortcut_profile_empty), modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+    }
+    if (!editing) {
+        val measurer = rememberTextMeasurer()
+        val style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp)
+        val half = (availableWidth - SessionControlMetrics.inset * 2 - SessionControlMetrics.gap) / 2
+        val cellText = with(LocalDensity.current) { (half - 22.dp).roundToPx() }
+        val names = items.map(::name)
+        val widths = names.map { measurer.measure(it, style).size.width }
+        for (indices in shortcutRows(widths, cellText)) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(SessionControlMetrics.gap),
+            ) {
+                indices.forEach { index ->
+                    Key(names[index], feedback = true, enabled = canSend, modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        onSend(items[index].codes)
+                    }
+                }
+            }
+        }
+    }
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
         TextButton(onClick = { selected = SavedShortcut.custom() }) { Text(stringResource(R.string.shortcut_add)) }
-        Spacer(Modifier.weight(1f))
         if (editing) TextButton(onClick = { resetting = true }) { Text(stringResource(R.string.shortcut_profile_reset)) }
         TextButton(onClick = { editing = !editing }) {
             Text(stringResource(if (editing) R.string.shortcut_done else R.string.shortcut_edit))
         }
     }
-    if (items.isEmpty()) {
-        Text(stringResource(R.string.shortcut_profile_empty), modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
-    }
-    if (panel && !editing) {
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            items.forEach { item -> Key(name(item), compact = true, feedback = true) { onSend(item.codes) } }
-        }
-    } else items.forEachIndexed { index, item ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    if (editing) items.forEachIndexed { index, item ->
+        val title = @Composable { cell: Modifier ->
             Text(
-                name(item),
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .clickable { if (editing) selected = item else onSend(item.codes) }
-                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                name(item), style = MaterialTheme.typography.bodyLarge,
+                modifier = cell.clickable(role = Role.Button) { selected = item }
+                    .heightIn(min = 48.dp).padding(horizontal = 8.dp, vertical = 12.dp),
             )
-            if (editing) {
-                IconButton(onClick = { move(index, -1) }, enabled = index > 0) {
-                    Icon(Icons.Outlined.ArrowUpward, stringResource(R.string.shortcut_move_up))
+        }
+        val actions = @Composable {
+            IconButton(onClick = { move(index, -1) }, enabled = index > 0) {
+                Icon(Icons.Outlined.ArrowUpward, stringResource(R.string.shortcut_move_up))
+            }
+            IconButton(onClick = { move(index, 1) }, enabled = index < items.lastIndex) {
+                Icon(Icons.Outlined.ArrowDownward, stringResource(R.string.shortcut_move_down))
+            }
+            if (item.custom || profile != ShortcutProfile.SYSTEM) {
+                IconButton(onClick = { store.save(os, profile, items.filterNot { it.id == item.id }) }) {
+                    Icon(Icons.Outlined.Delete, stringResource(R.string.delete))
                 }
-                IconButton(onClick = { move(index, 1) }, enabled = index < items.lastIndex) {
-                    Icon(Icons.Outlined.ArrowDownward, stringResource(R.string.shortcut_move_down))
-                }
-                if (item.custom || profile != ShortcutProfile.SYSTEM) {
-                    IconButton(onClick = { store.save(os, profile, items.filterNot { it.id == item.id }) }) {
-                        Icon(Icons.Outlined.Delete, stringResource(R.string.delete))
-                    }
-                } else {
-                    Spacer(Modifier.size(48.dp))
-                }
+            } else {
+                Spacer(Modifier.size(48.dp))
+            }
+        }
+        val row = Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset)
+        if (availableWidth < 300.dp * LocalDensity.current.fontScale) {
+            Column(row) {
+                title(Modifier.fillMaxWidth())
+                Row(Modifier.align(Alignment.End)) { actions() }
+            }
+        } else {
+            Row(row, verticalAlignment = Alignment.CenterVertically) {
+                title(Modifier.weight(1f))
+                actions()
             }
         }
     }
@@ -1060,9 +1146,9 @@ fun actionLabel(a: SystemAction): String = stringResource(
 )
 
 @Composable
-private fun SystemActions(actions: List<SystemAction>, onSend: (SystemAction) -> Unit) {
-    var lockConfirmation by remember { mutableStateOf(false) }
-    if (lockConfirmation && SystemAction.LOCK_SCREEN in actions) {
+private fun SystemActions(actions: List<SystemAction>, inputReady: Boolean, onSend: (SystemAction) -> Unit) {
+    var lockConfirmation by remember(inputReady) { mutableStateOf(false) }
+    if (lockConfirmation && inputReady && SystemAction.LOCK_SCREEN in actions) {
         ConfirmDialog(
             title = actionLabel(SystemAction.LOCK_SCREEN),
             text = stringResource(R.string.session_confirm_lock),
@@ -1077,8 +1163,12 @@ private fun SystemActions(actions: List<SystemAction>, onSend: (SystemAction) ->
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { if (a == SystemAction.LOCK_SCREEN) lockConfirmation = true else onSend(a) }
-                .padding(horizontal = 24.dp, vertical = 14.dp),
+                .clickable(enabled = inputReady, role = Role.Button) {
+                    if (a == SystemAction.LOCK_SCREEN) lockConfirmation = true else onSend(a)
+                }
+                .heightIn(min = SessionControlMetrics.height)
+                .padding(horizontal = SessionControlMetrics.inset, vertical = 14.dp),
+            color = if (inputReady) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
@@ -1120,12 +1210,6 @@ private fun VideoCategoryPage(
     val q by session.quality.collectAsState()
     val hello by session.hello.collectAsState()
     val encoder by session.encoder.collectAsState()
-    SessionOptions(
-        stringResource(R.string.show_stats),
-        listOf(0 to stringResource(R.string.session_hud_off),
-            1 to stringResource(R.string.session_stats_compact), 2 to stringResource(R.string.session_stats_full)),
-        if (!settings.showStats) 0 else if (settings.compactStats) 1 else 2,
-    ) { mode -> onUpdate { it.copy(showStats = mode != 0, compactStats = if (mode == 0) it.compactStats else mode == 1) } }
     QualityControls(
         q = q,
         preferred = Codec.fromWire(settings.codec),
@@ -1133,12 +1217,8 @@ private fun VideoCategoryPage(
         onQuality = session::setQuality,
         onCodec = session::setCodec,
         inSession = true,
+        onSaveDefault = if (settings.quality(q.codec) != q) session::saveCurrentQualityAsDefault else null,
     )
-    TextButton(
-        onClick = session::saveCurrentQualityAsDefault,
-        enabled = settings.quality(q.codec) != q,
-        modifier = Modifier.padding(horizontal = 12.dp),
-    ) { Text(stringResource(R.string.session_quality_save_default)) }
     encoder?.let { e ->
         Text(
             stringResource(R.string.encoder_info, e.codec.label, e.width, e.height, e.name, stringResource(if (e.hardware) R.string.hardware else R.string.software)),
@@ -1147,6 +1227,13 @@ private fun VideoCategoryPage(
             modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
         )
     }
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp))
+    SessionOptions(
+        stringResource(R.string.show_stats),
+        listOf(0 to stringResource(R.string.session_hud_off),
+            1 to stringResource(R.string.session_stats_compact), 2 to stringResource(R.string.session_stats_full)),
+        if (!settings.showStats) 0 else if (settings.compactStats) 1 else 2,
+    ) { mode -> onUpdate { it.copy(showStats = mode != 0, compactStats = if (mode == 0) it.compactStats else mode == 1) } }
     if (session.extension == null) ToggleRow(
         title = stringResource(R.string.auto_rotate),
         desc = stringResource(R.string.auto_rotate_desc),
@@ -1209,14 +1296,14 @@ private fun MouseTouchCategoryPage(
     TextButton(onClick = { external = !external }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
         Text(stringResource(if (external) R.string.session_external_hide else R.string.session_external_show))
     }
+    if (lockable && (external || mouseLock)) {
+        ToggleRow(
+            title = stringResource(if (mouseLock) R.string.menu_mouse_lock_on else R.string.menu_mouse_lock_off),
+            desc = stringResource(R.string.menu_mouse_lock_desc),
+            checked = mouseLock,
+        ) { v -> session.mouseLock.value = v }
+    }
     if (external) {
-        if (lockable) {
-            ToggleRow(
-                title = stringResource(if (mouseLock) R.string.menu_mouse_lock_on else R.string.menu_mouse_lock_off),
-                desc = stringResource(R.string.menu_mouse_lock_desc),
-                checked = mouseLock,
-            ) { v -> session.mouseLock.value = v }
-        }
         MenuSection(stringResource(R.string.scroll_section_mouse))
         PercentSliderRow(
             label = stringResource(R.string.wheel_speed),
@@ -1267,9 +1354,18 @@ private fun KeyboardCategoryPage(
     actions: List<SystemAction>,
     settings: Settings,
     onUpdate: ((Settings) -> Settings) -> Unit,
+    inputReady: Boolean,
     onSendCombo: (List<String>) -> Unit,
     onSendAction: (SystemAction) -> Unit,
 ) {
+    if (!inputReady) WaitingForInput()
+    if (actions.isNotEmpty()) {
+        SystemActions(actions, inputReady, onSendAction)
+    } else {
+        Shortcuts(os, onSendCombo, canSend = inputReady)
+    }
+
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp))
     ToggleRow(
         title = stringResource(R.string.double_tap_keyboard),
         desc = stringResource(R.string.double_tap_keyboard_desc),
@@ -1277,16 +1373,18 @@ private fun KeyboardCategoryPage(
     ) { v -> onUpdate { it.copy(doubleTapKeyboard = v) } }
 
     MenuSection(stringResource(R.string.hardware_keys_section))
+    if (os == OsKind.MAC) SwapCtrlCommand(session)
     ExternalKeyboardCapture()
+}
 
-    MenuSection(stringResource(R.string.menu_shortcuts))
-    if (actions.isNotEmpty()) {
-        SystemActions(actions, onSendAction)
-    } else {
-        if (os == OsKind.MAC) SwapCtrlCommand(session)
-        Shortcuts(os, onSendCombo, panel = true)
-    }
-
+@Composable
+private fun WaitingForInput() {
+    Text(
+        stringResource(R.string.session_waiting_pointer_paused),
+        modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 8.dp),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
 
 /**
@@ -1354,7 +1452,7 @@ private fun MenuSection(title: String) {
         title,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 4.dp),
+        modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp),
     )
 }
 
@@ -1365,9 +1463,9 @@ private fun MenuSection(title: String) {
 @Composable
 private fun PercentSliderRow(label: String, value: Int, min: Int, max: Int, step: Int, defaultValue: Int? = null, onChange: (Int) -> Unit) {
     var shown by remember(value, min, max) { mutableIntStateOf(value.coerceIn(min, max)) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp)) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
             Text(
                 stringResource(R.string.percent, shown),
                 style = MaterialTheme.typography.labelLarge,
@@ -1389,7 +1487,7 @@ private fun PercentSliderRow(label: String, value: Int, min: Int, max: Int, step
 }
 
 @Composable
-private fun ClipboardActions(session: RemoteSession, onDone: () -> Unit) {
+private fun ClipboardActions(session: RemoteSession, inputReady: Boolean, onDone: () -> Unit) {
     val app = AirhandApp.instance
     val ctx = LocalContext.current
     fun withText(f: (String) -> Unit) {
@@ -1401,13 +1499,16 @@ private fun ClipboardActions(session: RemoteSession, onDone: () -> Unit) {
             onDone()
         }
     }
-    MenuRow(stringResource(R.string.clipboard_send), stringResource(R.string.clipboard_send_desc)) {
+    if (!inputReady) WaitingForInput()
+    MenuRow(stringResource(R.string.clipboard_send), stringResource(R.string.clipboard_send_desc),
+        enabled = inputReady, icon = Icons.Outlined.ContentPaste) {
         withText {
             session.sendClipboard(it)
             android.widget.Toast.makeText(ctx, R.string.clipboard_sent, android.widget.Toast.LENGTH_SHORT).show()
         }
     }
-    MenuRow(stringResource(R.string.clipboard_type), stringResource(R.string.clipboard_type_desc)) {
+    MenuRow(stringResource(R.string.clipboard_type), stringResource(R.string.clipboard_type_desc),
+        enabled = inputReady, icon = Icons.Outlined.Keyboard) {
         withText { session.typeText(it) }
     }
 
@@ -1461,15 +1562,30 @@ private fun Privacy(session: RemoteSession, os: OsKind) {
 }
 
 @Composable
-internal fun MenuRow(title: String, desc: String, enabled: Boolean = true, onClick: () -> Unit) {
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 24.dp, vertical = 12.dp),
+internal fun MenuRow(
+    title: String,
+    desc: String,
+    enabled: Boolean = true,
+    icon: ImageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)
+            .clip(SessionControlMetrics.shape)
+            .background(colors.onSurface.copy(alpha = 0.065f))
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .heightIn(min = SessionControlMetrics.height)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.bodyLarge, color = if (enabled) LocalContentColor.current else MaterialTheme.colorScheme.onSurfaceVariant)
-        Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.55f))
+            Text(desc, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        }
+        Icon(icon, null, Modifier.size(22.dp), tint = if (enabled) colors.primary else colors.onSurfaceVariant)
     }
 }
 
@@ -1517,12 +1633,32 @@ private fun gestureList(mode: Gestures.Mode, nativeTablet: Boolean): List<Pair<I
 
 @Composable
 private fun GestureHelp(mode: Gestures.Mode, nativeTablet: Boolean) {
-    gestureList(mode, nativeTablet).forEach { (g, a) ->
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(stringResource(g), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(0.42f))
-            Text(stringResource(a), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(0.58f))
+    val rows = gestureList(mode, nativeTablet).map { (gesture, action) ->
+        stringResource(gesture) to stringResource(action)
+    }
+    val measure = rememberTextMeasurer()
+    val body = MaterialTheme.typography.bodyMedium
+    val heading = body.copy(fontWeight = FontWeight.SemiBold)
+    val widest = rows.maxOf { measure.measure(it.first, heading).size.width }
+    val labelWidth = maxOf(84.dp, with(LocalDensity.current) { widest.toDp() } + 2.dp)
+    val hint = MaterialTheme.colorScheme.onSurfaceVariant
+    rows.forEach { (gesture, action) ->
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = 7.dp)
+            .semantics(mergeDescendants = true) {}) {
+            if (maxWidth - labelWidth - 12.dp < 156.dp * LocalDensity.current.fontScale) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(gesture, style = heading)
+                    Text(action, style = body, color = hint)
+                }
+            } else {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(gesture, Modifier.width(labelWidth), style = heading)
+                    Text(action, Modifier.weight(1f), style = body, color = hint)
+                }
+            }
         }
     }
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp))
     Text(
         stringResource(R.string.tips_menu),
         style = MaterialTheme.typography.bodySmall,
@@ -1566,6 +1702,103 @@ private fun GestureTips(mode: Gestures.Mode, nativeTablet: Boolean, onDone: () -
 
 // ───────────────────────────── 键盘上方的特殊键 / 手机导航键 ─────────────────────────────
 
+/** 实际量出的输入区高度也是画面的底边。系统 IME 自带逐帧的 inset，只有应用自己的控件需要动画。 */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SessionKeyboard(
+    kb: KeyboardController,
+    os: OsKind,
+    landscape: Boolean,
+    view: RemoteView,
+    visible: Boolean,
+    shortcuts: Boolean,
+    onShortcuts: (() -> Unit)?,
+    onHide: () -> Unit,
+    onInset: (Dp) -> Unit,
+    modifier: Modifier,
+) {
+    val ime = WindowInsets.ime
+    val imeTarget = WindowInsets.imeAnimationTarget
+    val density = LocalDensity.current
+    val panel = remember(landscape, density) { Animatable(0f) }
+    var replacedIme by remember(panel) { mutableIntStateOf(0) }
+    // 面板与 IME 在同一个 Box 内交替出现，重叠期间取较高者。切回 IME 时保留高度直到
+    // 它接手，外接键盘或系统拒绝弹出时也能退回只有一排按键的状态。
+    LaunchedEffect(panel, visible, shortcuts) {
+        if (shortcuts) {
+            replacedIme = ime.getBottom(density)
+            val fallback = with(density) { (if (landscape) 180.dp else 260.dp).toPx() }
+            if (replacedIme > 0) panel.snapTo(replacedIme.toFloat())
+            if (replacedIme < with(density) { 120.dp.roundToPx() }) panel.animateTo(fallback, tween(180))
+        } else if (panel.value > 0f) {
+            if (visible && replacedIme > 0) {
+                // 等 IME 的实际底边到达目标再撤掉面板。仅凭可见标记或固定延时会在动画
+                // 收尾时先露出一截画面、再缩回去。超时只用于系统拒绝显示的情况。
+                withTimeoutOrNull(1_200L) {
+                    snapshotFlow {
+                        val target = imeTarget.getBottom(density).takeIf { it > 0 } ?: replacedIme
+                        ime.getBottom(density) >= target
+                    }.first { it }
+                }
+            }
+            if (ime.getBottom(density) >= panel.value) panel.snapTo(0f)
+            else panel.animateTo(0f, tween(180))
+        }
+    }
+    DisposableEffect(view) {
+        onDispose {
+            view.setKeyboardInset(0f)
+            onInset(0.dp)
+        }
+    }
+    val composing = if (visible && WindowInsets.isImeVisible && !shortcuts) kb.composing else ""
+    Column(
+        modifier.fillMaxWidth().onSizeChanged { size ->
+            view.setKeyboardInset(size.height.toFloat())
+            onInset(with(density) { size.height.toDp() })
+        },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        AnimatedVisibility(
+            visible = !landscape && composing.isNotEmpty(),
+            enter = expandVertically(tween(120), expandFrom = Alignment.Bottom),
+            exit = shrinkVertically(tween(120), shrinkTowards = Alignment.Bottom),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.Black.copy(alpha = 0.8f),
+                modifier = Modifier.padding(bottom = 8.dp),
+            ) {
+                Text(composing, color = Color.White, modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = expandVertically(tween(160), expandFrom = Alignment.Bottom),
+            exit = shrinkVertically(tween(160), shrinkTowards = Alignment.Bottom),
+        ) {
+            KeysBar(kb, os, landscape, shortcuts, onShortcuts, onHide, if (landscape) composing else "")
+        }
+        // 缩放后的画面不能从系统输入法两侧的透明区域透出。
+        BoxWithConstraints(Modifier.fillMaxWidth().background(Color.Black)) {
+            val panelWidth = maxWidth
+            Spacer(Modifier.windowInsetsBottomHeight(ime))
+            if (panel.value > 0f) {
+                CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+                    Column(
+                        Modifier.fillMaxWidth().height(with(density) { panel.value.toDp() })
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .verticalScroll(rememberScrollState()).padding(bottom = 8.dp),
+                    ) {
+                        Shortcuts(os, kb::chord, canSend = shortcuts, availableWidth = panelWidth)
+                    }
+                }
+            }
+        }
+    }
+}
+
 /**
  * 键盘上方的特殊键。控制电脑时右边多一个“快捷键”（[onShortcuts]）：点了把系统键盘换成快捷键面板
  * （[shortcuts]，在特殊键下面），这时它变成“键盘”，再点换回来
@@ -1578,10 +1811,10 @@ private fun KeysBar(
     shortcuts: Boolean = false,
     onShortcuts: (() -> Unit)?,
     onHide: () -> Unit,
-    modifier: Modifier,
+    composing: String,
 ) {
     val meta = if (os == OsKind.MAC) "⌘" else if (os == OsKind.ANDROID) "◯" else "Win"
-    Column(modifier.fillMaxWidth().background(Color(0xFF1B1F2B))) {
+    Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)) {
         var group by rememberSaveable { mutableIntStateOf(0) }
         var chooseGroup by remember { mutableStateOf(false) }
         val groups = listOf(R.string.session_keys_basic, R.string.session_keys_navigation, R.string.session_keys_function)
@@ -1627,32 +1860,37 @@ private fun KeysBar(
                     else -> for (i in 1..12) Key("F$i", compact) { kb.press("F$i") }
                 }
             }
+            // 横屏复用按键栏空位，拼音每次组字、确认都不再挤压画面。
+            if (composing.isNotEmpty()) {
+                Text(
+                    composing, color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(0.25f).padding(horizontal = 8.dp),
+                    textAlign = TextAlign.Center, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
             if (onShortcuts != null) {
-                Key(stringResource(if (shortcuts) R.string.menu_keyboard else R.string.menu_shortcuts), compact, onClick = onShortcuts)
+                // 两种名称共用一个触控范围，切换时不挤压旁边可横滑的特殊键。
+                val keyboard = stringResource(R.string.menu_keyboard)
+                val panel = stringResource(R.string.menu_shortcuts)
+                val measure = rememberTextMeasurer()
+                val style = LocalTextStyle.current.copy(fontSize = 13.sp)
+                val labelWidth = maxOf(measure.measure(keyboard, style).size.width, measure.measure(panel, style).size.width)
+                // 与紧凑键每侧 8 dp 内边距和 2 dp 外边距一致。
+                val toggleWidth = maxOf(60.dp, with(LocalDensity.current) { labelWidth.toDp() } + 20.dp)
+                Key(if (shortcuts) keyboard else panel, compact = true, modifier = Modifier.width(toggleWidth), onClick = onShortcuts)
             }
             IconButton(onClick = onHide, modifier = Modifier.size(48.dp)) {
-                Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = Color.White)
-            }
-        }
-        if (shortcuts) {
-            // 没套 Surface：面板里没写颜色的字和图标用白色（不然是黑色）
-            CompositionLocalProvider(LocalContentColor provides Color.White) {
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState())
-                        .padding(bottom = 8.dp),
-                ) {
-                    Shortcuts(os, kb::chord, panel = true)
-                }
+                Icon(Icons.Outlined.KeyboardHide, stringResource(R.string.hide_keyboard), tint = MaterialTheme.colorScheme.onSurface)
             }
         }
     }
 }
 
 @Composable
-private fun Key(label: String, compact: Boolean = false, feedback: Boolean = false, onClick: () -> Unit) {
+private fun Key(
+    label: String, compact: Boolean = false, feedback: Boolean = false, enabled: Boolean = true,
+    modifier: Modifier = Modifier, onClick: () -> Unit,
+) {
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     var flashSerial by remember { mutableIntStateOf(0) }
@@ -1663,22 +1901,24 @@ private fun Key(label: String, compact: Boolean = false, feedback: Boolean = fal
             flashSerial = 0
         }
     }
-    val click = if (feedback) Modifier.clickable(interactionSource = interaction, indication = null) {
+    val click = if (feedback) Modifier.clickable(interactionSource = interaction, indication = null, enabled = enabled, role = Role.Button) {
         onClick()
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         flashSerial++
-    } else Modifier.clickable(onClick = onClick)
+    } else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     Box(
-        Modifier
-            .padding(horizontal = 2.dp)
-            .widthIn(min = 48.dp).height(48.dp)
-            .clip(RoundedCornerShape(8.dp))
+        modifier
+            .padding(horizontal = if (feedback) 0.dp else 2.dp)
+            .widthIn(min = 48.dp).heightIn(min = 48.dp)
+            .clip(if (feedback) SessionControlMetrics.shape else RoundedCornerShape(8.dp))
             .background(if (feedback && (pressed || flashSerial > 0)) Color(0xFF474A53) else Color(0xFF2C3244))
             .then(click)
-            .padding(horizontal = if (compact) 8.dp else 10.dp),
+            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (feedback) 6.dp else 0.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(label, color = Color.White, fontSize = if (compact) 13.sp else 14.sp)
+        Text(label, color = Color.White.copy(alpha = if (enabled) 1f else 0.48f), textAlign = TextAlign.Center,
+            style = if (feedback) MaterialTheme.typography.labelLarge else LocalTextStyle.current,
+            fontSize = if (compact) 13.sp else 14.sp)
     }
 }
 

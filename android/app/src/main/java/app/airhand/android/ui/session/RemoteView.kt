@@ -276,16 +276,16 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         // 放大着、画面只是换了分辨率（放大之后向对方要了更清楚的画面，宽高比没变）：保持放大倍数和位置
         val keep = zoomed && scaleMode == ScaleMode.FIT && w > 0 && h > 0 && videoW > 0 && videoH > 0 &&
             content.width() > 0f && abs(w.toFloat() / h - videoW.toFloat() / videoH) < 0.02f * videoW / videoH
-        val cx = if (keep) (width / 2f - content.left) / content.width() else 0f
-        val cy = if (keep) (height / 2f - content.top) / content.height() else 0f
         videoW = w
         videoH = h
-        if (keep) zoomAround(cx, cy) else fit()
+        if (keep) layoutVideo() else fit()
     }
 
     /** 手机一直是完整显示，在此基础上双指放大；电视由菜单和画面里的黑边决定。 */
     private var scaleMode = ScaleMode.FIT
     private var tvCrop = TvCrop.FULL
+    private var framing = VideoViewport()
+    val zoomed: Boolean get() = framing.zoom > 1.01f
 
     internal fun setTvScale(mode: ScaleMode, crop: TvCrop = TvCrop.FULL) {
         if (scaleMode == mode && tvCrop == crop) return
@@ -294,72 +294,44 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         fit()
     }
 
-    /** 画面恢复为没有放大时的样子（按 [scaleMode]） */
     fun fit() {
-        if (videoW == 0 || videoH == 0 || width == 0 || height == 0) return
-        if (scaleMode == ScaleMode.AUTO) {
-            val frame = tvCrop.frame(videoW, videoH, width, height)
-            content.set(frame.left, frame.top, frame.left + frame.width, frame.top + frame.height)
-        } else if (scaleMode == ScaleMode.STRETCH) {
-            content.set(0f, 0f, width.toFloat(), height.toFloat())
-        } else {
-            val sx = width.toFloat() / videoW
-            val sy = height.toFloat() / videoH
-            val s = if (scaleMode == ScaleMode.FILL) max(sx, sy) else min(sx, sy)
-            val w = videoW * s
-            val h = videoH * s
-            content.set((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
-        }
-        rel = 1f
-        // 两边的黑边可能不等宽，自动裁剪居中的是有效画面，不是整个 Surface。
-        if (scaleMode != ScaleMode.AUTO) clamp()
-        apply()
+        framing = VideoViewport()
+        layoutVideo()
     }
 
-    /** 底部被软键盘和快捷键栏占用的高度（像素）：不压缩画面，竖屏上移居中、横屏或放大时平移跟随光标 */
+    /** 键盘、特殊键和快捷键面板共用一个底边，只改变本机显示，不重建解码 Surface。 */
     private var keyboardInset = 0f
 
     private fun visibleHeight(): Float = (height - keyboardInset).coerceAtLeast(1f)
 
     fun setKeyboardInset(insetPx: Float) {
         val next = insetPx.coerceAtLeast(0f)
-        if (abs(next - keyboardInset) < 1f) return
-        val grew = next > keyboardInset
+        if (next == keyboardInset) return
         keyboardInset = next
-        if (width == 0 || height == 0 || content.width() <= 0f) return
-        if (grew && keyboardInset > 0f && content.height() > visibleHeight()) {
-            ensureCursorVisibleAboveKeyboard()
-        } else {
-            clamp()
-            apply()
-        }
+        layoutVideo(notifyZoom = false)
     }
 
-    /** 键盘盖住画面下半部分时，把当前光标位置平移到键盘正上方可视区（不缩小画面） */
-    private fun ensureCursorVisibleAboveKeyboard() {
-        val vh = visibleHeight()
-        if (content.height() <= vh) {
-            clamp()
-            apply()
-            return
+    private fun layoutVideo(notifyZoom: Boolean = true) {
+        if (videoW <= 0 || videoH <= 0 || width == 0 || height == 0) return
+        when (scaleMode) {
+            ScaleMode.FIT -> {
+                val frame = framing.frame(videoW, videoH, width, height, keyboardInset)
+                content.set(frame.left, frame.top, frame.left + frame.width, frame.top + frame.height)
+            }
+            ScaleMode.AUTO -> {
+                val frame = tvCrop.frame(videoW, videoH, width, height)
+                content.set(frame.left, frame.top, frame.left + frame.width, frame.top + frame.height)
+            }
+            ScaleMode.STRETCH -> content.set(0f, 0f, width.toFloat(), height.toFloat())
+            ScaleMode.FILL -> {
+                val s = max(width.toFloat() / videoW, height.toFloat() / videoH)
+                val w = videoW * s
+                val h = videoH * s
+                content.set((width - w) / 2, (height - h) / 2, (width + w) / 2, (height + h) / 2)
+            }
         }
-        val cy = content.top + gestures.cursorY * content.height()
-        val margin = min(24f * density, vh * 0.25f)
-        var dy = 0f
-        if (cy > vh - margin) dy = (vh - margin) - cy
-        else if (cy < margin) dy = margin - cy
-        if (dy != 0f) content.offset(0f, dy)
-        clamp()
-        apply()
+        apply(notifyZoom)
     }
-
-    /** 用户放大的倍数（相对于完整显示） */
-    private var rel = 1f
-
-    val zoomed: Boolean get() = rel > 1.01f
-
-    private fun fitScale(): Float =
-        if (videoW == 0 || videoH == 0 || width == 0) 0f else min(width.toFloat() / videoW, height.toFloat() / videoH)
 
     override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
         super.onLayout(changed, left, top, right, bottom)
@@ -369,69 +341,39 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (oldw > 0 && oldh > 0 && (oldw != w || oldh != h)) cancelPointerSequence()
-        if (!zoomed || scaleMode != ScaleMode.FIT || oldw == 0 || oldh == 0 || content.width() <= 0f) {
-            fit()
-            return
-        }
-        // 放大着（例如弹出键盘、旋转）：保持放大倍数，视图中心对着的还是原来那一点
-        zoomAround((oldw / 2f - content.left) / content.width(), (oldh / 2f - content.top) / content.height())
-    }
-
-    /** 保持放大倍数 [rel]，画面上的 (`cx`, `cy`)（相对位置）对着视图中心 */
-    private fun zoomAround(cx: Float, cy: Float) {
-        val s = fitScale() * rel
-        val cw = videoW * s
-        val ch = videoH * s
-        content.set(width / 2f - cx * cw, height / 2f - cy * ch, width / 2f - cx * cw + cw, height / 2f - cy * ch + ch)
-        clamp()
-        apply()
+        layoutVideo()
     }
 
     private fun zoomBy(factor: Float, fx: Float, fy: Float) {
-        val base = fitScale()
-        if (base <= 0f || scaleMode != ScaleMode.FIT) return
-        val cur = content.width() / videoW
-        val next = (cur * factor).coerceIn(base, base * MAX_ZOOM)
-        rel = next / base
-        val f = next / cur
-        content.set(
-            fx - (fx - content.left) * f,
-            fy - (fy - content.top) * f,
-            fx - (fx - content.left) * f + content.width() * f,
-            fy - (fy - content.top) * f + content.height() * f,
-        )
-        clamp()
-        apply()
+        if (scaleMode != ScaleMode.FIT || content.isEmpty) return
+        val zoom = (framing.zoom * factor).coerceIn(1f, MAX_ZOOM)
+        val f = zoom / framing.zoom
+        moveVideo(fx - (fx - content.left) * f, fy - (fy - content.top) * f, zoom, f)
     }
 
     private fun panBy(dx: Float, dy: Float) {
-        content.offset(dx, dy)
-        clamp()
-        apply()
+        if (content.isEmpty) return
+        moveVideo(content.left + dx, content.top + dy, framing.zoom, 1f)
     }
 
-    /** 画面比可视区域小的方向居中，比可视区域大的方向不留黑边（弹键盘时以键盘上方为底边） */
-    private fun clamp() {
-        val w = width.toFloat()
+    /** 只有主动移动、缩放或触控板跟随指针才改变取景。到达边缘后反向拖动应立即生效。 */
+    private fun moveVideo(left: Float, top: Float, zoom: Float, factor: Float) {
+        val cw = content.width() * factor
+        val ch = content.height() * factor
         val vh = visibleHeight()
-        if (content.width() <= w) {
-            content.offsetTo((w - content.width()) / 2, content.top)
-        } else {
-            if (content.left > 0) content.offset(-content.left, 0f)
-            if (content.right < w) content.offset(w - content.right, 0f)
+        val x = VideoViewport.alignedStart(width.toFloat(), cw, left)
+        val y = VideoViewport.alignedStart(vh, ch, top)
+        content.set(x, y, x + cw, y + ch)
+        if (scaleMode == ScaleMode.FIT) {
+            framing = VideoViewport(zoom, (width / 2f - x) / cw, (vh / 2f - y) / ch)
         }
-        if (content.height() <= vh) {
-            content.offsetTo(content.left, (vh - content.height()) / 2)
-        } else {
-            if (content.top > 0) content.offset(0f, -content.top)
-            if (content.bottom < vh) content.offset(0f, vh - content.bottom)
-        }
+        apply(notifyZoom = factor != 1f)
     }
 
-    /** 触控板模式放大时，或弹键盘遮挡画面下半部分时：指针快到可视区边上就挪动画面 */
+    /** 触控板模式下手动放大后，指针快到可视区边上就挪动画面。 */
     private fun followCursor() {
+        if (!zoomed) return
         val vh = visibleHeight()
-        if (!zoomed && !(keyboardInset > 0f && content.height() > vh)) return
         val cx = content.left + gestures.cursorX * content.width()
         val cy = content.top + gestures.cursorY * content.height()
         val mx = width * 0.15f
@@ -447,7 +389,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         if (dx != 0f || dy != 0f) panBy(dx, dy)
     }
 
-    private fun apply() {
+    private fun apply(notifyZoom: Boolean) {
         if (width == 0 || height == 0) return
         surfaceView.pivotX = 0f
         surfaceView.pivotY = 0f
@@ -456,7 +398,15 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         surfaceView.translationX = content.left
         surfaceView.translationY = content.top
         overlay.invalidate()
-        host.onZoom(zoomed, content.width(), content.height())
+        // 用户在键盘打开时也能捏合。仍按完整窗口计算清晰度，避免收起后需要重新请求分辨率。
+        if (notifyZoom) {
+            if (zoomed) {
+                val full = framing.frame(videoW, videoH, width, height, bottomInset = 0f)
+                host.onZoom(true, full.width, full.height)
+            } else {
+                host.onZoom(false, content.width(), content.height())
+            }
+        }
     }
 
     // ───────────────────────────── 指针 ─────────────────────────────
@@ -662,10 +612,18 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         if (editor == null) wheelBy(h.toFloat(), v.toFloat(), t)
     }
 
+    private fun overKeyboard(e: MotionEvent): Boolean {
+        if (keyboardInset <= 0f || e.y < visibleHeight()) return false
+        // Android 14 起双指滚动事件的位置是系统合成的，并非鼠标落点。
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE ||
+            e.classification != MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val action = e.actionMasked
-        val owner = permittedOwner()
+        // 输入区空隙上的按下不能变成远端底边的点击。已从画面开始的拖动仍须正常松开。
+        val owner = if (action == MotionEvent.ACTION_DOWN && overKeyboard(e)) null else permittedOwner()
         val epoch = host.pointerEpoch()
         if (sequence.invalid(owner, epoch)) cancelPointerSequence()
         if (action == MotionEvent.ACTION_CANCEL) {
@@ -843,6 +801,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         if (permittedOwner() != TouchOwner.REMOTE) return super.onGenericMotionEvent(e)
         if (touchpadScroll(e)) return true
         if (!e.isFromSource(InputDevice.SOURCE_CLASS_POINTER)) return super.onGenericMotionEvent(e)
+        if (!mouseButtons.pressed && overKeyboard(e)) return true
         // 鼠标指针停在哪（编辑方案时也记着）：被系统改成滑动的滚轮从这里开始
         if (e.isFromSource(InputDevice.SOURCE_MOUSE)) swipeWheel.pointerAt(e.x, e.y)
         // 编辑方案时不操作对方
@@ -1001,7 +960,7 @@ class RemoteView(context: Context, private val host: Host) : FrameLayout(context
         super.onWindowFocusChanged(hasWindowFocus)
         if (hasWindowFocus && showPending && keyboardWanted) {
             showPending = false
-            post { doShowKeyboard() }
+            post { if (keyboardWanted && hasWindowFocus()) doShowKeyboard() }
         }
         // 菜单、通知栏、切到后台：游戏按键按着的都松开（手指的抬起不一定会送到这里），切换着的也松开，
         // 不然角色会一直走下去；外接键盘按着的键也一样

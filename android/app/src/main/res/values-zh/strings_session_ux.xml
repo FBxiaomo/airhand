@@ -9,4 +9,16 @@
     <string name="session_keyboard_service_off">快捷键服务未连接 · 去设置</string>
     <string name="session_gamepad_devices">已识别的本地手柄：%1$d</string>
     <string name="session_confirm_lock">将锁定远端设备，可能需要先解锁才能继续操作。</string>
+    <string name="session_play_system_audio">播放远端系统声音</string>
+    <string name="session_play_system_hint">在本机收听，不含对方的麦克风。</string>
+    <string name="session_mute_speakers">静音远端扬声器</string>
+    <string name="session_audio_problem">声音异常</string>
+    <string name="session_audio_retry">重试播放</string>
+    <string name="session_access_pending">正在等待对方确认…</string>
+    <string name="session_view_stops_transfer">切换到仅观看会停止当前文件接收。</string>
+    <string name="session_pip_stops_transfer">进入小窗会停止当前文件接收，已保存的文件会保留。</string>
+    <string name="session_pip_continue">停止接收并进入小窗</string>
+    <string name="session_quality_scope">请求 %1$s。编码偏好自动保存，画质参数需手动设为默认。</string>
+    <string name="session_fit_hint">恢复完整画面</string>
+    <string name="session_pip_hint">静音，关窗断开</string>
 </resources>

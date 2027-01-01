@@ -20,7 +20,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -51,9 +54,11 @@ import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.material.icons.outlined.VideoSettings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -71,11 +76,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
@@ -83,6 +90,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -251,12 +259,17 @@ internal fun SessionMenu(
     val groups = sessionPages(if (access.viewOnly) RemoteSession.Mode.VIEW_ONLY else session.mode, os, displays.size, pads != null, virtual != null || privacy != null || extension != null)
     var selected by remember(initialTab) { mutableStateOf(initialTab) }
     val lastPage = remember { mutableStateMapOf<SessionTab, SessionPage>() }
-    val tab = selected.takeIf { it in groups } ?: SessionTab.QUICK
+    // Help is a temporary detour. Keep the active tab, subpage and scroll position.
+    val hasHelp = SessionTab.HELP in groups
+    var showHelp by remember(hasHelp) { mutableStateOf(false) }
+    val tab = if (showHelp) SessionTab.HELP else selected.takeIf { it in groups } ?: SessionTab.QUICK
     val pages = groups.getValue(tab)
     val page = lastPage[tab]?.takeIf { it in pages } ?: pages.first()
 
     GlassSidePanel(onDismiss, atEnd) { compact ->
-        BackHandler(enabled = tab != SessionTab.QUICK) { selected = SessionTab.QUICK }
+        BackHandler(enabled = tab != SessionTab.QUICK) {
+            if (showHelp) showHelp = false else selected = SessionTab.QUICK
+        }
         val right = atEnd == (LocalLayoutDirection.current == LayoutDirection.Ltr)
         val dismiss by rememberUpdatedState(onDismiss)
         val rail = @Composable {
@@ -278,9 +291,17 @@ internal fun SessionMenu(
                     verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 6.dp, Alignment.CenterVertically),
                 ) {
                     for (item in groups.keys) {
-                        val marked = (item == SessionTab.GAME && gameOn) || (item == SessionTab.INPUT && mouseLock) ||
-                            (item == SessionTab.FILES && transfer.busy)
-                        RailTab(item, item == tab, marked, compact) { selected = item }
+                        if (item == SessionTab.HELP) continue
+                        val marker = when {
+                            item == SessionTab.GAME && gameOn -> R.string.game_show
+                            item == SessionTab.INPUT && mouseLock -> R.string.menu_mouse_lock_on
+                            item == SessionTab.FILES && transfer.busy -> R.string.transfer_center_running
+                            else -> null
+                        }
+                        RailTab(item, item == tab, marker, compact) {
+                            showHelp = false
+                            selected = item
+                        }
                     }
                 }
             }
@@ -296,17 +317,27 @@ internal fun SessionMenu(
                 val holder = rememberSaveableStateHolder()
                 Crossfade(page, Modifier.weight(1f), animationSpec = tween(120), label = "sessionPage") { p ->
                     holder.SaveableStateProvider(p) {
-                        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
-                            content(p)
-                        }
+                        SessionPageBody { content(p) }
                     }
                 }
-                // Never put the exit action behind a long scroll, nor on the remote video itself.
-                androidx.compose.material3.HorizontalDivider()
-                androidx.compose.material3.TextButton(
-                    onClick = onDisconnect, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                HorizontalDivider()
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error)
+                    if (hasHelp) {
+                        TextButton(onClick = { showHelp = !showHelp }, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                            if (!compact && LocalDensity.current.fontScale <= 1.2f) {
+                                Icon(SessionTab.HELP.icon, null, Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text(stringResource(if (showHelp) R.string.back else R.string.menu_gestures), textAlign = TextAlign.Center)
+                        }
+                    }
+                    TextButton(onClick = onDisconnect, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.disconnect), color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center)
+                    }
                 }
             }
             if (atEnd) rail()
@@ -314,23 +345,81 @@ internal fun SessionMenu(
     }
 }
 
+/** If a short control would straddle the initial viewport edge, start it below
+ * that edge. Never move a tall section or reserve a large empty strip. */
+internal fun sessionRowTop(top: Int, height: Int, viewport: Int, maxGap: Int): Int {
+    val remaining = viewport - top
+    return if (top > 0 && remaining in 1..maxGap && height > remaining && height <= viewport) viewport else top
+}
+
+/** When the list reaches its end, avoid leaving a sliver of the preceding
+ * row under the tabs. A taller cut belongs to a normal, freely scrolling list. */
+internal fun sessionEndSpace(tops: IntArray, endOffset: Int, limit: Int): Int {
+    if (endOffset <= 0) return 0
+    val next = tops.firstOrNull { it >= endOffset } ?: return 0
+    return (next - endOffset).takeIf { it <= limit } ?: 0
+}
+
+internal val LocalSessionBodyWidth = staticCompositionLocalOf { Dp.Unspecified }
+
 @Composable
-private fun RailTab(tab: SessionTab, selected: Boolean, marked: Boolean, compact: Boolean, onClick: () -> Unit) {
+private fun SessionPageBody(content: @Composable () -> Unit) {
+    val scroll = rememberScrollState()
+    val indicator = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+    BoxWithConstraints(Modifier.fillMaxSize().padding(bottom = 8.dp)) {
+        val viewport = constraints.maxHeight
+        val width = maxWidth
+        Layout(
+            content = { CompositionLocalProvider(LocalSessionBodyWidth provides width, content = content) },
+            modifier = Modifier.fillMaxSize().drawWithContent {
+                drawContent()
+                val extent = scroll.maxValue
+                if (extent > 0 && extent != Int.MAX_VALUE && size.height > 0f) {
+                    val track = (size.height - 8.dp.toPx()).coerceAtLeast(0f)
+                    val thumb = (track * size.height / (size.height + extent)).coerceIn(minOf(24.dp.toPx(), track), track)
+                    val x = if (layoutDirection == LayoutDirection.Ltr) size.width - 5.dp.toPx() else 5.dp.toPx()
+                    val y = 4.dp.toPx() + (track - thumb) * (scroll.value.toFloat() / extent)
+                    drawLine(indicator, Offset(x, y), Offset(x, y + thumb), 3.dp.toPx(), cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                }
+            }.verticalScroll(scroll),
+        ) { children, bounds ->
+            val rowBounds = bounds.copy(minWidth = 0, minHeight = 0)
+            val rows = children.map { it.measure(rowBounds) }
+            val tops = IntArray(rows.size)
+            var bottom = 0
+            val maxGap = minOf(72.dp.roundToPx(), viewport / 3)
+            rows.forEachIndexed { i, row ->
+                tops[i] = sessionRowTop(bottom, row.height, viewport, maxGap)
+                bottom = tops[i] + row.height
+            }
+            val total = bottom + 8.dp.roundToPx()
+            val endSpace = sessionEndSpace(tops, total - viewport, 24.dp.roundToPx())
+            layout(bounds.maxWidth, maxOf(bounds.minHeight, total + endSpace)) {
+                rows.forEachIndexed { i, row -> row.placeRelative(0, tops[i]) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RailTab(tab: SessionTab, selected: Boolean, marker: Int?, compact: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     val highlight = if (selected) Modifier
         .background(Brush.linearGradient(listOf(Brand.c1.copy(alpha = 0.6f), Brand.c2.copy(alpha = 0.52f), Brand.c3.copy(alpha = 0.28f))))
         .border(1.dp, Color.White.copy(alpha = 0.22f), shape) else Modifier
     val tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+    val status = marker?.let { stringResource(it) }
     Column(
         Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).then(highlight)
             .selectable(selected, role = Role.Tab, onClick = onClick)
+            .semantics { if (status != null) stateDescription = status }
             .padding(vertical = if (compact) 3.dp else 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 2.dp),
     ) {
         Box {
             Icon(tab.icon, null, Modifier.size(if (compact) 18.dp else 22.dp), tint = tint)
-            if (marked) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(Brand.good, CircleShape))
+            if (status != null) Box(Modifier.align(Alignment.TopEnd).size(7.dp).background(Brand.good, CircleShape))
         }
         Text(stringResource(tab.title), color = tint, style = MaterialTheme.typography.labelSmall, textAlign = TextAlign.Center)
     }
@@ -341,13 +430,13 @@ private fun PageTabs(pages: List<SessionPage>, current: SessionPage, onSelect: (
     Row(
         Modifier.fillMaxWidth().padding(horizontal = SessionControlMetrics.inset, vertical = SessionControlMetrics.gap)
             .background(Color.Black.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
-            .padding(3.dp).selectableGroup(),
+            .padding(3.dp).height(IntrinsicSize.Min).selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         for (page in pages) {
             val active = page == current
             Box(
-                Modifier.weight(1f).heightIn(min = SessionControlMetrics.height).clip(SessionControlMetrics.shape)
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = SessionControlMetrics.height).clip(SessionControlMetrics.shape)
                     .background(if (active) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                     .selectable(active, role = Role.Tab) { onSelect(page) },
                 contentAlignment = Alignment.Center,
@@ -414,7 +503,8 @@ internal fun GlassSidePanel(
             ) {
                 MaterialTheme(colorScheme = colors) {
                     CompositionLocalProvider(LocalContentColor provides colors.onSurface, LocalPanelAtEnd provides atEnd) {
-                        content(height < 320.dp)
+                        // Five 48 dp targets plus close, with room for labels and gaps.
+                        content(height < 344.dp || density.fontScale > 1.15f)
                     }
                 }
             }
