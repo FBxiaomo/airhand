@@ -94,7 +94,7 @@ const fn repo_is_valid(s: &str) -> bool {
     slashes == 1 && part > 0 && !(part <= 2 && b[i - 1] == b'.' && (part == 1 || b[i - 2] == b'.'))
 }
 
-/// 本平台的安装包在发布里叫 `Airhand_<版本>_<这个>`（见 release.yml 的"发布的文件"）
+/// 本平台的安装包在发布里叫 `Motide_<版本>_<这个>`（见 release.yml 的"发布的文件"）
 pub const ASSET_SUFFIX: &str = if cfg!(windows) {
     "windows-x64-setup.exe"
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
@@ -309,7 +309,12 @@ fn parse_digest(d: &str) -> Option<[u8; 32]> {
     airhand_link::secure::unhex32(&hex.to_ascii_lowercase())
 }
 
-/// 从 `releases` 里挑出这个通道上比 `current` 新、有本平台安装包（`Airhand_<版本>_<suffix>`）的最新版本。
+/// 新包优先。旧版发布里只有 Airhand 文件名。
+fn installer_names(version: &str, suffix: &str) -> [String; 2] {
+    ["Motide", "Airhand"].map(|brand| format!("{brand}_{version}_{suffix}"))
+}
+
+/// 从 `releases` 里挑出这个通道上比 `current` 新、有本平台安装包的最新版本。
 /// 文件的地址必须在 `repo` 的发布下载地址下面
 pub fn pick(
     releases: Vec<GhRelease>,
@@ -332,8 +337,10 @@ pub fn pick(
             if (channel == Channel::Stable && pre) || v <= *current {
                 return None;
             }
-            let name = format!("Airhand_{v}_{suffix}");
-            let a = r.assets.iter().find(|a| a.name == name)?;
+            let a = installer_names(&v.to_string(), suffix)
+                .iter()
+                .find_map(|name| r.assets.iter().find(|a| a.name == *name))?;
+            let name = a.name.clone();
             // 只接受这个公开仓库、这个版本、这个文件名的规范地址；不能把任意 URL、查询参数或凭据交给镜像。
             let canonical = format!("{download}v{v}/{name}");
             if r.tag_name != format!("v{v}") || a.browser_download_url != canonical {
@@ -896,6 +903,34 @@ mod tests {
     }
 
     #[test]
+    fn motide_installer_wins_even_if_the_legacy_alias_is_listed_first() {
+        let mut both = release("v1.2.3", false, true);
+        let name = format!("Motide_1.2.3_{SUFFIX}");
+        both.assets.push(GhAsset {
+            browser_download_url: format!(
+                "https://github.com/{REPO}/releases/download/v1.2.3/{name}"
+            ),
+            name: name.clone(),
+            size: 3,
+            digest: None,
+        });
+        let r = pick(
+            vec![both],
+            Channel::Stable,
+            &Version::parse("1.0.0").unwrap(),
+            REPO,
+            SUFFIX,
+        )
+        .unwrap();
+        assert_eq!(r.asset.name, name);
+        assert!(r.asset.url.ends_with(&name));
+        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let key = fixture["key"].as_str().unwrap();
+        // A valid signature on the legacy filename cannot authorize a different filename.
+        assert!(manifest::verify(FIXTURE, key, REPO, &r, SUFFIX).is_none());
+    }
+
+    #[test]
     fn picked_release_details() {
         let r = pick(
             vec![release("v0.4.1", false, true)],
@@ -1064,17 +1099,19 @@ mod tests {
 
     // Node 发布脚本签出的样例，和 Android 共用。生产构建只认编译进去的公钥。
     const FIXTURE: &str = include_str!("../../../../.github/scripts/test-update.json");
+    const MOTIDE_FIXTURE: &str =
+        include_str!("../../../../.github/scripts/test-update-motide.json");
 
     #[test]
     fn signed_update_through_proxy() {
         use ureq::http::{Request, Response};
         use ureq::middleware::MiddlewareNext;
 
-        let fixture: serde_json::Value = serde_json::from_str(FIXTURE).unwrap();
+        let fixture: serde_json::Value = serde_json::from_str(MOTIDE_FIXTURE).unwrap();
         let key = fixture["key"].as_str().unwrap();
         let proxy = "https://gh-proxy.com/";
         let current = Version::parse("1.2.2").unwrap();
-        let name = format!("Airhand_1.2.3_{ASSET_SUFFIX}");
+        let name = format!("Motide_1.2.3_{ASSET_SUFFIX}");
         let base = format!("https://github.com/{REPO}/releases");
         let api = format!("https://api.github.com/repos/{REPO}/releases");
         let manifest = format!("{base}/download/v1.2.3/Airhand-update.json");
@@ -1093,7 +1130,7 @@ mod tests {
                 let body = match req.uri().path() {
                     p if p.ends_with("/latest") => hint.to_string(),
                     p if p.ends_with("/releases") => format!("[{hint}]"),
-                    p if p.ends_with("/Airhand-update.json") => FIXTURE.to_owned(),
+                    p if p.ends_with("/Airhand-update.json") => MOTIDE_FIXTURE.to_owned(),
                     p if p.ends_with(ASSET_SUFFIX) => "abc".to_owned(),
                     p => panic!("unexpected request: {p}"),
                 };

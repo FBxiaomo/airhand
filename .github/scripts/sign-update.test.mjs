@@ -12,11 +12,19 @@ const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime
 const repo = "sqlpxc/airhand";
 const asset = () => Buffer.from("abc");
 
-test("the shared desktop/Android fixture matches the publisher and verifies with its test public key", () => {
-  const fixture = JSON.parse(readFileSync(new URL("test-update.json", import.meta.url)));
-  const key = createPublicKey({ key: Buffer.from(fixture.key, "base64"), format: "der", type: "spki" });
-  assert.equal(manifest(repo, "1.2.3", privateKey, asset).payload, fixture.payload);
-  assert.ok(verify("sha256", Buffer.from(fixture.payload), key, Buffer.from(fixture.signature, "base64")));
+test("the publisher signs Motide installers and preserves every legacy fixture entry", () => {
+  const current = JSON.parse(readFileSync(new URL("test-update-motide.json", import.meta.url)));
+  const legacy = JSON.parse(readFileSync(new URL("test-update.json", import.meta.url)));
+  for (const fixture of [current, legacy]) {
+    const key = createPublicKey({ key: Buffer.from(fixture.key, "base64"), format: "der", type: "spki" });
+    assert.ok(verify("sha256", Buffer.from(fixture.payload), key, Buffer.from(fixture.signature, "base64")));
+  }
+  assert.equal(manifest(repo, "1.2.3", privateKey, asset).payload, current.payload);
+  const signed = JSON.parse(current.payload);
+  for (const name of Object.keys(signed.assets)) {
+    if (name.startsWith("Motide_")) delete signed.assets[name];
+  }
+  assert.equal(JSON.stringify(signed), legacy.payload);
 });
 
 test("release metadata and every installer are covered by the signature", () => {
@@ -24,6 +32,9 @@ test("release metadata and every installer are covered by the signature", () => 
   const signed = JSON.parse(payload);
   assert.equal(signed.prerelease, true);
   assert.equal(signed.assets["Airhand_1.2.3-rc.4_android.apk"].size, 3);
+  assert.deepEqual(signed.assets["Motide_1.2.3-rc.4_android.apk"], signed.assets["Airhand_1.2.3-rc.4_android.apk"]);
+  assert.throws(() => manifest(repo, "1.2.3", privateKey, name =>
+    name.startsWith("Airhand_") ? Buffer.from("xyz") : asset()), /alias mismatch/);
   const valid = (value) => verify("sha256", Buffer.from(value), publicKey, Buffer.from(signature, "base64"));
   assert.ok(valid(payload));
   assert.ok(!valid(payload.replace("true", "false")));
@@ -58,9 +69,9 @@ test("release CLI: unsigned builds, mismatched keys and signing with a new key",
   assert.ok(verify("sha256", Buffer.from(payload), key, Buffer.from(signature, "base64")));
 });
 
-test("core signs exactly the four supported client installers; neither profile tolerates missing inputs", () => {
-  const prefix = "Airhand_1.2.3_";
-  const names = ["windows-x64-setup.exe", "linux-x64.deb", "linux-arm64.deb", "android.apk"].map(n => prefix + n);
+test("core signs four client installers under both names and requires every input", () => {
+  const names = ["windows-x64-setup.exe", "linux-x64.deb", "linux-arm64.deb", "android.apk"]
+    .flatMap(n => [`Motide_1.2.3_${n}`, `Airhand_1.2.3_${n}`]);
   const read = (n) => { assert.ok(names.includes(n), n); return asset(); };
   const {payload, signature} = manifest(repo, "1.2.3", privateKey, read, "core");
   assert.deepEqual(Object.keys(JSON.parse(payload).assets).sort(), [...names].sort());

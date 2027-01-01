@@ -122,9 +122,9 @@ On a Mac with Xcode 27+ (which needs Apple silicon and macOS 26.6 or later; the 
 
 ```bash
 cd ios
-# IPA without a real signature (ad-hoc signed, entitlements included): build/Airhand.ipa
+# IPA without a real signature (ad-hoc signed, entitlements included): build/Motide.ipa
 AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<fingerprint> scripts/build-ipa.sh
-# Signed with your Apple developer account (signed in to Xcode): build/export/Airhand.ipa
+# Signed with your Apple developer account (signed in to Xcode): build/export/Motide.ipa
 TEAM_ID=<team id> EXPORT_METHOD=development AIRHAND_SERVER=... AIRHAND_SERVER_FP=... scripts/build-ipa.sh
 ```
 

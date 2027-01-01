@@ -1,12 +1,12 @@
 #!/bin/bash
-# 编译 Airhand.ipa（Release，真机 arm64），见 docs/ios.zh-CN.md 的“构建”。
+# 编译 Motide.ipa（Release，真机 arm64），见 docs/ios.zh-CN.md 的“构建”。
 #
 #   AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<指纹> ios/scripts/build-ipa.sh
 #
-# 不设 TEAM_ID：生成没有正式签名的 build/Airhand.ipa（只做了 ad-hoc 签名，带着 App Group 等权限），
+# 不设 TEAM_ID：生成没有正式签名的 build/Motide.ipa（只做了 ad-hoc 签名，带着 App Group 等权限），
 #   用 Sideloadly / AltStore 之类的工具，或者 `codesign`、企业证书重新签名之后才能装到手机上；
 # 设了 TEAM_ID（Apple 开发者账号的团队 ID，Xcode 里登录过这个账号）：用 Xcode 自动签名，
-#   EXPORT_METHOD 选 development（默认）/ ad-hoc / app-store-connect / enterprise，生成签好名、能直接安装的 build/export/Airhand.ipa。
+#   EXPORT_METHOD 选 development（默认）/ ad-hoc / app-store-connect / enterprise，生成签好名、能直接安装的 build/export/Motide.ipa。
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # xcodebuild 的输出只留错误和结果。标准错误输出也并进来（2>&1）：Xcode 在里面打很多无关的 [MT] 日志
@@ -43,11 +43,12 @@ if [ -n "${TEAM_ID:-}" ]; then
 EOF
   xcodebuild -exportArchive -archivePath build/Airhand.xcarchive -exportPath build/export \
     -exportOptionsPlist build/ExportOptions.plist -allowProvisioningUpdates 2>&1 | grep -E "error:|EXPORT (SUCCEEDED|FAILED)"
-  echo "已生成：$(pwd)/build/export/Airhand.ipa"
+  mv build/export/Airhand.ipa build/export/Motide.ipa
+  echo "已生成：$(pwd)/build/export/Motide.ipa"
   exit 0
 fi
 
-rm -rf build/dd-release build/Payload build/Airhand.ipa
+rm -rf build/dd-release build/Payload build/Motide.ipa
 xcodebuild -project Airhand.xcodeproj -scheme Airhand -configuration Release -sdk iphoneos \
   -destination 'generic/platform=iOS' -derivedDataPath build/dd-release \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
@@ -60,6 +61,6 @@ APP=build/Payload/Airhand.app
 # ad-hoc 签名并写进权限（App Group）：重新签名的工具据此给扩展和 App 申请同一个 App Group
 codesign --force --sign - --entitlements Broadcast/Broadcast.entitlements "$APP/PlugIns/AirhandBroadcast.appex"
 codesign --force --sign - --entitlements Airhand/Airhand.entitlements "$APP"
-(cd build && zip -qry Airhand.ipa Payload)
+(cd build && zip -qry Motide.ipa Payload)
 rm -rf build/Payload
-echo "已生成：$(pwd)/build/Airhand.ipa（未正式签名）"
+echo "已生成：$(pwd)/build/Motide.ipa（未正式签名）"

@@ -41,7 +41,11 @@ Wayland 被控端走桌面门户时还需要 `sudo apt install pipewire gstreame
 
 客户端从哪个 GitHub 仓库的 Releases 检查[更新](usage.zh-CN.md#自动更新)，由构建时的环境变量 `AIRHAND_UPDATE_REPO`（`owner/repo`）决定，桌面版、Android、iOS 都一样。发布流程（`.github/workflows/release.yml`）把它设成仓库自己，所以发布的客户端从 [FBxiaomo/airhand](https://github.com/FBxiaomo/airhand/releases) 更新（在 fork 里运行就是 fork 自己的发布）。
 
-不设置时不检查更新，也没有更新的选项：发布的安装包里编译进去的是发布者的中转服务器，自己部署了服务器、自己构建的客户端如果从官方发布更新，就连到别人的服务器上去了。要给自己的构建发布更新，在 fork 里运行发布流程（推一个 tag）即可。默认构建 Windows、Android、Linux 和中转服务器包；打 tag 前设置仓库变量 AIRHAND_RELEASE_FULL=true 可同时要求 Apple 和容器构建。Android 发布必须使用永久签名密钥。对已有发布 tag 手动运行工作流只构建 Apple 构件，不修改公开发行；客户端按 `Airhand_<版本>_<平台>` 的文件名找安装包（见 release.yml 开头）。格式不对时桌面版、Android 的构建直接报错（iOS 当作没有设置）。Android 的更新要一直用同一个密钥签名，否则系统装不上。
+不设置时不检查更新，也没有更新的选项：发布的安装包里编译进去的是发布者的中转服务器，自己部署了服务器、自己构建的客户端如果从官方发布更新，就连到别人的服务器上去了。要给自己的构建发布更新，在 fork 里运行发布流程（推一个 tag）即可。默认构建 Windows、Android、Linux 和中转服务器包；打 tag 前设置仓库变量 AIRHAND_RELEASE_FULL=true 可同时要求 Apple 和容器构建。Android 发布必须使用永久签名密钥。对已有发布 tag 手动运行工作流只构建 Apple 构件，不修改公开发行；客户端按 `Motide_<版本>_<平台>` 的文件名找安装包（见 release.yml 开头）。格式不对时桌面版、Android 的构建直接报错（iOS 当作没有设置）。Android 的更新要一直用同一个密钥签名，否则系统装不上。
+
+手动下载请选择 **Motide** 安装包。发布流程把同一份安装包以 `Airhand_` 文件名再提供给旧客户端，标为 **Legacy auto-update**。新版优先匹配 `Motide_`，也能识别旧发布。两种名称都写入 SHA-256 校验清单，启用更新签名后桌面和 Android 的两种名称也都列入 `Airhand-update.json`。
+
+本地使用 `npm run tauri build` 时，打包脚本会在签名完成后重命名本次生成的安装文件。直接调用 Tauri CLI 会沿用内部产品名 Airhand，该名称用于匹配原有安装目录、卸载记录和 Linux 软件包。
 
 #### 给桌面和 Android 启用更新加速
 
@@ -86,9 +90,9 @@ npm run tauri build
 
 | 系统 | 文件 |
 |---|---|
-| Windows | `bundle/nsis/Airhand_<版本>_x64-setup.exe`：安装程序 |
-| macOS | `bundle/macos/Airhand.app`（约 8 MB）、`bundle/dmg/Airhand_<版本>_<架构>.dmg` |
-| Linux | `airhand`（单个文件，约 10 MB）、`bundle/deb/Airhand_<版本>_amd64.deb`（会自动装上托盘、声音、GStreamer 依赖） |
+| Windows | `bundle/nsis/Motide_<版本>_x64-setup.exe`：安装程序 |
+| macOS | `bundle/macos/Airhand.app`（约 8 MB）、`bundle/dmg/Motide_<版本>_<架构>.dmg` |
+| Linux | `airhand`（单个文件，约 10 MB）、`bundle/deb/Motide_<版本>_amd64.deb`（会自动装上托盘、声音、GStreamer 依赖） |
 
 ### RIV
 
@@ -161,7 +165,7 @@ export AIRHAND_SERVER_FP=<服务器证书指纹>
 ./gradlew assembleRelease
 ```
 
-生成 `android/app/build/outputs/apk/release/Airhand-<版本>-release.apk`（约 12 MB，含 arm64-v8a / armeabi-v7a / x86_64）。
+生成 `android/app/build/outputs/apk/release/Motide-<版本>-release.apk`（约 12 MB，含 arm64-v8a / armeabi-v7a / x86_64）。
 
 - 一个 APK 同时支持手机和电视（Android 7.0 及以上）；只要某一种 CPU 时用 `-Pairhand.abis=arm64-v8a` 可以编得更快、更小
 - **签名**：设置了 `AIRHAND_KEYSTORE`（以及 `AIRHAND_KEYSTORE_PASSWORD`、`AIRHAND_KEY_ALIAS`、`AIRHAND_KEY_PASSWORD`）就用你的密钥签名；没设置时用本机的调试密钥签名，生成的 APK 也能直接安装。要发给别人长期使用（覆盖安装升级），请始终用同一个自己的密钥

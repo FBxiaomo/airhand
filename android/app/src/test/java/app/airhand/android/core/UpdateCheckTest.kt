@@ -177,6 +177,26 @@ class UpdateCheckTest {
     }
 
     @Test
+    fun prefersMotideAndVerifiesTheSelectedName() {
+        val current = JSONObject(File(System.getProperty("airhand.repo"), ".github/scripts/test-update-motide.json").readText())
+        val release = release("v1.2.3", false)
+        val assets = release.getJSONArray("assets")
+        val name = "Motide_1.2.3_android.apk"
+        val url = "https://github.com/$repo/releases/download/v1.2.3/$name"
+        assets.put(JSONObject().put("name", name).put("browser_download_url", url))
+        val candidate = UpdateCheck.pick(JSONArray().put(release), UpdateChannel.STABLE, v("1.2.2"), repo)!!
+        assertEquals(name, candidate.assetName)
+        val verified = UpdateManifest.verify(current.toString(), current.getString("key"), repo, candidate)
+        assertEquals(url, verified.url)
+        assertEquals(3L, verified.size)
+        assertThrows(InvalidManifest::class.java) {
+            UpdateManifest.verify(fixture.toString(), fixture.getString("key"), repo, candidate)
+        }
+        assets.remove(1)
+        assertEquals(url, UpdateCheck.pick(JSONArray().put(release), UpdateChannel.STABLE, v("1.2.2"), repo)?.url)
+    }
+
+    @Test
     fun signedChecksUseProxyAndOnlyTrustSignedInstallerMetadata() {
         val proxy = UpdateProxy.GH_PROXY_COM
         val key = fixture.getString("key")

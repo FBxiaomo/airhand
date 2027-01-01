@@ -41,7 +41,11 @@ Set them at build time with the `AIRHAND_SERVER` and `AIRHAND_SERVER_FP` environ
 
 Which GitHub repository's Releases a client checks for [updates](usage.md#updates) is set at build time with the `AIRHAND_UPDATE_REPO` environment variable (`owner/repo`), the same for desktop, Android and iOS. The release workflow (`.github/workflows/release.yml`) sets it to the repository itself, so released clients update from [FBxiaomo/airhand](https://github.com/FBxiaomo/airhand/releases) (a fork's own releases when run in a fork).
 
-Without it the client doesn't check for updates and has no update options: released packages have the publisher's relay server compiled in, so a client you built for your own server would end up connected to someone else's server after updating from the official releases. To publish updates for your own builds, run the release workflow in your fork (push a tag). A default tag release builds Windows, Android, Linux and relay packages; set the repository variable AIRHAND_RELEASE_FULL=true before tagging to also require Apple and container builds. Android releases require the permanent signing keystore. The manual workflow on a release tag builds Apple artifacts without modifying its public release; clients look for `Airhand_<version>_<platform>` files (see the top of release.yml). A malformed value fails desktop and Android builds (iOS treats it as unset). Android updates must always be signed with the same key, or the system refuses to install them.
+Without it the client doesn't check for updates and has no update options: released packages have the publisher's relay server compiled in, so a client you built for your own server would end up connected to someone else's server after updating from the official releases. To publish updates for your own builds, run the release workflow in your fork (push a tag). A default tag release builds Windows, Android, Linux and relay packages; set the repository variable AIRHAND_RELEASE_FULL=true before tagging to also require Apple and container builds. Android releases require the permanent signing keystore. The manual workflow on a release tag builds Apple artifacts without modifying its public release; clients look for `Motide_<version>_<platform>` files (see the top of release.yml). A malformed value fails desktop and Android builds (iOS treats it as unset). Android updates must always be signed with the same key, or the system refuses to install them.
+
+For manual downloads, choose the **Motide** installer. Releases also provide identical files named `Airhand_` and labeled **Legacy auto-update** for earlier clients. New clients prefer `Motide_` and support older releases. Both names appear in the checksums and, for signed desktop and Android updates, in `Airhand-update.json`.
+
+For local builds, `npm run tauri build` renames the installers produced in that run after signing. The underlying Tauri CLI uses the original Airhand product name for existing install paths, uninstall entries and Linux package identity.
 
 #### Enabling update proxies on desktop and Android
 
@@ -86,9 +90,9 @@ The output is under `client/src-tauri/target/release/`:
 
 | System | Files |
 |---|---|
-| Windows | `bundle/nsis/Airhand_<version>_x64-setup.exe`: the installer |
-| macOS | `bundle/macos/Airhand.app` (~8 MB), `bundle/dmg/Airhand_<version>_<arch>.dmg` |
-| Linux | `airhand` (single file, ~10 MB), `bundle/deb/Airhand_<version>_amd64.deb` (pulls in the tray, audio and GStreamer dependencies) |
+| Windows | `bundle/nsis/Motide_<version>_x64-setup.exe`: the installer |
+| macOS | `bundle/macos/Airhand.app` (~8 MB), `bundle/dmg/Motide_<version>_<arch>.dmg` |
+| Linux | `airhand` (single file, ~10 MB), `bundle/deb/Motide_<version>_amd64.deb` (pulls in the tray, audio and GStreamer dependencies) |
 
 ### RIV
 
@@ -161,7 +165,7 @@ export AIRHAND_SERVER_FP=<server certificate fingerprint>
 ./gradlew assembleRelease
 ```
 
-This produces `android/app/build/outputs/apk/release/Airhand-<version>-release.apk` (~12 MB, arm64-v8a / armeabi-v7a / x86_64).
+This produces `android/app/build/outputs/apk/release/Motide-<version>-release.apk` (~12 MB, arm64-v8a / armeabi-v7a / x86_64).
 
 - One APK for phones and TVs (Android 7.0 or later); `-Pairhand.abis=arm64-v8a` builds just one CPU type, faster and smaller
 - **Signing**: with `AIRHAND_KEYSTORE` (plus `AIRHAND_KEYSTORE_PASSWORD`, `AIRHAND_KEY_ALIAS`, `AIRHAND_KEY_PASSWORD`) set, the APK is signed with your key; otherwise with this machine's debug key, which still installs fine. For APKs you hand out and update over time, always use the same key of your own

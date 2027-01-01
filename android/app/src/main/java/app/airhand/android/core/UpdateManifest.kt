@@ -45,7 +45,8 @@ internal object UpdateManifest {
             require(signed.getString("format") == "airhand-update-v1" && signed.getString("repo") == repo)
             val version = signed.getString("version")
             require(version == candidate.version && signed.getBoolean("prerelease") == candidate.prerelease)
-            val name = "Airhand_${version}_${UpdateCheck.ASSET_SUFFIX}"
+            val name = candidate.assetName
+            require(name in UpdateCheck.installerNames(version))
             val file = signed.getJSONObject("assets").getJSONObject(name)
             val size = file.getLong("size")
             require(size in 1..Updater.MAX_SIZE)

@@ -129,13 +129,15 @@ export AIRHAND_SERVER_FP=<第 1 步的指纹>
 npm run tauri build
 ```
 
+手动下载请选择 **Motide** 安装包。发布页标为 **Legacy auto-update** 的文件供旧版自动升级使用，内容相同。
+
 生成的文件在 `client/src-tauri/target/release/bundle/` 下：
 
 | 系统 | 安装包 |
 |---|---|
-| Windows | `nsis/Airhand_<版本>_x64-setup.exe` |
-| macOS | `macos/Airhand.app`、`dmg/Airhand_<版本>_<架构>.dmg` |
-| Linux | `deb/Airhand_<版本>_amd64.deb` |
+| Windows | `nsis/Motide_<版本>_x64-setup.exe` |
+| macOS | `macos/Airhand.app`、`dmg/Motide_<版本>_<架构>.dmg` |
+| Linux | `deb/Motide_<版本>_amd64.deb` |
 
 装好之后也可以在 Motide 里修改服务器地址和指纹（设置 → 服务器，马上生效），或者改 [`config.toml`](docs/usage.zh-CN.md#配置文件)。Android APK 的构建见[构建 → Android](docs/building.zh-CN.md#androidapk)。
 

@@ -139,10 +139,10 @@ iOS 不允许 App 自己安装新版本，发布的 IPA 也没有正式签名：
 
 ```bash
 cd ios
-# 没有正式签名的 IPA（只做了 ad-hoc 签名，带着 App Group 等权限）：build/Airhand.ipa
+# 没有正式签名的 IPA（只做了 ad-hoc 签名，带着 App Group 等权限）：build/Motide.ipa
 AIRHAND_SERVER=relay.example.com:4433 AIRHAND_SERVER_FP=<指纹> scripts/build-ipa.sh
 
-# 用自己的 Apple 开发者账号签名（Xcode 里登录过这个账号），生成能直接安装的 build/export/Airhand.ipa
+# 用自己的 Apple 开发者账号签名（Xcode 里登录过这个账号），生成能直接安装的 build/export/Motide.ipa
 TEAM_ID=<团队 ID> EXPORT_METHOD=development AIRHAND_SERVER=... AIRHAND_SERVER_FP=... scripts/build-ipa.sh
 # EXPORT_METHOD 还可以是 ad-hoc（登记过的设备）、app-store-connect（TestFlight / App Store）、enterprise
 ```

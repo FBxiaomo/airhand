@@ -26,10 +26,13 @@ export function manifest(repo, version, privateKey, readAsset, profile = "full")
   // Core deliberately omits Apple; all assets belonging to the selected profile remain mandatory.
   const required = profile === "full" ? platforms : platforms.filter(p => !p.startsWith("macos-"));
   for (const platform of required) {
-    const name = `Airhand_${version}_${platform}`;
+    const name = `Motide_${version}_${platform}`;
+    const legacy = `Airhand_${version}_${platform}`;
     const file = readAsset(name);
     if (!file.length || file.length > 512 * 1024 * 1024) throw new Error(`Invalid size: ${name}`);
+    if (!file.equals(readAsset(legacy))) throw new Error(`Installer alias mismatch: ${legacy}`);
     assets[name] = { size: file.length, sha256: createHash("sha256").update(file).digest("hex") };
+    assets[legacy] = assets[name];
   }
   const payload = JSON.stringify({
     format: "airhand-update-v1", repo, version, prerelease: version.includes("-"), assets,

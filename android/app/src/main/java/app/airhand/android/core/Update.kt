@@ -160,8 +160,11 @@ sealed interface UpdateState {
 
 /** 选版本（纯函数，单元测试见 UpdateCheckTest） */
 object UpdateCheck {
-    /** 发布里的 APK 叫 `Airhand_<版本>_android.apk`（见 release.yml） */
+    /** 发布里的 APK 叫 `Motide_<版本>_android.apk`（见 release.yml） */
     const val ASSET_SUFFIX = "android.apk"
+
+    internal fun installerNames(version: String, suffix: String = ASSET_SUFFIX) =
+        listOf("Motide_${version}_$suffix", "Airhand_${version}_$suffix")
 
     /** `sha256:<64 位十六进制>` → 小写十六进制 */
     fun digest(d: String?): String? {
@@ -185,12 +188,12 @@ object UpdateCheck {
             val pre = r.optBoolean("prerelease") || v.prerelease
             if ((channel == UpdateChannel.STABLE && pre) || v <= current) continue
             if (best != null && v <= best.first) continue
-            val name = "Airhand_${v}_$suffix"
             val assets = r.optJSONArray("assets") ?: JSONArray()
             if (tag != "v$v") continue
             fun asset(n: String): JSONObject? = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
                 .firstOrNull { it.optString("name") == n && it.optString("browser_download_url") == "${download}v$v/$n" }
-            val apk = asset(name) ?: continue
+            val apk = installerNames(v.toString(), suffix).firstNotNullOfOrNull { asset(it) } ?: continue
+            val name = apk.getString("name")
             best = v to UpdateRelease(
                 version = v.toString(),
                 prerelease = pre,

@@ -35,7 +35,7 @@ struct File {
     sha256: String,
 }
 
-/// `candidate` 来自 pick，只用它的语义化版本和预发布标记。签名覆盖 payload 原始 UTF-8，不重新序列化。
+/// 签名覆盖 payload 原始 UTF-8。只接受当前平台的规范包名，且必须与发现的文件名完全一致。
 pub(super) fn verify(
     text: &str,
     key: &str,
@@ -61,7 +61,9 @@ pub(super) fn verify(
         return None;
     }
     let version = signed.version;
-    let name = format!("Airhand_{version}_{suffix}");
+    let name = super::installer_names(&version, suffix)
+        .into_iter()
+        .find(|name| *name == candidate.asset.name)?;
     let file = signed.assets.get(&name)?;
     if !(1..=super::install::MAX_SIZE).contains(&file.size) {
         return None;

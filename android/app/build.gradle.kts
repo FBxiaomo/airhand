@@ -151,7 +151,7 @@ android {
 }
 
 base {
-    archivesName.set("Airhand-$appVersion")
+    archivesName.set("Motide-$appVersion")
 }
 
 // ───────────── Rust 核心：用 cargo-ndk 编译 ../native，输出到 build/rustJniLibs/<abi>/ ─────────────

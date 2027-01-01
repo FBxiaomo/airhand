@@ -77,6 +77,16 @@ final class UpdateTests: XCTestCase {
         XCTAssertNil(picked([r], .stable, "0.4.0"))
     }
 
+    func testMotideIpaRequiresTheMatchingDownloadURL() {
+        var r = release("v1.2.3", prerelease: false)
+        let name = "Motide_1.2.3_ios-unsigned.ipa"
+        let url = "https://github.com/\(repo)/releases/download/v1.2.3/\(name)"
+        r["assets"] = [["name": name, "browser_download_url": url]]
+        XCTAssertEqual(picked([r], .stable, "1.2.2"), "1.2.3")
+        r["assets"] = [["name": name, "browser_download_url": url + "?other"]]
+        XCTAssertNil(picked([r], .stable, "1.2.2"))
+    }
+
     func testPickedReleaseDetails() {
         let r = UpdateCheck.pick([release("v0.4.1-rc.2", prerelease: true)], channel: .prerelease, current: v("0.4.0"), repo: repo)!
         XCTAssertTrue(r.prerelease)

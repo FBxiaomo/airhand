@@ -129,13 +129,15 @@ export AIRHAND_SERVER_FP=<fingerprint from step 1>
 npm run tauri build
 ```
 
+For manual downloads, choose the **Motide** installer. Files labeled **Legacy auto-update** contain identical installers for older clients.
+
 The packages are under `client/src-tauri/target/release/bundle/`:
 
 | System | Package |
 |---|---|
-| Windows | `nsis/Airhand_<version>_x64-setup.exe` |
-| macOS | `macos/Airhand.app`, `dmg/Airhand_<version>_<arch>.dmg` |
-| Linux | `deb/Airhand_<version>_amd64.deb` |
+| Windows | `nsis/Motide_<version>_x64-setup.exe` |
+| macOS | `macos/Airhand.app`, `dmg/Motide_<version>_<arch>.dmg` |
+| Linux | `deb/Motide_<version>_amd64.deb` |
 
 The server address and fingerprint can also be changed later in the app (Settings → Server; it takes effect right away) or in [`config.toml`](docs/usage.md#configuration-file). For the Android APK, see [Building → Android](docs/building.md#android-apk).
 
