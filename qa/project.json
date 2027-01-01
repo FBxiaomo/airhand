@@ -1,5 +1,5 @@
 {
-  "project": "airhand (0.6.1)",
+  "project": "airhand (0.6.2)",
   "android": {
     "gradle_dir": "android",
     "build_args": [
