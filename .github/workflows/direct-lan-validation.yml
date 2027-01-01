@@ -1,0 +1,22 @@
+name: Direct path fix validation
+
+on:
+  push:
+    branches: [fix/direct-lan-firewall-and-candidates]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run airhand-link tests
+        run: cargo test -p airhand-link --lib
+        shell: bash
