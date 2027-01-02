@@ -199,6 +199,11 @@ fun PhoneSession(
     val name by session.hostName.collectAsState()
     val notices by session.notices.collectAsState()
     val audioError by session.audioError.collectAsState()
+    val micState by session.micState.collectAsState()
+    val micEnabled by session.micEnabled.collectAsState()
+    val micCapturing by session.micCapturing.collectAsState()
+    val micError by session.micError.collectAsState()
+    val micDetail by session.micDetail.collectAsState()
     val failedDecoder by session.decoderFailure.collectAsState()
     val quality by session.quality.collectAsState()
     val privacy by session.privacyState.collectAsState()
@@ -236,6 +241,7 @@ fun PhoneSession(
     // 忽略提示只影响本次故障，状态变化后恢复提示。
     LaunchedEffect(audioError) { dismissed = dismissed - "localAudio" }
     LaunchedEffect(notices["audio"]) { dismissed = dismissed - "audio" }
+    LaunchedEffect(micEnabled, micState, micError) { dismissed = dismissed - "mic" }
     LaunchedEffect(privacy, privacyDetail) { dismissed = dismissed - PRIVACY_NOTICE }
     LaunchedEffect(failedDecoder) {
         if (failedDecoder == null) dismissed = dismissed.filterNot { it.startsWith("decoder:") }.toSet()
@@ -353,6 +359,9 @@ fun PhoneSession(
                 if (access.locked == true) R.string.view_only_locked else R.string.view_only,
             ) else null,
             audioError?.let { "localAudio" to ctx.getString(R.string.audio_playback_failed, it) },
+            if (!access.viewOnly && Messages.micHasProblem(micState, micEnabled, micError)) {
+                "mic" to Messages.micHint(ctx, micState, micEnabled, micCapturing, micError, micDetail, os)
+            } else null,
             failedDecoder?.let {
                 "decoder:${it.wire}" to if (it == quality.codec) ctx.getString(R.string.decoder_failed, it.label)
                 else ctx.getString(R.string.decoder_fallback, it.label, quality.codec.label)
@@ -703,13 +712,14 @@ private fun QuickControls(
     val audioError by session.audioError.collectAsState()
     val notices by session.notices.collectAsState()
     val audioFailed = audioOn && (audioError != null || notices["audio"] != null)
+    val micState by session.micState.collectAsState()
+    val micEnabled by session.micEnabled.collectAsState()
+    val micCapturing by session.micCapturing.collectAsState()
+    val micError by session.micError.collectAsState()
+    val showMic = !access.viewOnly && micState != null && micState != MicState.UNSUPPORTED
+    val toggleMic = rememberMicToggle(session)
 
-    Spacer(Modifier.height(SessionControlMetrics.inset))
-    QuickRow(minRowWidth = if (access.viewOnly) 154.dp else 224.dp) { cell, stacked ->
-        if (!access.viewOnly) {
-            Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell,
-                stacked = stacked, enabled = inputReady, onClick = onKeyboard)
-        }
+    val soundButton: @Composable (Modifier, Boolean) -> Unit = { cell, stacked ->
         Action(
             when {
                 audioFailed -> Icons.Outlined.WarningAmber
@@ -724,9 +734,42 @@ private fun QuickControls(
             }),
             cell, active = audioOn && !audioFailed, stacked = stacked,
         ) { session.setAudio(!audioOn || audioError != null) }
+    }
+    val rotateButton: @Composable (Modifier, Boolean) -> Unit = { cell, stacked ->
         Action(if (rotateFromLandscape) Icons.Outlined.StayCurrentPortrait else Icons.Outlined.StayCurrentLandscape,
             stringResource(if (rotateFromLandscape) R.string.menu_to_portrait else R.string.menu_to_landscape),
             cell, stacked = stacked, onClick = onRotate)
+    }
+
+    Spacer(Modifier.height(SessionControlMetrics.inset))
+    if (showMic) {
+        QuickRow(minRowWidth = 154.dp) { cell, stacked ->
+            Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell,
+                stacked = stacked, enabled = inputReady, onClick = onKeyboard)
+            soundButton(cell, stacked)
+        }
+        Spacer(Modifier.height(SessionControlMetrics.gap))
+        QuickRow(minRowWidth = 154.dp) { cell, stacked ->
+            MicQuickAction(
+                state = micState,
+                enabled = micEnabled,
+                capturing = micCapturing,
+                error = micError,
+                modifier = cell,
+                stacked = stacked,
+                onClick = { toggleMic(!micEnabled) },
+            )
+            rotateButton(cell, stacked)
+        }
+    } else {
+        QuickRow(minRowWidth = if (access.viewOnly) 154.dp else 224.dp) { cell, stacked ->
+            if (!access.viewOnly) {
+                Action(Icons.Outlined.Keyboard, stringResource(R.string.menu_keyboard), cell,
+                    stacked = stacked, enabled = inputReady, onClick = onKeyboard)
+            }
+            soundButton(cell, stacked)
+            rotateButton(cell, stacked)
+        }
     }
     if (navActions.isNotEmpty()) AndroidNavBar(navActions, session::system, Modifier)
     if (!access.viewOnly) {
@@ -781,7 +824,6 @@ private fun QuickControls(
         onConfirm = { confirmPip = false; onPip() },
     )
     QuickQuality(session)
-    MicForwardingRow(session, compactCard = true)
     if (access.locked != null) {
         val colors = MaterialTheme.colorScheme
         ToggleRow(
@@ -887,12 +929,57 @@ private fun AudioPage(session: RemoteSession) {
             onChange = session::setHostMute,
         )
     }
-    MicForwardingRow(session, compactCard = false)
+    MicForwardingRow(session)
 }
 
-/** 控制端麦克风转发开关（共用系统录音权限请求与状态说明） */
+/** 麦克风开关回调：开启前检查并申请系统录音权限 */
 @Composable
-private fun MicForwardingRow(session: RemoteSession, compactCard: Boolean) {
+private fun rememberMicToggle(session: RemoteSession): (Boolean) -> Unit {
+    val ctx = LocalContext.current
+    val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) session.setMicEnabled(true) else session.markMicPermissionDenied()
+    }
+    return { on ->
+        if (!on) {
+            session.setMicEnabled(false)
+        } else if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            session.setMicEnabled(true)
+        } else {
+            requestPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+}
+
+/** 侧边栏快捷麦克风开关按钮（与声音开关一致：点一下开启转发，再点关闭） */
+@Composable
+internal fun MicQuickAction(
+    state: MicState?,
+    enabled: Boolean,
+    capturing: Boolean,
+    error: app.airhand.android.controller.MicCapture.Error?,
+    modifier: Modifier = Modifier,
+    stacked: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val problem = Messages.micHasProblem(state, enabled, error)
+    val preparing = enabled && !problem && (state == MicState.PREPARING || (state == MicState.READY && !capturing))
+    val icon = when {
+        problem -> Icons.Outlined.WarningAmber
+        enabled -> Icons.Outlined.Mic
+        else -> Icons.Outlined.MicOff
+    }
+    val label = stringResource(when {
+        problem -> R.string.menu_mic_problem
+        preparing -> R.string.menu_mic_preparing
+        enabled -> R.string.menu_mic_on
+        else -> R.string.menu_mic_off
+    })
+    Action(icon, label, modifier, active = enabled && !problem, stacked = stacked, onClick = onClick)
+}
+
+/** 音频设置页的麦克风转发开关（保留详细说明与排障提示） */
+@Composable
+private fun MicForwardingRow(session: RemoteSession) {
     val access by session.access.collectAsState()
     val micState by session.micState.collectAsState()
     if (access.viewOnly || micState == null || micState == MicState.UNSUPPORTED) return
@@ -900,10 +987,7 @@ private fun MicForwardingRow(session: RemoteSession, compactCard: Boolean) {
     val micCapturing by session.micCapturing.collectAsState()
     val micError by session.micError.collectAsState()
     val micDetail by session.micDetail.collectAsState()
-    val ctx = LocalContext.current
-    val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        if (granted) session.setMicEnabled(true) else session.markMicPermissionDenied()
-    }
+    val toggleMic = rememberMicToggle(session)
     MicForwardingControl(
         state = micState,
         enabled = micEnabled,
@@ -911,20 +995,11 @@ private fun MicForwardingRow(session: RemoteSession, compactCard: Boolean) {
         error = micError,
         detail = micDetail,
         os = session.os,
-        compactCard = compactCard,
-        onToggle = { on ->
-            if (!on) {
-                session.setMicEnabled(false)
-            } else if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                session.setMicEnabled(true)
-            } else {
-                requestPermission.launch(Manifest.permission.RECORD_AUDIO)
-            }
-        },
+        onToggle = toggleMic,
     )
 }
 
-/** 麦克风转发开关的纯渲染组件（生产会话与 debug 离线预览共用） */
+/** 音频页麦克风转发开关的纯渲染组件（生产音频页与 debug 离线预览共用） */
 @Composable
 internal fun MicForwardingControl(
     state: MicState?,
@@ -933,36 +1008,19 @@ internal fun MicForwardingControl(
     error: app.airhand.android.controller.MicCapture.Error?,
     detail: String?,
     os: OsKind,
-    compactCard: Boolean,
     onToggle: (Boolean) -> Unit,
 ) {
     val ctx = LocalContext.current
     val warning = Messages.micHasProblem(state, enabled, error)
     val desc = Messages.micHint(ctx, state, enabled, capturing, error, detail, os)
-    if (compactCard) {
-        val colors = MaterialTheme.colorScheme
-        ToggleRow(
-            title = stringResource(R.string.mic_send),
-            desc = desc,
-            checked = enabled,
-            warning = warning,
-            modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(if (enabled && !warning) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.075f)),
-            icon = if (enabled) Icons.Outlined.Mic else Icons.Outlined.MicOff,
-            horizontalPadding = 12.dp,
-            onChange = onToggle,
-        )
-    } else {
-        HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset))
-        ToggleRow(
-            title = stringResource(R.string.mic_send),
-            desc = desc,
-            checked = enabled,
-            warning = warning,
-            onChange = onToggle,
-        )
-    }
+    HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset))
+    ToggleRow(
+        title = stringResource(R.string.mic_send),
+        desc = desc,
+        checked = enabled,
+        warning = warning,
+        onChange = onToggle,
+    )
 }
 
 /** 窄侧栏或大字体下改成整行按钮，图标移到文字旁边。 */
@@ -2071,7 +2129,7 @@ private fun NavKey(symbol: String, desc: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun NoticePill(text: String, onDismiss: () -> Unit) {
+internal fun NoticePill(text: String, onDismiss: () -> Unit) {
     AnimatedVisibility(true, enter = fadeIn(), exit = fadeOut()) {
         Surface(shape = RoundedCornerShape(14.dp), color = Color(0xE6261E10)) {
             Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {

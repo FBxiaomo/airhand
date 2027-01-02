@@ -82,29 +82,31 @@
         "launch": "app.airhand.android.ui.QaMicPreviewActivity",
         "locale": "zh-CN",
         "assert": [
-          {"text": "待机就绪"},
-          {"text": "把本机麦克风发给对方", "any": true},
-          {"contains": "会自动将默认麦克风切换为 Airhand Microphone", "any": true}
-        ]
-      },
-      {
-        "name": "zh-mic-preparing",
-        "kind": "native-fixture",
-        "actions": [
-          {"tap": {"text": "创建准备"}}
-        ],
-        "assert": [
-          {"contains": "正在对方电脑上创建 Airhand Microphone", "any": true}
+          {"text": "关闭态"},
+          {"text": "麦克风：关"},
+          {"text": "声音：开"}
         ]
       },
       {
         "name": "zh-mic-live",
         "kind": "native-fixture",
         "actions": [
-          {"tap": {"text": "正在发送"}}
+          {"tap": {"text": "麦克风：关"}}
         ],
         "assert": [
+          {"text": "麦克风：开"},
           {"contains": "若已打开的语音或会议软件无声", "any": true}
+        ]
+      },
+      {
+        "name": "zh-mic-preparing",
+        "kind": "native-fixture",
+        "actions": [
+          {"tap": {"text": "准备中"}}
+        ],
+        "assert": [
+          {"text": "麦克风：准备中"},
+          {"contains": "正在对方电脑上创建 Airhand Microphone", "any": true}
         ]
       },
       {
@@ -114,6 +116,7 @@
           {"tap": {"text": "设备停用"}}
         ],
         "assert": [
+          {"text": "麦克风异常"},
           {"contains": "Windows 声音设置中被停用了", "any": true}
         ]
       },

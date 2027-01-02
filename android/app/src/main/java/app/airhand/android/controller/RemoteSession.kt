@@ -1058,7 +1058,7 @@ class RemoteSession(
         if (on && (viewOnly || monitoring)) return
         val toRelease = synchronized(micLock) {
             micEnabled.value = on
-            if (on) micError.value = null
+            micError.value = null
             syncMicLocked()
         }
         toRelease?.release()

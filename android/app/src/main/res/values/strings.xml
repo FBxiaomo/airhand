@@ -883,6 +883,10 @@
     <string name="tablet_touch_unsupported">Native tablet touch is available with supported Windows hosts. Mouse and trackpad still work.</string>
     <string name="g_tablet_swipe">Swipe or drag on the remote screen</string>
     <string name="g_tablet_hold">Hold on the remote screen</string>
+    <string name="menu_mic_on">Mic on</string>
+    <string name="menu_mic_off">Mic off</string>
+    <string name="menu_mic_preparing">Mic preparing</string>
+    <string name="menu_mic_problem">Mic issue</string>
     <string name="mic_on">Microphone active</string>
     <string name="mic_send">Send this device’s microphone</string>
     <string name="mic_ready">Turn on forwarding to route your microphone to %1$s (set as the default input automatically on Windows). Audio is sent while viewing this session.</string>

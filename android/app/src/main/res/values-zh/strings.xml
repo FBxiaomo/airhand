@@ -875,6 +875,10 @@
     <string name="tablet_touch_unsupported">原生平板触控需支持该功能的 Windows 电脑。仍可使用鼠标和触控板。</string>
     <string name="g_tablet_swipe">直接在远端屏幕上滑动或拖动</string>
     <string name="g_tablet_hold">直接在远端屏幕上长按</string>
+    <string name="menu_mic_on">麦克风：开</string>
+    <string name="menu_mic_off">麦克风：关</string>
+    <string name="menu_mic_preparing">麦克风：准备中</string>
+    <string name="menu_mic_problem">麦克风异常</string>
     <string name="mic_on">麦克风已开启</string>
     <string name="mic_send">把本机麦克风发给对方</string>
     <string name="mic_ready">打开后，Windows 被控端会自动将默认麦克风切换为 %1$s（其他系统请在程序里选择它）。只在查看这个连接时发送</string>
