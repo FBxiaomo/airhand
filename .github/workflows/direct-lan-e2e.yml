@@ -1,0 +1,181 @@
+name: Direct LAN installer end-to-end
+
+on:
+  push:
+    branches: [fix/direct-lan-firewall-and-candidates]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-installer-e2e:
+    name: Windows installer + direct LAN end-to-end
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install NASM
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          if (Test-Path 'C:\Program Files\NASM') { Write-Host 'C:\Program Files\NASM' >> $env:GITHUB_PATH }
+
+      - name: Build Windows installer (tauri build + NSIS)
+        working-directory: client
+        shell: pwsh
+        run: |
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npx tauri build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Get-ChildItem src-tauri/target/release/bundle/nsis | Select-Object Name, Length | Format-Table -AutoSize
+
+      - name: Build relay server and direct probe
+        shell: pwsh
+        run: |
+          cargo build -p airhand-server
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build -p airhand-link --example direct_probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Silent install for all users and verify firewall rule
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem client/src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          if (-not $setup) { throw 'no installer produced' }
+          Write-Host "installer: $($setup.FullName) ($($setup.Length) bytes)"
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S', '/AllUsers' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "installer exited $($p.ExitCode)" }
+          $exe = 'C:\Program Files\Airhand\airhand.exe'
+          if (-not (Test-Path -LiteralPath $exe)) { throw "installed exe not found at $exe" }
+          $svc = Get-Service -Name Airhand -ErrorAction SilentlyContinue
+          if (-not $svc) { throw 'Airhand service was not installed' }
+          Write-Host "service: $($svc.Status) / $($svc.StartType)"
+          $rules = @(Get-NetFirewallRule -DisplayName 'Airhand Direct' -ErrorAction SilentlyContinue)
+          if ($rules.Count -ne 1) { throw "expected exactly 1 'Airhand Direct' rule, got $($rules.Count)" }
+          $rule = $rules[0]
+          $app = $rule | Get-NetFirewallApplicationFilter
+          $port = $rule | Get-NetFirewallPortFilter
+          if ($rule.Direction -ne 'Inbound' -or $rule.Action -ne 'Allow' -or $rule.Enabled -ne 'True' -or $rule.Profile -ne 'Any') {
+            throw "unexpected firewall rule properties: direction=$($rule.Direction) action=$($rule.Action) enabled=$($rule.Enabled) profile=$($rule.Profile)"
+          }
+          if ($app.Program -ne $exe) { throw "unexpected rule program: $($app.Program)" }
+          if ($port.Protocol -ne 'UDP') { throw "unexpected rule protocol: $($port.Protocol)" }
+          Write-Host "OK installer created firewall rule: program=$($app.Program) protocol=$($port.Protocol) inbound allow profile=Any"
+          "Installer: ``$($setup.Name)`` ($($setup.Length) bytes); firewall rule 'Airhand Direct' verified for ``$exe`` (inbound UDP, profile Any)." | Add-Content $env:GITHUB_STEP_SUMMARY
+
+      - name: End-to-end direct path over local LAN addresses
+        shell: pwsh
+        run: |
+          $exe = 'C:\Program Files\Airhand\airhand.exe'
+          $installDir = Split-Path $exe
+          $cand = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { $_.AddressState -eq 'Preferred' -and $_.InterfaceAlias -notmatch 'Loopback' -and $_.InterfaceAlias -notmatch 'vEthernet' -and $_.InterfaceAlias -notmatch 'WSL' -and $_.IPAddress -notlike '169.254.*' -and $_.IPAddress -notlike '127.*' }
+          $ip = ($cand | Sort-Object @{Expression={ $_.InterfaceAlias -eq 'Ethernet' }; Descending=$true}, InterfaceIndex | Select-Object -First 1).IPAddress
+          if (-not $ip) { throw 'no LAN IPv4 address' }
+          $listen = "${ip}:4433"
+          Write-Host "LAN address for relay and direct candidates: $listen"
+
+          $rng = [System.Security.Cryptography.RandomNumberGenerator]::GetBytes(32)
+          $priv = ($rng | ForEach-Object { $_.ToString('x2') }) -join ''
+          $pubOut = & target/debug/examples/direct_probe.exe --print-key $priv
+          $keyExit = $LASTEXITCODE
+          $pub = ($pubOut | Out-String).Trim()
+          if ($keyExit -ne 0 -or $pub -notmatch '^[0-9a-f]{64}$') { throw "print-key failed: exit=$keyExit out=$pub" }
+          Write-Host "controller public key: $pub"
+
+          Stop-Service Airhand -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 1
+          $cfg = Join-Path $installDir 'config.toml'
+          $text = if (Test-Path -LiteralPath $cfg) { Get-Content -Raw -LiteralPath $cfg } else { '' }
+          $lines = if ($text) { @($text -split "`n") } else { @() }
+          $firstTable = -1
+          for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i].TrimStart().StartsWith('[')) { $firstTable = $i; break } }
+          $head = if ($firstTable -ge 0) { @($lines[0..($firstTable - 1)]) } else { $lines }
+          $tail = if ($firstTable -ge 0) { @($lines[$firstTable..($lines.Count - 1)]) } else { @() }
+          $head = @($head | Where-Object { $_ -notmatch '^\s*(server|server_fp|autostart)\s*=' })
+          $merged = @("server = `"$listen`"", 'server_fp = ""', 'autostart = true') + $head + $tail
+          [System.IO.File]::WriteAllText($cfg, ($merged -join "`n") + "`n[[paired]]`nkey = `"$pub`"`nname = `"ci-direct-probe`"`n")
+          Write-Host 'updated installed config.toml (server, empty server_fp, paired controller key)'
+
+          $relayOut = Join-Path $env:RUNNER_TEMP 'relay.out.log'
+          $relayErr = Join-Path $env:RUNNER_TEMP 'relay.err.log'
+          $env:AIRHAND_LISTEN = $listen
+          $env:AIRHAND_CERT = Join-Path $env:RUNNER_TEMP 'relay-cert.pem'
+          $env:AIRHAND_KEY = Join-Path $env:RUNNER_TEMP 'relay-key.pem'
+          $env:AIRHAND_DB = Join-Path $env:RUNNER_TEMP 'relay.db'
+          $relay = Start-Process -FilePath 'target/debug/airhand-server.exe' -PassThru -RedirectStandardOutput $relayOut -RedirectStandardError $relayErr -NoNewWindow
+          try {
+            Start-Sleep -Seconds 2
+            if ($relay.HasExited) {
+              Get-Content $relayOut -ErrorAction SilentlyContinue | Select-Object -Last 20
+              Get-Content $relayErr -ErrorAction SilentlyContinue | Select-Object -Last 20
+              throw "relay server exited early"
+            }
+            Start-Service Airhand
+            $code = $null
+            $deadline = (Get-Date).AddSeconds(60)
+            while ((Get-Date) -lt $deadline -and -not $code) {
+              Start-Sleep -Milliseconds 500
+              foreach ($f in @($relayOut, $relayErr)) {
+                if (Test-Path -LiteralPath $f) {
+                  $line = Get-Content -LiteralPath $f -ErrorAction SilentlyContinue | Where-Object { $_ -match 'host registered' } | Select-Object -Last 1
+                  if ($line) { $line = $line -replace '\x1b\[[0-9;]*m', '' }
+                  if ($line -and $line -match 'code=(\d{4,})') { $code = $Matches[1] }
+                }
+              }
+            }
+            if (-not $code) {
+              Write-Host '--- relay stdout ---'
+              Get-Content $relayOut -ErrorAction SilentlyContinue | Select-Object -Last 40
+              Write-Host '--- relay stderr ---'
+              Get-Content $relayErr -ErrorAction SilentlyContinue | Select-Object -Last 40
+              Write-Host '--- service ---'
+              Get-Service Airhand -ErrorAction SilentlyContinue | Format-List Name, Status, StartType
+              Write-Host '--- config head ---'
+              Get-Content -LiteralPath $cfg -TotalCount 12
+              Write-Host '--- system events ---'
+              Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=(Get-Date).AddMinutes(-3)} -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'airhand' } | Select-Object TimeCreated, Id, Message | Format-List
+              throw 'host service did not register with the relay'
+            }
+            Write-Host "host registered with control code $code"
+            & target/debug/examples/direct_probe.exe $listen $code $priv 25
+            $probeExit = $LASTEXITCODE
+            Write-Host "probe exit code: $probeExit"
+            if ($probeExit -ne 0) {
+              Write-Host '--- relay stdout ---'
+              Get-Content $relayOut -ErrorAction SilentlyContinue | Select-Object -Last 60
+              throw 'direct media path was not established'
+            }
+            "End-to-end direct: installed Airhand service + protocol controller over relay ``$listen`` reached direct media path (PreferDirect)." | Add-Content $env:GITHUB_STEP_SUMMARY
+          } finally {
+            Stop-Process -Id $relay.Id -Force -ErrorAction SilentlyContinue
+          }
+
+      - name: Uninstall and verify firewall rule removal
+        if: success()
+        shell: pwsh
+        run: |
+          Stop-Service Airhand -ErrorAction SilentlyContinue
+          $un = 'C:\Program Files\Airhand\uninstall.exe'
+          if (-not (Test-Path -LiteralPath $un)) { Write-Host 'uninstaller not found, skipping'; exit 0 }
+          Start-Process -FilePath $un -ArgumentList '/S' -Wait
+          $deadline = (Get-Date).AddSeconds(45)
+          while ((Get-Date) -lt $deadline) {
+            $rule = Get-NetFirewallRule -DisplayName 'Airhand Direct' -ErrorAction SilentlyContinue
+            $exe = Test-Path -LiteralPath 'C:\Program Files\Airhand\airhand.exe'
+            if (-not $rule -and -not $exe) { break }
+            Start-Sleep -Seconds 1
+          }
+          if (Get-NetFirewallRule -DisplayName 'Airhand Direct' -ErrorAction SilentlyContinue) { throw 'firewall rule remained after uninstall' }
+          Write-Host 'uninstall removed the Airhand Direct firewall rule'
+          "Uninstall: firewall rule 'Airhand Direct' removed." | Add-Content $env:GITHUB_STEP_SUMMARY
