@@ -2,6 +2,7 @@ package app.airhand.android.ui
 
 import android.os.Bundle
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -44,6 +45,7 @@ import app.airhand.android.ui.theme.AirhandTheme
 class QaMicPreviewActivity : AirhandActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
         setContent {
             AirhandTheme {
                 QaMicPreviewScreen()

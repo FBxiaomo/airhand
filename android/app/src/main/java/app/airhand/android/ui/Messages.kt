@@ -77,7 +77,7 @@ object Messages {
     }
 
     fun micHasProblem(state: MicState?, enabled: Boolean, error: MicCapture.Error?): Boolean =
-        error != null || (enabled && state != MicState.READY)
+        error != null || (enabled && state != null && state != MicState.READY && state != MicState.PREPARING)
 
     /** 本机麦克风转发的状态与排障说明（与桌面控制台的 micHint 对齐） */
     fun micHint(

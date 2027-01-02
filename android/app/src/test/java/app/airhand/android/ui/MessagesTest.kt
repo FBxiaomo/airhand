@@ -1,6 +1,7 @@
 package app.airhand.android.ui
 
 import app.airhand.android.R
+import app.airhand.android.controller.MicCapture
 import app.airhand.android.core.Codec
 import app.airhand.android.core.MicState
 import app.airhand.android.core.Notice
@@ -9,6 +10,7 @@ import app.airhand.android.core.Problem
 import app.airhand.android.core.SystemAction
 import app.airhand.android.data.AppLanguage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -248,5 +250,17 @@ class MessagesTest {
         assertEquals("Extend display", en.strings["extension_mode"])
         assertEquals("Extend", en.strings["extension_short"])
         assertEquals("Tablet mode", en.strings["mode_tablet"])
+    }
+
+    @Test
+    fun micProblemExcludesPreparingAndIdle() {
+        assertFalse(Messages.micHasProblem(MicState.READY, enabled = false, error = null))
+        assertFalse(Messages.micHasProblem(MicState.PREPARING, enabled = true, error = null))
+        assertFalse(Messages.micHasProblem(MicState.READY, enabled = true, error = null))
+        assertFalse(Messages.micHasProblem(null, enabled = true, error = null))
+        assertTrue(Messages.micHasProblem(MicState.FAILED, enabled = true, error = null))
+        assertTrue(Messages.micHasProblem(MicState.NO_DRIVER, enabled = true, error = null))
+        assertTrue(Messages.micHasProblem(MicState.DISABLED, enabled = true, error = null))
+        assertTrue(Messages.micHasProblem(MicState.READY, enabled = false, error = MicCapture.Error.DENIED))
     }
 }
