@@ -1,7 +1,8 @@
 //! Windows 的虚拟麦克风：经 [airhand-dock](https://github.com/sqlpxc/airhand-dock) 和 usbip-win2 插上的一个 USB 麦克风
 //! （USB Audio Class 1.0，见 `airhand_dock::Microphone`），和控制端的手柄插在同一个 [`Dock`] 上（见 `crate::host::dock`）。
 //! Windows 用自带的 usbaudio.sys 驱动它，程序里看到的是录音设备"麦克风 (Airhand Microphone)"：除了 usbip-win2
-//! （Airhand 的安装程序带着）不用装别的驱动，不要管理员权限，不用独占模式，也不改声音设置。
+//! （Airhand 的安装程序带着）不用装别的驱动，不要管理员权限，不用独占模式；打开转发期间自动将其设为系统默认录音设备
+//! 并在关闭或会话结束时还原（见 [`wasapi::DefaultCaptureGuard`]）。
 //!
 //! * 插上要几十毫秒，Windows 发布录音设备还要一秒左右。控制端打开麦克风时，播放线程插上它、等到录音设备
 //!   能用了才说能接（[`open`]，之前是 `Preparing`）。这台电脑第一次插上它时要等得久一些（见 [`FIRST_SETTLE`]）；
@@ -27,7 +28,7 @@ use windows::Win32::Devices::DeviceAndDriverInstallation::{
 };
 use windows::core::HSTRING;
 
-use super::wasapi::{self, Endpoint};
+use super::wasapi::{self, DefaultCaptureGuard, DefaultCaptureSnapshot, Endpoint};
 use super::{Format, Output, Sample, Status};
 
 /// 录音设备的名字（USB 的产品名），程序里看到的是"麦克风 (Airhand Microphone)"。测试用另一个，不碰这台电脑上
@@ -87,6 +88,8 @@ struct Device {
     settle: Duration,
     /// 录音设备从什么时候起一直能用
     active_since: Option<Instant>,
+    /// 插上虚拟麦克风前的系统默认录音设备快照，防止 Windows PnP 自动抢切后丢失原设备
+    pre_plug_default: DefaultCaptureSnapshot,
 }
 
 struct Slot {
@@ -272,10 +275,12 @@ pub(super) fn open() -> Result<Result<Box<dyn Output>, Status>> {
             if since.elapsed() < d.settle {
                 return Ok(Err((MicState::Preparing, None)));
             }
+            let _default_guard = DefaultCaptureGuard::acquire(NAME, Some(&d.pre_plug_default));
             Ok(Ok(Box::new(UsbOutput {
                 mic: d.mic.clone(),
                 bytes: Vec::new(),
                 samples: Vec::new(),
+                _default_guard,
             })))
         }
         // 第一次插上，Windows 还在装它（见 FIRST_SETTLE）
@@ -295,6 +300,7 @@ pub(super) fn open() -> Result<Result<Box<dyn Output>, Status>> {
 fn plug() -> airhand_dock::Result<Device> {
     let serial = serial();
     let known = known(&serial);
+    let pre_plug_default = wasapi::snapshot_default_capture_excluding(NAME);
     let mic = Microphone::with_config(
         MicrophoneConfig::default()
             .ids(VENDOR_ID, PRODUCT_ID)
@@ -312,6 +318,7 @@ fn plug() -> airhand_dock::Result<Device> {
         at: Instant::now(),
         settle: if known { Duration::ZERO } else { FIRST_SETTLE },
         active_since: None,
+        pre_plug_default,
     })
 }
 
@@ -329,6 +336,8 @@ struct UsbOutput {
     mic: Microphone,
     bytes: Vec<u8>,
     samples: Vec<i16>,
+    /// 转发期间保持系统默认录音设备指向 `Airhand Microphone`，停止转发时自动还原
+    _default_guard: Option<DefaultCaptureGuard>,
 }
 
 impl Output for UsbOutput {

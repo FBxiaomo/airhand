@@ -478,8 +478,8 @@
     <string name="virtual_failed">无法应用此分辨率。请尝试其他尺寸。</string>
     <string name="virtual_scale_failed">Windows 未能应用此缩放。请尝试推荐值，或检查系统自定义缩放。</string>
     <string name="virtual_shared">多台控制端共用时不能更改虚拟屏。</string>
-    <string name="extension_mode">平板模式</string>
-    <string name="extension_short">平板模式</string>
+    <string name="extension_mode">扩展屏幕</string>
+    <string name="extension_short">扩展屏幕</string>
     <string name="extension_resolution">扩展屏分辨率</string>
     <string name="extension_local">使用本机屏幕分辨率</string>
     <string name="extension_custom">自定义</string>
@@ -875,4 +875,21 @@
     <string name="tablet_touch_unsupported">原生平板触控需支持该功能的 Windows 电脑。仍可使用鼠标和触控板。</string>
     <string name="g_tablet_swipe">直接在远端屏幕上滑动或拖动</string>
     <string name="g_tablet_hold">直接在远端屏幕上长按</string>
+    <string name="mic_on">麦克风已开启</string>
+    <string name="mic_send">把本机麦克风发给对方</string>
+    <string name="mic_ready">打开后，Windows 被控端会自动将默认麦克风切换为 %1$s（其他系统请在程序里选择它）。只在查看这个连接时发送</string>
+    <string name="mic_live">正在发送到 %1$s。若已打开的语音或会议软件无声，请在该软件中重新选择 %1$s 或重启软件</string>
+    <string name="mic_mac_permission">Mac 可能会要求允许使用这个设备的程序录制系统音频。</string>
+    <string name="mic_no_driver">对方电脑要先装驱动 usbip-win2（和手柄用的是同一个）：在那台电脑上重新运行 Motide 安装程序并勾选安装，不用重启 Motide</string>
+    <string name="mic_preparing">正在对方电脑上创建 Airhand Microphone，就绪后会自动开始转发</string>
+    <string name="mic_no_device">打开转发后，Motide 会在对方电脑上安装 Steam 自带的虚拟麦克风驱动</string>
+    <string name="mic_steam_missing">请先在对方电脑上安装 Steam，Motide 会用它自带的驱动转发麦克风</string>
+    <string name="mic_setup_failed">对方电脑上的 Steam 虚拟麦克风未就绪（%1$s）。处理后可重新打开转发重试</string>
+    <string name="mic_busy">另一个控制端正在用对方的麦克风，它关掉之后自动换成你</string>
+    <string name="mic_disabled">对方电脑已关闭麦克风转发</string>
+    <string name="mic_endpoint_disabled">对方电脑上的 %1$s 在 Windows 声音设置中被停用了，请先在系统声音设置里启用它</string>
+    <string name="mic_failed">对方电脑打不开 %1$s，正在重试（%2$s）</string>
+    <string name="mic_local_denied">没有允许使用麦克风，请在系统应用权限里允许录音后再试</string>
+    <string name="mic_local_unsupported">本机不支持 Opus 麦克风编码，无法发送麦克风声音</string>
+    <string name="mic_local_failed">无法打开本机麦克风，请检查麦克风是否被其他应用占用</string>
 </resources>

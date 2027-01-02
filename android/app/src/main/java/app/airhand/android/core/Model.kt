@@ -360,6 +360,44 @@ enum class GamepadSupport(val wire: String) {
     }
 }
 
+/** 被控端能不能接本机的麦克风（`airhand_proto::session::MicState`，见 [app.airhand.android.controller.MicCapture]） */
+enum class MicState(val wire: String) {
+    /** 对方平台不支持 */
+    UNSUPPORTED("unsupported"),
+
+    /** 旧版本 Windows 被控端（Steam Streaming Microphone）需要安装驱动 */
+    NO_DEVICE("noDevice"),
+
+    /** 虚拟麦克风已就绪，可以接收本机声音 */
+    READY("ready"),
+
+    /** 另一个控制端正在使用对方麦克风 */
+    BUSY("busy"),
+
+    /** 打不开虚拟麦克风（detail 给出原因），对方在重试 */
+    FAILED("failed"),
+
+    /** 旧版本 Windows 被控端缺少 Steam */
+    STEAM_MISSING("steamMissing"),
+
+    /** 正在创建或等待系统发布虚拟麦克风 */
+    PREPARING("preparing"),
+
+    /** 旧版本 Windows 被控端安装 Steam 虚拟麦克风失败 */
+    SETUP_FAILED("setupFailed"),
+
+    /** Windows 缺少 usbip-win2 驱动（与手柄共用） */
+    NO_DRIVER("noDriver"),
+
+    /** 被控端在设置里关闭了允许控制端麦克风 */
+    DISABLED("disabled");
+
+    companion object {
+        /** 不认识的状态（未来版本新增）当作不支持 */
+        fun fromWire(s: String?): MicState = entries.firstOrNull { it.wire == s } ?: UNSUPPORTED
+    }
+}
+
 object Code {
     fun customPairing(input: String): String? {
         val s = input.trim()

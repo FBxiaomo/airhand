@@ -1096,6 +1096,9 @@ function micHint(s: RemoteSession): string {
     case "disabled":
       return t("mic.disabled");
     case "failed":
+      if (s.micDetail?.toLowerCase().includes("disabled")) {
+        return t("mic.endpointDisabled", { device });
+      }
       return t("mic.failed", { device, detail: s.micDetail ?? "—" });
     default: {
       const hint = t(s.micLive ? "mic.live" : "mic.ready", { device });

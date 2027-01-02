@@ -79,6 +79,9 @@ pub fn run(args: &[String]) -> i32 {
     crate::host::ending::shutdown();
     // 虚拟显示器恢复原样：停用它，防窥撤下的本机显示器放回去（服务最多等 5 秒，这里最多等 5 秒）
     crate::host::virtual_display::shutdown();
+    if let Err(e) = crate::host::mic::shutdown() {
+        warn!("stopping the virtual microphone: {e}");
+    }
     std::thread::sleep(Duration::from_millis(300));
     code
 }

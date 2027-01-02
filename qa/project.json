@@ -61,8 +61,22 @@
         ]
       },
       {
+        "name": "connection-mode-extend",
+        "actions": [
+          {"tap": {"text": "Change"}},
+          {"tap": {"text": "Extend"}}
+        ],
+        "assert": [
+          {"text": "Connection mode: Extend display"},
+          {"text": "Extend"},
+          {"text": "Hide options"}
+        ]
+      },
+      {
         "name": "switch-to-relay-b",
         "actions": [
+          {"tap": {"text": "Control"}},
+          {"tap": {"text": "Hide options"}},
           {"tap": {"text": "QA Relay A"}},
           {"tap": {"text": "QA Relay B"}}
         ],

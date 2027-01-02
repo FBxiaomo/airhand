@@ -762,8 +762,8 @@ export default {
 
   // 麦克风：对方电脑上的程序从这个录音设备读到你的声音
   "mic.send": "把本机麦克风发给对方",
-  "mic.ready": "打开后，在对方电脑的程序里选 {device} 作为录音设备。只在查看这个连接时发送",
-  "mic.live": "正在发送，请在对方的程序里选择 {device} 录音",
+  "mic.ready": "打开后，Windows 被控端会自动将默认麦克风切换为 {device}（其他系统请在程序里选择它）。只在查看这个连接时发送",
+  "mic.live": "正在发送到 {device}。若已打开的语音或会议软件无声，请在该软件中重新选择 {device} 或重启软件",
   "mic.macPermission": "Mac 可能会要求允许使用这个设备的程序录制系统音频。",
   "mic.noDriver": "对方电脑要先装驱动 usbip-win2（和手柄用的是同一个）：在那台电脑上重新运行 Motide 的安装程序，选择安装它（也可以从 github.com/vadimgrn/usbip-win2/releases 下载），不用重启 Motide",
   "mic.preparing": "正在对方电脑上创建 Airhand Microphone，就绪后会自动开始转发",
@@ -773,6 +773,7 @@ export default {
   "mic.setupFailed": "对方电脑上的 Steam 虚拟麦克风未就绪（{detail}）。处理后可重新打开转发来重试",
   "mic.busy": "另一个控制端正在用对方的麦克风，它关掉之后自动换成你",
   "mic.disabled": "对方电脑已关闭麦克风转发",
+  "mic.endpointDisabled": "对方电脑上的 {device} 在 Windows 声音设置中被停用了，请先在系统声音设置里启用它",
   "mic.failed": "对方电脑打不开 {device}，正在重试（{detail}）",
   "mic.local.unsupported": "本机无法采集或编码麦克风声音",
   "mic.local.denied": "没有允许使用麦克风：请在浏览器的网站设置或系统的隐私设置里允许",

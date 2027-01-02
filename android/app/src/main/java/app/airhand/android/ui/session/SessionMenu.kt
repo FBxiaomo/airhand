@@ -252,6 +252,7 @@ internal fun SessionMenu(
     val displays by session.displays.collectAsState()
     val pads by session.gamepadState.collectAsState()
     val mouseLock by session.mouseLock.collectAsState()
+    val micCapturing by session.micCapturing.collectAsState()
     val access by session.access.collectAsState()
     val virtual by session.virtualDisplay.collectAsState()
     val privacy by session.privacyState.collectAsState()
@@ -293,6 +294,7 @@ internal fun SessionMenu(
                     for (item in groups.keys) {
                         if (item == SessionTab.HELP) continue
                         val marker = when {
+                            item == SessionTab.MEDIA && micCapturing -> R.string.mic_on
                             item == SessionTab.GAME && gameOn -> R.string.game_show
                             item == SessionTab.INPUT && mouseLock -> R.string.menu_mouse_lock_on
                             item == SessionTab.FILES && transfer.busy -> R.string.transfer_center_running

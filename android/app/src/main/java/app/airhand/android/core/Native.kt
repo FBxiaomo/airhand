@@ -30,6 +30,8 @@ object Native {
         handle: Long, sid: Int, timeoutMs: Int, video: ByteArray? = null, videoSize: IntArray? = null,
     ): ByteArray?
     @JvmStatic external fun ctlAck(handle: Long, sid: Int, seq: Int)
+    /** 发送控制端麦克风声音包（24 字节媒体头 + Opus 负载，仅读取 packet 前 len 字节） */
+    @JvmStatic external fun ctlMic(handle: Long, sid: Int, packet: ByteArray, len: Int)
 
     @JvmStatic external fun screenCreate(cols: Int, rows: Int): Long
     @JvmStatic external fun screenRelease(id: Long)

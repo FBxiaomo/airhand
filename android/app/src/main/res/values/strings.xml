@@ -486,8 +486,8 @@
     <string name="virtual_failed">Couldn’t apply this resolution. Try another size.</string>
     <string name="virtual_scale_failed">Windows couldn’t apply this scale. Try the recommended value or check custom scaling in Windows.</string>
     <string name="virtual_shared">Changes are unavailable while multiple controllers share the display.</string>
-    <string name="extension_mode">Tablet mode</string>
-    <string name="extension_short">Tablet</string>
+    <string name="extension_mode">Extend display</string>
+    <string name="extension_short">Extend</string>
     <string name="extension_resolution">Second display resolution</string>
     <string name="extension_local">Match this screen</string>
     <string name="extension_custom">Custom</string>
@@ -883,4 +883,21 @@
     <string name="tablet_touch_unsupported">Native tablet touch is available with supported Windows hosts. Mouse and trackpad still work.</string>
     <string name="g_tablet_swipe">Swipe or drag on the remote screen</string>
     <string name="g_tablet_hold">Hold on the remote screen</string>
+    <string name="mic_on">Microphone active</string>
+    <string name="mic_send">Send this device’s microphone</string>
+    <string name="mic_ready">Turn on forwarding to route your microphone to %1$s (set as the default input automatically on Windows). Audio is sent while viewing this session.</string>
+    <string name="mic_live">Sending to %1$s. If an already-open voice or meeting app stays silent, reselect %1$s in that app or restart it.</string>
+    <string name="mic_mac_permission">macOS may ask you to allow the app using this device to record system audio.</string>
+    <string name="mic_no_driver">The remote computer needs the usbip-win2 driver (shared with gamepads): run the Motide installer there again and choose to install it. No need to restart Motide.</string>
+    <string name="mic_preparing">Creating Airhand Microphone on the remote computer. Forwarding will start when it’s ready.</string>
+    <string name="mic_no_device">Turn on forwarding to install the virtual microphone driver included with Steam on the remote computer.</string>
+    <string name="mic_steam_missing">Install Steam on the remote computer so Motide can use its microphone driver.</string>
+    <string name="mic_setup_failed">The Steam virtual microphone on the remote computer isn’t ready (%1$s). Turn forwarding off and on to retry.</string>
+    <string name="mic_busy">Another controller is using the remote microphone. You’ll take over when it stops.</string>
+    <string name="mic_disabled">Microphone forwarding is turned off on the remote computer.</string>
+    <string name="mic_endpoint_disabled">%1$s is disabled in Windows Sound settings on the remote computer. Enable it there first.</string>
+    <string name="mic_failed">The remote computer can’t open %1$s and is retrying (%2$s).</string>
+    <string name="mic_local_denied">Microphone permission isn’t allowed. Enable Microphone in system app settings and try again.</string>
+    <string name="mic_local_unsupported">This device doesn’t support Opus microphone encoding.</string>
+    <string name="mic_local_failed">Can’t open this device’s microphone. Check whether another app is using it.</string>
 </resources>

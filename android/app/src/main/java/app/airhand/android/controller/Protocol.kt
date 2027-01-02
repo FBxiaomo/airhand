@@ -35,6 +35,8 @@ object Media {
     const val VIDEO = 1
     const val CURSOR = 2
     const val AUDIO = 3
+    /** 单个 Opus 麦克风负载上限（与桌面端 mic-encoder.ts 一致，小于协议 MAX_OPUS_PACKET） */
+    const val MAX_OPUS_PACKET = 900
 
     data class Video(val seq: Int, val key: Boolean, val codec: Codec, val width: Int, val height: Int, val captureUs: Long)
     data class Audio(val seq: Int, val start: Boolean, val captureUs: Long)
@@ -87,6 +89,33 @@ object Media {
     fun audio(b: ByteArray): Audio {
         val bb = le(b)
         return Audio(seq = bb.getInt(4), start = b[1].toInt() and 1 != 0, captureUs = bb.getLong(16))
+    }
+
+    /** 把 24 字节小端声音包头写进 `dst` 起始位置（格式见 `crates/airhand-proto/src/media.rs`） */
+    fun writeAudioHeader(dst: ByteArray, seq: Int, start: Boolean, captureUs: Long) {
+        require(dst.size >= HEADER) { "audio packet buffer too small: ${dst.size}" }
+        dst.fill(0, 0, HEADER)
+        dst[0] = AUDIO.toByte()
+        dst[1] = if (start) 1 else 0
+        dst[3] = HEADER.toByte()
+        val bb = le(dst)
+        bb.putInt(4, seq)
+        bb.putLong(16, captureUs)
+    }
+
+    /** 拼装一个完整的声音媒体包（24 字节头 + Opus 负载） */
+    fun audioPacket(
+        seq: Int,
+        start: Boolean,
+        captureUs: Long,
+        opus: ByteArray,
+        offset: Int = 0,
+        len: Int = opus.size,
+    ): ByteArray {
+        val out = ByteArray(HEADER + len)
+        writeAudioHeader(out, seq, start, captureUs)
+        opus.copyInto(out, HEADER, offset, offset + len)
+        return out
     }
 
     fun cursor(b: ByteArray): Cursor {
@@ -199,6 +228,7 @@ object Commands {
         cmd("virtualDisplay", sid).put("settings", JSONObject()
             .put("width", size.width).put("height", size.height).put("follow", size.follow).put("scale", scale))
     fun audio(sid: Int, enabled: Boolean): JSONObject = cmd("audio", sid).put("enabled", enabled)
+    fun mic(sid: Int, enabled: Boolean): JSONObject = cmd("mic", sid).put("enabled", enabled)
     fun hostMute(sid: Int, on: Boolean): JSONObject = cmd("hostMute", sid).put("on", on)
     fun viewOnly(sid: Int, on: Boolean): JSONObject = cmd("viewOnly", sid).put("on", on)
 

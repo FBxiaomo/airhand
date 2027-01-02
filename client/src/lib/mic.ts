@@ -10,6 +10,31 @@ import type { MicControl } from "./mic-worklet";
 /** 本机为什么采集不了：浏览器不支持、没允许、没有麦克风、别的原因 */
 export type MicError = "unsupported" | "denied" | "noDevice" | "failed";
 
+/** 等待 AudioContext 进入 running 状态的最长时间（毫秒），避免被策略拦截时永久挂起 */
+const RESUME_TIMEOUT_MS = 1500;
+
+export async function ensureAudioRunning(
+  ctx: Pick<AudioContext, "state" | "resume">,
+  timeoutMs = RESUME_TIMEOUT_MS,
+): Promise<boolean> {
+  if (ctx.state === "running") return true;
+  if (ctx.state === "closed") return false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      ctx.resume(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } catch {
+    return false;
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  return (ctx.state as AudioContextState) === "running";
+}
+
 function errorOf(e: unknown): MicError {
   const name = e instanceof DOMException ? e.name : "";
   if (name === "NotAllowedError" || name === "SecurityError") return "denied";
@@ -77,11 +102,23 @@ export class MicCapture {
         this.onEnded?.("unsupported");
       };
       node.port.postMessage({ port: pipe.port2 } satisfies MicControl, [pipe.port2]);
+      const running = await ensureAudioRunning(ctx);
+      if (gen !== this.gen) throw new Error("stopped");
+      if (!running) {
+        pipe.port1.close();
+        node.port.postMessage({ port: null } satisfies MicControl);
+        node.disconnect();
+        throw new Error(`AudioContext stayed ${ctx.state}`);
+      }
       this.attach(pipe.port1);
       this.stream = stream;
       this.ctx = ctx;
       this.node = node;
-      void ctx.resume().catch(() => {});
+      ctx.onstatechange = () => {
+        if (gen === this.gen && this.ctx === ctx && ctx.state === "suspended") {
+          void ctx.resume().catch(() => {});
+        }
+      };
     } catch (e) {
       for (const t of stream.getTracks()) t.stop();
       void ctx?.close().catch(() => {});

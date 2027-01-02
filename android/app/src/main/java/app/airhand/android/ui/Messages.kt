@@ -5,8 +5,10 @@ import android.text.format.DateUtils
 import androidx.annotation.StringRes
 import app.airhand.android.BuildConfig
 import app.airhand.android.R
+import app.airhand.android.controller.MicCapture
 import app.airhand.android.core.GamepadSupport
 import app.airhand.android.core.LastUpdateCheck
+import app.airhand.android.core.MicState
 import app.airhand.android.core.Native
 import app.airhand.android.core.Notice
 import app.airhand.android.core.OsKind
@@ -72,6 +74,52 @@ object Messages {
         GamepadSupport.UNSUPPORTED -> ctx.getString(
             if (os == OsKind.MAC) R.string.gamepad_unsupported_mac else R.string.gamepad_unsupported,
         )
+    }
+
+    fun micHasProblem(state: MicState?, enabled: Boolean, error: MicCapture.Error?): Boolean =
+        error != null || (enabled && state != MicState.READY)
+
+    /** 本机麦克风转发的状态与排障说明（与桌面控制台的 micHint 对齐） */
+    fun micHint(
+        ctx: Context,
+        state: MicState?,
+        enabled: Boolean,
+        capturing: Boolean,
+        error: MicCapture.Error?,
+        detail: String?,
+        os: OsKind,
+    ): String {
+        if (error != null) {
+            return ctx.getString(
+                when (error) {
+                    MicCapture.Error.DENIED -> R.string.mic_local_denied
+                    MicCapture.Error.UNSUPPORTED -> R.string.mic_local_unsupported
+                    MicCapture.Error.FAILED -> R.string.mic_local_failed
+                },
+            )
+        }
+        val device = "Airhand Microphone"
+        return when (state) {
+            MicState.NO_DRIVER -> ctx.getString(R.string.mic_no_driver)
+            MicState.PREPARING -> ctx.getString(R.string.mic_preparing)
+            MicState.NO_DEVICE -> ctx.getString(R.string.mic_no_device)
+            MicState.STEAM_MISSING -> ctx.getString(R.string.mic_steam_missing)
+            MicState.SETUP_FAILED -> ctx.getString(R.string.mic_setup_failed, detail ?: "—")
+            MicState.BUSY -> ctx.getString(R.string.mic_busy)
+            MicState.DISABLED -> ctx.getString(R.string.mic_disabled)
+            MicState.FAILED -> if (detail?.contains("disabled", ignoreCase = true) == true) {
+                ctx.getString(R.string.mic_endpoint_disabled, device)
+            } else {
+                ctx.getString(R.string.mic_failed, device, detail ?: "—")
+            }
+            else -> {
+                val base = ctx.getString(
+                    if (enabled && capturing && state == MicState.READY) R.string.mic_live else R.string.mic_ready,
+                    device,
+                )
+                if (os == OsKind.MAC) "$base ${ctx.getString(R.string.mic_mac_permission)}" else base
+            }
+        }
     }
 
     /**

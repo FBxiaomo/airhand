@@ -16,6 +16,7 @@ import app.airhand.android.core.ExtensionResolution
 import app.airhand.android.core.EncoderInfo
 import app.airhand.android.core.GamepadSupport
 import app.airhand.android.core.HostHello
+import app.airhand.android.core.MicState
 import app.airhand.android.core.Native
 import app.airhand.android.core.Notice
 import app.airhand.android.core.OsKind
@@ -169,6 +170,21 @@ class RemoteSession(
     /** 本机播放声音出错 */
     val audioError = MutableStateFlow<String?>(null)
 
+    /** 对方能不能接本机麦克风（Hello 之后对方上报；不支持或重连间隙为 null） */
+    val micState = MutableStateFlow<MicState?>(null)
+
+    /** 对方麦克风不可用时的英文技术信息 */
+    val micDetail = MutableStateFlow<String?>(null)
+
+    /** 用户是否打开了把手机麦克风发给对方 */
+    val micEnabled = MutableStateFlow(false)
+
+    /** 本机是否正在采集并发送麦克风 */
+    val micCapturing = MutableStateFlow(false)
+
+    /** 本机麦克风采集失败原因（权限被拒、缺少编码器等） */
+    val micError = MutableStateFlow<MicCapture.Error?>(null)
+
     /**
      * 对方的防窥模式（Hello 之后对方会说，之后有变化再说）。对方不支持（Linux、手机、旧版本）、还没说、
      * 重连的间隙里为 null：不显示这个开关。整台被控端一个状态，别的控制端打开 / 关掉了这里也跟着变
@@ -313,6 +329,9 @@ class RemoteSession(
     private var sentAudio = false
     @Volatile private var audio: AudioPlayer? = null
     private var audioToken = 0L
+    private val micLock = Any()
+    private var micOn = false
+    private var micCapture: MicCapture? = null
     private val sender = InputSender({ inputEpoch }) { events, epoch ->
         synchronized(monitorInputLock) {
             if (!viewOnly && !access.value.pending && !monitoring && !closed &&
@@ -393,6 +412,7 @@ class RemoteSession(
                     extensionDisplay.update { it?.let { display -> ExtensionDisplay(display.size) } }
                     resetPrivacy()
                     resetGamepads()
+                    resetMic(clearEnabled = false)
                     decoder.resetStream()
                     stats.value = null
                     stopAudio()
@@ -495,6 +515,7 @@ class RemoteSession(
         // 防窥模式：对方在 Hello 之后重新说（要不要开着已经在握手里告诉它了）；手柄也是
         resetPrivacy()
         resetGamepads()
+        resetMic(clearEnabled = false)
         resume = Resume.fromJson(ok.optJSONArray("resume")) ?: resume
         // 端到端握手确认过的对方公钥：之后重连只认它；配对码用过了
         ok.optString("hostKey").takeIf { it.isNotBlank() }?.let { hostKey = it }
@@ -757,6 +778,12 @@ class RemoteSession(
                 if (viewOnly) return
                 gamepadDetail.value = e.optStringOrNull("detail")
                 gamepadState.value = GamepadSupport.fromWire(e.optStringOrNull("state"))
+            }
+            "mic" -> {
+                if (viewOnly) return
+                micDetail.value = e.optStringOrNull("detail")
+                micState.value = MicState.fromWire(e.optStringOrNull("state"))
+                syncMic()
             }
             "rumble" -> if (!viewOnly && !monitoring) onRumble?.invoke(e.optInt("pad"), e.optInt("large"), e.optInt("small"))
         }
@@ -1026,6 +1053,92 @@ class RemoteSession(
         if (on) startAudio() else stopAudio()
     }
 
+    /** 打开 / 关闭把本机麦克风发给对方（需已获取 RECORD_AUDIO 权限） */
+    fun setMicEnabled(on: Boolean) {
+        if (on && (viewOnly || monitoring)) return
+        val toRelease = synchronized(micLock) {
+            micEnabled.value = on
+            if (on) micError.value = null
+            syncMicLocked()
+        }
+        toRelease?.release()
+    }
+
+    /** 用户拒绝了本机录音权限：记录错误状态，方便在菜单里提示 */
+    fun markMicPermissionDenied() {
+        val toRelease = synchronized(micLock) {
+            micEnabled.value = false
+            micError.value = MicCapture.Error.DENIED
+            syncMicLocked()
+        }
+        toRelease?.release()
+    }
+
+    private fun syncMic() {
+        val toRelease = synchronized(micLock) { syncMicLocked() }
+        toRelease?.release()
+    }
+
+    private fun resetMic(clearEnabled: Boolean) {
+        val toRelease = synchronized(micLock) {
+            if (clearEnabled) {
+                micEnabled.value = false
+                micError.value = null
+            }
+            micState.value = null
+            micDetail.value = null
+            micOn = false
+            micCapturing.value = false
+            val old = micCapture
+            micCapture = null
+            old
+        }
+        toRelease?.release()
+    }
+
+    private fun syncMicLocked(): MicCapture? {
+        val h = handle
+        val s = sid
+        val st = micState.value
+        val want = micEnabled.value && !viewOnly && !monitoring && !background && !closed &&
+            h != 0L && s >= 0 && st != null && st != MicState.UNSUPPORTED
+        if (want != micOn && h != 0L && s >= 0 && !closed) {
+            command { Commands.mic(it, want) }
+        }
+        micOn = want
+        val shouldCapture = want && st == MicState.READY
+        if (!shouldCapture) {
+            micCapturing.value = false
+            val old = micCapture
+            micCapture = null
+            return old
+        }
+        if (micCapture == null) {
+            lateinit var created: MicCapture
+            created = MicCapture(
+                context = app,
+                deliver = { packet, len -> Native.ctlMic(h, s, packet, len) },
+                onFailure = { error ->
+                    val release = synchronized(micLock) {
+                        if (micCapture !== created) return@synchronized null
+                        val old = micCapture
+                        micCapture = null
+                        micCapturing.value = false
+                        micError.value = error
+                        micEnabled.value = false
+                        syncMicLocked() ?: old
+                    }
+                    // 回调已在采集线程内部，只做状态收口，由采集线程自然退出释放资源
+                    if (release !== created) release?.release()
+                },
+            )
+            micCapture = created
+            micCapturing.value = true
+            created.start()
+        }
+        return null
+    }
+
     @Synchronized
     fun setViewOnly(on: Boolean) {
         val current = access.value
@@ -1051,6 +1164,7 @@ class RemoteSession(
             hostMute.value = null
             resetPrivacy()
             resetGamepads()
+            resetMic(clearEnabled = true)
         }
     }
 
@@ -1160,6 +1274,7 @@ class RemoteSession(
             }
         }
         if (on) invalidateIncomingFiles()
+        syncMic()
         return released
     }
 
@@ -1172,6 +1287,7 @@ class RemoteSession(
     private fun applyBackground() {
         sendSettings()
         if (background) stopAudio() else if (audioOn.value) startAudio()
+        syncMic()
     }
 
     fun close() {
@@ -1187,6 +1303,7 @@ class RemoteSession(
                 Native.ctlCall(h, Commands.disconnect(s).toString())
             }
         }
+        resetMic(clearEnabled = true)
         stopAudio()
         decoder.release()
         scope.cancel()

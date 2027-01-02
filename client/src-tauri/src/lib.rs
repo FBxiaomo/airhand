@@ -1704,7 +1704,7 @@ pub fn run() {
             if let Err(e) = clipfiles::macos::shutdown() {
                 warn!("cleaning up received files: {e}");
             }
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
             if let Err(e) = host::mic::shutdown() {
                 warn!("stopping the virtual microphone: {e}");
             }

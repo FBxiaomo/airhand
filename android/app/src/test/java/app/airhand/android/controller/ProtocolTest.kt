@@ -5,6 +5,7 @@ import app.airhand.android.core.GamepadSupport
 import app.airhand.android.core.ExtensionState
 import app.airhand.android.core.ExtensionPosition
 import app.airhand.android.core.ExtensionResolution
+import app.airhand.android.core.MicState
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.PrivacyState
 import app.airhand.android.core.Quality
@@ -131,6 +132,7 @@ class ProtocolTest {
         assertSame(want["keyframe"], Commands.keyframe(3))
         assertSame(want["display"], Commands.display(3, 1))
         assertSame(want["audio"], Commands.audio(3, true))
+        assertSame(want["mic"], Commands.mic(3, true))
         assertSame(want["hostMute"], Commands.hostMute(3, true))
         assertSame(want["viewOnly"], Commands.viewOnly(3, true))
         assertSame(want["clipboard"], Commands.clipboard(3, "hi"))
@@ -153,15 +155,43 @@ class ProtocolTest {
         assertEquals(37, local.getInt("term"))
         assertEquals(1L shl 42, local.getLong("screen"))
         assertEquals(1L shl 39, local.getJSONObject("resume").getLong("offset"))
-        // Android 不用的：画面确认走 Native.ctlAck，剪贴板由自己同步，还不能把手机的麦克风交给对方，
+        // Android 不用的：画面确认走 Native.ctlAck，剪贴板由自己同步，
         // 只看对方的一个显示器（同时看几个是 view），手机的剪贴板换成文字时不用撤回分享的文件（分享不是复制）
         assertEquals(
-            setOf("ack", "annotate", "application", "camera", "clipboardSync", "clipboardCleared", "mic", "view"),
+            setOf("ack", "annotate", "application", "camera", "clipboardSync", "clipboardCleared", "view"),
             want.keys - setOf(
-                "input", "settings", "keyframe", "display", "audio", "hostMute", "viewOnly", "clipboard", "privacy", "extend", "orientExtension", "positionExtension", "virtualDisplay", "disconnect",
+                "input", "settings", "keyframe", "display", "audio", "mic", "hostMute", "viewOnly", "clipboard", "privacy", "extend", "orientExtension", "positionExtension", "virtualDisplay", "disconnect",
                 "terminalOpen", "terminalInput", "terminalResize", "terminalAck", "terminalClose",
             ),
         )
+    }
+
+    @Test
+    fun audioPacketEncodesHeaderMatchingRustLayout() {
+        val opus = byteArrayOf(0x11, 0x22, 0x33, 0x44)
+        val first = Media.audioPacket(seq = 7, start = true, captureUs = 123_456_789L, opus = opus)
+        assertEquals(Media.AUDIO, Media.kind(first))
+        assertEquals(Media.HEADER, Media.headerLen(first))
+        assertEquals(Media.Audio(seq = 7, start = true, captureUs = 123_456_789L), Media.audio(first))
+        assertEquals("11223344", hex(first, Media.payload(first)))
+
+        val next = Media.audioPacket(seq = 8, start = false, captureUs = 123_476_789L, opus = opus, offset = 1, len = 2)
+        assertEquals(Media.Audio(seq = 8, start = false, captureUs = 123_476_789L), Media.audio(next))
+        assertEquals("2233", hex(next, Media.payload(next)))
+    }
+
+    @Test
+    fun micStatesMatchRust() {
+        assertEquals(
+            listOf(
+                "unsupported", "noDevice", "ready", "busy", "failed",
+                "steamMissing", "preparing", "setupFailed", "noDriver", "disabled",
+            ),
+            MicState.entries.map { it.wire },
+        )
+        for (s in MicState.entries) assertEquals(s, MicState.fromWire(s.wire))
+        assertEquals(MicState.UNSUPPORTED, MicState.fromWire("somethingNew"))
+        assertEquals(MicState.UNSUPPORTED, MicState.fromWire(null))
     }
 
     @Test

@@ -1,7 +1,11 @@
 package app.airhand.android.ui.session
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.view.HapticFeedbackConstants
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -38,6 +42,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import app.airhand.android.core.MicState
 import app.airhand.android.core.Preset
 import app.airhand.android.ui.presetName
 import androidx.compose.foundation.layout.padding
@@ -62,6 +67,8 @@ import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.KeyboardHide
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MicOff
 import androidx.compose.material.icons.outlined.Mouse
 import androidx.compose.material.icons.outlined.StayCurrentLandscape
 import androidx.compose.material.icons.outlined.StayCurrentPortrait
@@ -774,6 +781,7 @@ private fun QuickControls(
         onConfirm = { confirmPip = false; onPip() },
     )
     QuickQuality(session)
+    MicForwardingRow(session, compactCard = true)
     if (access.locked != null) {
         val colors = MaterialTheme.colorScheme
         ToggleRow(
@@ -877,6 +885,58 @@ private fun AudioPage(session: RemoteSession) {
             checked = it.on,
             warning = it.failed,
             onChange = session::setHostMute,
+        )
+    }
+    MicForwardingRow(session, compactCard = false)
+}
+
+/** 控制端麦克风转发开关（共用系统录音权限请求与状态说明） */
+@Composable
+private fun MicForwardingRow(session: RemoteSession, compactCard: Boolean) {
+    val access by session.access.collectAsState()
+    val micState by session.micState.collectAsState()
+    if (access.viewOnly || micState == null || micState == MicState.UNSUPPORTED) return
+    val micEnabled by session.micEnabled.collectAsState()
+    val micCapturing by session.micCapturing.collectAsState()
+    val micError by session.micError.collectAsState()
+    val micDetail by session.micDetail.collectAsState()
+    val ctx = LocalContext.current
+    val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) session.setMicEnabled(true) else session.markMicPermissionDenied()
+    }
+    val warning = Messages.micHasProblem(micState, micEnabled, micError)
+    val desc = Messages.micHint(ctx, micState, micEnabled, micCapturing, micError, micDetail, session.os)
+    val onToggle: (Boolean) -> Unit = { on ->
+        if (!on) {
+            session.setMicEnabled(false)
+        } else if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            session.setMicEnabled(true)
+        } else {
+            requestPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+    if (compactCard) {
+        val colors = MaterialTheme.colorScheme
+        ToggleRow(
+            title = stringResource(R.string.mic_send),
+            desc = desc,
+            checked = micEnabled,
+            warning = warning,
+            modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(if (micEnabled && !warning) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.075f)),
+            icon = if (micEnabled) Icons.Outlined.Mic else Icons.Outlined.MicOff,
+            horizontalPadding = 12.dp,
+            onChange = onToggle,
+        )
+    } else {
+        HorizontalDivider(Modifier.padding(horizontal = SessionControlMetrics.inset))
+        ToggleRow(
+            title = stringResource(R.string.mic_send),
+            desc = desc,
+            checked = micEnabled,
+            warning = warning,
+            onChange = onToggle,
         )
     }
 }

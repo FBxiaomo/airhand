@@ -234,6 +234,35 @@ pub extern "system" fn Java_app_airhand_android_core_Native_ctlAck(
     }
 }
 
+/// 发送控制端采集、编码好的一个麦克风声音包（24 字节头 + Opus 负载）
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_airhand_android_core_Native_ctlMic(
+    env: JNIEnv,
+    _: JClass,
+    h: jlong,
+    sid: jint,
+    packet: JByteArray,
+    len: jint,
+) {
+    let Some(c) = ctl(h) else { return };
+    if packet.is_null() {
+        return;
+    }
+    let Ok(len) = usize::try_from(len) else {
+        return;
+    };
+    if len == 0 || len > airhand_proto::media::MAX_AUDIO_PACKET {
+        return;
+    }
+    let mut buf = [0i8; airhand_proto::media::MAX_AUDIO_PACKET];
+    if env.get_byte_array_region(&packet, 0, &mut buf[..len]).is_err() {
+        return;
+    }
+    // SAFETY: i8 与 u8 内存布局完全一致，切片只在本次调用期间只读使用
+    let bytes = unsafe { std::slice::from_raw_parts(buf.as_ptr().cast::<u8>(), len) };
+    guard((), || c.mic(sid as u32, bytes));
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_app_airhand_android_core_Native_screenCreate(
     _: JNIEnv,

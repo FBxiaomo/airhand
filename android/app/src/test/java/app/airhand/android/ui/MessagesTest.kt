@@ -2,6 +2,7 @@ package app.airhand.android.ui
 
 import app.airhand.android.R
 import app.airhand.android.core.Codec
+import app.airhand.android.core.MicState
 import app.airhand.android.core.Notice
 import app.airhand.android.core.OsKind
 import app.airhand.android.core.Problem
@@ -200,6 +201,11 @@ class MessagesTest {
             rustOpenEnumNames(proto, "Codec"),
             Codec.entries.map { it.wire },
         )
+        assertEquals(
+            "MicState 和 Rust 不一致（core/Model.kt）",
+            rustOpenEnumNames(proto, "MicState"),
+            MicState.entries.map { it.wire },
+        )
         for (a in SystemAction.entries) {
             val name = "action_" + a.name.lowercase()
             for ((lang, s) in listOf("en" to en, "zh" to zh)) {
@@ -232,5 +238,15 @@ class MessagesTest {
             val zhArgs = zh.plurals.getValue(name).flatMap { placeholders(it) }.toSet()
             assertEquals("$name 的参数在两种语言里不一致", enArgs, zhArgs)
         }
+    }
+
+    @Test
+    fun extensionModeLabelsStayDistinctFromTabletMode() {
+        assertEquals("扩展屏幕", zh.strings["extension_mode"])
+        assertEquals("扩展屏幕", zh.strings["extension_short"])
+        assertEquals("平板模式", zh.strings["mode_tablet"])
+        assertEquals("Extend display", en.strings["extension_mode"])
+        assertEquals("Extend", en.strings["extension_short"])
+        assertEquals("Tablet mode", en.strings["mode_tablet"])
     }
 }

@@ -750,8 +750,8 @@ const en: Record<MsgKey, Msg> = {
 
   // Microphone: this computer's microphone goes to the virtual microphone on the remote computer
   "mic.send": "Send this computer's microphone",
-  "mic.ready": "Turn on forwarding, then choose {device} as the input in the remote app. Audio is sent while you’re viewing this connection.",
-  "mic.live": "Sending. Choose {device} as the input in the remote app.",
+  "mic.ready": "Turn on forwarding to route your microphone to {device} (set as the default input automatically on Windows). Audio is sent while you’re viewing this connection.",
+  "mic.live": "Sending to {device}. If an already-open voice or meeting app stays silent, reselect {device} in that app or restart it.",
   "mic.macPermission": "macOS may ask you to allow the app using this device to record system audio.",
   "mic.noDriver": "The remote computer needs the driver usbip-win2 (the one gamepads use too): run the Motide installer there again and choose to install it (or get it from github.com/vadimgrn/usbip-win2/releases). No need to restart Motide",
   "mic.preparing": "Creating Airhand Microphone on the remote computer. Forwarding will start when it’s ready",
@@ -761,6 +761,7 @@ const en: Record<MsgKey, Msg> = {
   "mic.setupFailed": "The Steam virtual microphone on the remote computer isn’t ready ({detail}). Turn forwarding off and on to retry after addressing the issue",
   "mic.busy": "Another controller is using the remote microphone. You'll take over when it stops",
   "mic.disabled": "Microphone forwarding is turned off on the remote computer",
+  "mic.endpointDisabled": "{device} is disabled in Windows Sound settings on the remote computer. Enable it there first.",
   "mic.failed": "The remote computer can’t open {device} and is retrying ({detail})",
   "mic.local.unsupported": "This computer can't capture or encode microphone audio",
   "mic.local.denied": "Microphone access isn't allowed: allow it in your browser's site settings or your system's privacy settings",

@@ -165,7 +165,7 @@ pub(super) fn supported() -> bool {
 
 /// Stop publication before normal exit or uninstall. Dropping HostService cancels its sessions
 /// asynchronously, so signal and join the actual output thread and disallow later opens here.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(windows, target_os = "macos", target_os = "linux"))]
 pub(crate) fn shutdown() -> Result<()> {
     let mut workers = WORKERS.lock().unwrap();
     if workers.stopping {
