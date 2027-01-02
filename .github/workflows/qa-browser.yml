@@ -25,16 +25,14 @@ jobs:
       - run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium
-      - name: Build frontend and start loopback preview server
+      - name: Build frontend and start loopback QA console server
         shell: bash
-        working-directory: client
         run: |
           set -eu
-          npm ci --no-audit --no-fund
-          npm run build
-          nohup npx vite preview --host 127.0.0.1 --port 1420 --strictPort >"$RUNNER_TEMP/qa-server.log" 2>&1 &
+          (cd client && npm ci --no-audit --no-fund && npm run build)
+          nohup python qa/mock_console_server.py --dist client/dist --port 1420 --lang zh >"$RUNNER_TEMP/qa-server.log" 2>&1 &
           echo "QA_SERVER_PID=$!" >> "$GITHUB_ENV"
-      - name: Render and assert
+      - name: Render, record video, and assert
         shell: bash
         run: |
           set -eu
@@ -49,6 +47,8 @@ jobs:
           name: browser-ui-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/browser-ui/*.png
+            ${{ runner.temp }}/browser-ui/*.mp4
+            ${{ runner.temp }}/browser-ui/*.webm
             ${{ runner.temp }}/browser-ui/verification.json
           if-no-files-found: warn
           retention-days: 7

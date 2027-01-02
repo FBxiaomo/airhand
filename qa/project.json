@@ -18,6 +18,7 @@
     "ndk": "27.2.12479018",
     "package": "app.airhand.android.debug",
     "activity": "app.airhand.android.ui.MainActivity",
+    "initial_locale": "zh-CN",
     "size": "1080x2400",
     "density": 360,
     "kind": "native-app",
@@ -27,7 +28,7 @@
         "server": "127.0.0.1:1",
         "serverName": "QA Relay A",
         "fingerprint": "",
-        "language": "en",
+        "language": "zh",
         "relays": [
           {"server": "127.0.0.1:2", "name": "QA Relay B", "fingerprint": ""}
         ],
@@ -53,18 +54,76 @@
     },
     "cases": [
       {
-        "name": "relay-a-empty-devices",
+        "name": "zh-home-default",
+        "kind": "native-app",
         "assert": [
-          {"text": "6-digit control code"},
-          {"text": "My devices"},
-          {"above": [{"text": "6-digit control code"}, {"text": "My devices"}]}
+          {"text": "6 位控制码"},
+          {"text": "连接方式：远程控制"},
+          {"text": "我的设备"}
         ]
       },
       {
-        "name": "connection-mode-extend",
+        "name": "zh-mode-extend",
+        "kind": "native-app",
         "actions": [
-          {"tap": {"text": "Change"}},
-          {"tap": {"text": "Extend"}}
+          {"tap": {"text": "更改"}},
+          {"tap": {"text": "扩展屏幕"}}
+        ],
+        "assert": [
+          {"text": "连接方式：扩展屏幕"},
+          {"text": "扩展屏幕"},
+          {"text": "扩展屏分辨率"},
+          {"text": "收起选项"}
+        ]
+      },
+      {
+        "name": "zh-mic-ready",
+        "kind": "native-fixture",
+        "launch": "app.airhand.android.ui.QaMicPreviewActivity",
+        "locale": "zh-CN",
+        "assert": [
+          {"text": "待机就绪"},
+          {"text": "把本机麦克风发给对方", "any": true},
+          {"contains": "会自动将默认麦克风切换为 Airhand Microphone", "any": true}
+        ]
+      },
+      {
+        "name": "zh-mic-preparing",
+        "kind": "native-fixture",
+        "actions": [
+          {"tap": {"text": "创建准备"}}
+        ],
+        "assert": [
+          {"contains": "正在对方电脑上创建 Airhand Microphone", "any": true}
+        ]
+      },
+      {
+        "name": "zh-mic-live",
+        "kind": "native-fixture",
+        "actions": [
+          {"tap": {"text": "正在发送"}}
+        ],
+        "assert": [
+          {"contains": "若已打开的语音或会议软件无声", "any": true}
+        ]
+      },
+      {
+        "name": "zh-mic-disabled",
+        "kind": "native-fixture",
+        "actions": [
+          {"tap": {"text": "设备停用"}}
+        ],
+        "assert": [
+          {"contains": "Windows 声音设置中被停用了", "any": true}
+        ]
+      },
+      {
+        "name": "en-mode-extend",
+        "kind": "native-app",
+        "launch": "app.airhand.android.ui.MainActivity",
+        "locale": "en",
+        "actions": [
+          {"tap": {"text": "Change"}}
         ],
         "assert": [
           {"text": "Connection mode: Extend display"},
@@ -73,10 +132,22 @@
         ]
       },
       {
-        "name": "switch-to-relay-b",
+        "name": "relay-a-empty-devices",
+        "kind": "native-app",
         "actions": [
           {"tap": {"text": "Control"}},
-          {"tap": {"text": "Hide options"}},
+          {"tap": {"text": "Hide options"}}
+        ],
+        "assert": [
+          {"text": "6-digit control code"},
+          {"text": "My devices"},
+          {"above": [{"text": "6-digit control code"}, {"text": "My devices"}]}
+        ]
+      },
+      {
+        "name": "switch-to-relay-b",
+        "kind": "native-app",
+        "actions": [
           {"tap": {"text": "QA Relay A"}},
           {"tap": {"text": "QA Relay B"}}
         ],
@@ -89,6 +160,7 @@
       },
       {
         "name": "switch-back-relay-a",
+        "kind": "native-app",
         "actions": [
           {"tap": {"text": "QA Relay B"}},
           {"tap": {"text": "QA Relay A"}}
@@ -101,6 +173,7 @@
       },
       {
         "name": "paired-controller",
+        "kind": "native-app",
         "actions": [
           {"tap": {"text": "Settings"}},
           {"tap": {"text": "Network"}},
@@ -110,11 +183,13 @@
       },
       {
         "name": "forget-one-confirm",
+        "kind": "native-app",
         "actions": [{"tap": {"text": "Forget"}}],
         "assert": [{"text": "Forget this device?"}, {"text": "Forget"}]
       },
       {
         "name": "forgot-one-controller",
+        "kind": "native-app",
         "actions": [{"tap": {"text": "Forget"}}],
         "assert": [{"text": "Paired devices"}, {"text": "None yet"}]
       }
@@ -122,19 +197,23 @@
   },
   "browser": {
     "url": "http://127.0.0.1:1420/",
+    "locale": "zh-CN",
     "viewport": {"width": 1280, "height": 800},
-    "kind": "browser-app",
+    "kind": "browser-fixture",
     "cases": [
       {
-        "name": "home-default",
+        "name": "zh-home-default",
+        "kind": "browser-app",
         "assert": [
           {"selector": ".connect-card"},
           {"selector": "#connect-title"},
+          {"selector": ".modes", "text": "扩展屏幕"},
           {"selector": ".quality-field"}
         ]
       },
       {
-        "name": "mode-terminal",
+        "name": "zh-mode-terminal",
+        "kind": "browser-app",
         "actions": [
           {"click": ".modes label:has(input[value=\"terminal\"])"}
         ],
@@ -144,7 +223,8 @@
         ]
       },
       {
-        "name": "settings-open",
+        "name": "zh-settings-open",
+        "kind": "browser-app",
         "actions": [
           {"click": ".title-actions .title-btn"}
         ],
@@ -155,13 +235,60 @@
         ]
       },
       {
-        "name": "settings-back-home",
+        "name": "zh-session-mic-ready",
+        "kind": "browser-fixture",
         "actions": [
-          {"click": ".settings-back"}
+          {"click": ".settings-back"},
+          {"click": ".modes label:has(input[value=\"desktop\"])"},
+          {"fill": {"selector": "#connect-code", "value": "123456"}},
+          {"click": "button.connect-button"},
+          {"click": "button[aria-label=\"麦克风\"]"}
         ],
         "assert": [
-          {"selector": ".connect-card"},
-          {"selector": ".terminal-explainer"}
+          {"selector": ".audio-menu", "text": "把本机麦克风发给对方"},
+          {"selector": ".audio-menu", "text": "会自动将默认麦克风切换为 Airhand Microphone"}
+        ]
+      },
+      {
+        "name": "zh-session-mic-preparing",
+        "kind": "browser-fixture",
+        "actions": [
+          {"click": ".audio-menu label.dd-item.toggle"}
+        ],
+        "assert": [
+          {"selector": ".audio-menu", "text": "正在对方电脑上创建 Airhand Microphone"}
+        ]
+      },
+      {
+        "name": "zh-session-mic-live",
+        "kind": "browser-fixture",
+        "actions": [
+          {
+            "post_json": {
+              "url": "http://127.0.0.1:1420/__qa/mic_state",
+              "body": {"state": "ready", "detail": null}
+            }
+          },
+          {"sleep_ms": 800}
+        ],
+        "assert": [
+          {"selector": "button[aria-label=\"麦克风（正在发给对方）\"]"},
+          {"selector": ".audio-menu", "text": "请在该软件中重新选择 Airhand Microphone 或重启软件"}
+        ]
+      },
+      {
+        "name": "zh-session-mic-disabled",
+        "kind": "browser-fixture",
+        "actions": [
+          {
+            "post_json": {
+              "url": "http://127.0.0.1:1420/__qa/mic_state",
+              "body": {"state": "failed", "detail": "Airhand Microphone is disabled in the Windows sound settings"}
+            }
+          }
+        ],
+        "assert": [
+          {"selector": ".audio-menu", "text": "Windows 声音设置中被停用了"}
         ]
       }
     ]

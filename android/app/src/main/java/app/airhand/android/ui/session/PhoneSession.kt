@@ -904,28 +904,52 @@ private fun MicForwardingRow(session: RemoteSession, compactCard: Boolean) {
     val requestPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) session.setMicEnabled(true) else session.markMicPermissionDenied()
     }
-    val warning = Messages.micHasProblem(micState, micEnabled, micError)
-    val desc = Messages.micHint(ctx, micState, micEnabled, micCapturing, micError, micDetail, session.os)
-    val onToggle: (Boolean) -> Unit = { on ->
-        if (!on) {
-            session.setMicEnabled(false)
-        } else if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            session.setMicEnabled(true)
-        } else {
-            requestPermission.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
+    MicForwardingControl(
+        state = micState,
+        enabled = micEnabled,
+        capturing = micCapturing,
+        error = micError,
+        detail = micDetail,
+        os = session.os,
+        compactCard = compactCard,
+        onToggle = { on ->
+            if (!on) {
+                session.setMicEnabled(false)
+            } else if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                session.setMicEnabled(true)
+            } else {
+                requestPermission.launch(Manifest.permission.RECORD_AUDIO)
+            }
+        },
+    )
+}
+
+/** 麦克风转发开关的纯渲染组件（生产会话与 debug 离线预览共用） */
+@Composable
+internal fun MicForwardingControl(
+    state: MicState?,
+    enabled: Boolean,
+    capturing: Boolean,
+    error: app.airhand.android.controller.MicCapture.Error?,
+    detail: String?,
+    os: OsKind,
+    compactCard: Boolean,
+    onToggle: (Boolean) -> Unit,
+) {
+    val ctx = LocalContext.current
+    val warning = Messages.micHasProblem(state, enabled, error)
+    val desc = Messages.micHint(ctx, state, enabled, capturing, error, detail, os)
     if (compactCard) {
         val colors = MaterialTheme.colorScheme
         ToggleRow(
             title = stringResource(R.string.mic_send),
             desc = desc,
-            checked = micEnabled,
+            checked = enabled,
             warning = warning,
             modifier = Modifier.padding(horizontal = SessionControlMetrics.inset, vertical = 4.dp)
                 .clip(RoundedCornerShape(16.dp))
-                .background(if (micEnabled && !warning) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.075f)),
-            icon = if (micEnabled) Icons.Outlined.Mic else Icons.Outlined.MicOff,
+                .background(if (enabled && !warning) colors.primary.copy(alpha = 0.16f) else colors.onSurface.copy(alpha = 0.075f)),
+            icon = if (enabled) Icons.Outlined.Mic else Icons.Outlined.MicOff,
             horizontalPadding = 12.dp,
             onChange = onToggle,
         )
@@ -934,7 +958,7 @@ private fun MicForwardingRow(session: RemoteSession, compactCard: Boolean) {
         ToggleRow(
             title = stringResource(R.string.mic_send),
             desc = desc,
-            checked = micEnabled,
+            checked = enabled,
             warning = warning,
             onChange = onToggle,
         )

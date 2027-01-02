@@ -39,15 +39,27 @@ def start(kind,out,runtime):
     out=Path(out)
     if out.exists() and any(out.iterdir()): raise ValueError("Output must be new/empty; avoid stale screenshot evidence")
     out.mkdir(parents=True,exist_ok=True)
-    result={"schema":1,"kind":kind,"runtime":runtime,"host":platform.system(),"sha":os.environ.get("GITHUB_SHA") or git_sha(),"run_id":os.environ.get("GITHUB_RUN_ID"),"run_url":("https://github.com/"+os.environ["GITHUB_REPOSITORY"]+"/actions/runs/"+os.environ["GITHUB_RUN_ID"]) if os.environ.get("GITHUB_RUN_ID") and os.environ.get("GITHUB_REPOSITORY") else None,"started_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"passed":False,"screenshots":[],"failures":[]}
+    result={"schema":1,"kind":kind,"runtime":runtime,"host":platform.system(),"sha":os.environ.get("GITHUB_SHA") or git_sha(),"run_id":os.environ.get("GITHUB_RUN_ID"),"run_url":("https://github.com/"+os.environ["GITHUB_REPOSITORY"]+"/actions/runs/"+os.environ["GITHUB_RUN_ID"]) if os.environ.get("GITHUB_RUN_ID") and os.environ.get("GITHUB_REPOSITORY") else None,"started_at":time.strftime("%Y-%m-%dT%H:%M:%SZ",time.gmtime()),"passed":False,"screenshots":[],"videos":[],"failures":[]}
     write_json(out/"verification.json",result)
     return result
-def capture(out,result,name,data,checks):
+def capture(out,result,name,data,checks,kind=None):
     name=safe_name(name)+".png"; info=png_info(data)
     if not checks: raise ValueError("At least one real UI assertion is required")
     if any(x["file"]==name for x in result["screenshots"]): raise ValueError("Duplicate case")
     (Path(out)/name).write_bytes(data)
-    result["screenshots"].append({"file":name,"case":name[:-4],"checks":checks,**info})
+    entry={"file":name,"case":name[:-4],"checks":checks,**info}
+    if kind: entry["kind"]=kind
+    result["screenshots"].append(entry)
+    write_json(Path(out)/"verification.json",result)
+def record_video(out,result,filename,data,runtime=None):
+    filename=safe_name(filename)
+    if not (filename.endswith(".mp4") or filename.endswith(".webm")): raise ValueError("Video must be .mp4 or .webm")
+    if len(data)<1024: raise ValueError(f"Video {filename} is unexpectedly small ({len(data)} bytes)")
+    if any(x["file"]==filename for x in result.setdefault("videos",[])): raise ValueError("Duplicate video")
+    (Path(out)/filename).write_bytes(data)
+    entry={"file":filename,"sha256":hashlib.sha256(data).hexdigest(),"bytes":len(data)}
+    if runtime: entry["runtime"]=runtime
+    result["videos"].append(entry)
     write_json(Path(out)/"verification.json",result)
 def finish(out,result,passed,error=None):
     result["passed"]=bool(passed)

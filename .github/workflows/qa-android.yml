@@ -93,6 +93,7 @@ jobs:
           name: android-ui-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/android-ui/*.png
+            ${{ runner.temp }}/android-ui/*.mp4
             ${{ runner.temp }}/android-ui/verification.json
           if-no-files-found: warn
           retention-days: 7
